@@ -1,0 +1,295 @@
+from __future__ import annotations
+
+from typing import Any
+
+from pydantic import BaseModel
+
+
+class UserProfile(BaseModel):
+    id: str
+    email: str
+    name: str | None = None
+    picture_url: str | None = None
+
+
+class AuthMeResponse(BaseModel):
+    user: UserProfile
+    scopes: list[str]
+    recommended_scopes: list[str]
+
+
+class ScopeUpgradeRequest(BaseModel):
+    scopes: list[str]
+
+
+class ScopeUpgradeResponse(BaseModel):
+    auth_url: str
+
+
+class CreateSessionRequest(BaseModel):
+    title: str | None = None
+
+
+class UpdateSessionRequest(BaseModel):
+    title: str
+
+
+class ChatSessionSummary(BaseModel):
+    id: str
+    title: str | None = None
+    created_at: str
+    updated_at: str
+
+
+class StoredMessage(BaseModel):
+    id: str
+    role: str
+    content: str
+    view_context_json: str | None = None
+    metadata_json: str | None = None
+    ts: str
+
+
+class ToolCallRecord(BaseModel):
+    id: str
+    message_id: str
+    tool: str
+    argv: list[str]
+    result_json: Any | None = None
+    exit_code: int
+    duration_ms: int
+    ts: str
+
+
+class ConfirmationRecord(BaseModel):
+    id: str
+    session_id: str
+    argv: list[str]
+    preview: dict[str, Any]
+    risk_class: str
+    status: str
+    edited_argv: list[str] | None = None
+    created_at: str
+    resolved_at: str | None = None
+
+
+class SessionDetailResponse(BaseModel):
+    session: ChatSessionSummary
+    messages: list[StoredMessage]
+    tool_calls: list[ToolCallRecord] = []
+    pending_confirmation: ConfirmationRecord | None = None
+
+
+class ViewContext(BaseModel):
+    active_service: str
+    selection: list[dict[str, Any]] = []
+
+
+class PostMessageRequest(BaseModel):
+    text: str
+    view_context: ViewContext | None = None
+
+
+class PostMessageResponse(BaseModel):
+    session: ChatSessionSummary
+    user_message: StoredMessage
+    assistant_message: StoredMessage
+    tool_calls: list[ToolCallRecord]
+    pending_confirmation: ConfirmationRecord | None = None
+
+
+class EditConfirmationRequest(BaseModel):
+    to: list[str] | None = None
+    subject: str | None = None
+    body: str | None = None
+
+
+class ResolveConfirmationResponse(BaseModel):
+    session: ChatSessionSummary
+    assistant_message: StoredMessage
+    tool_calls: list[ToolCallRecord]
+    confirmation: ConfirmationRecord
+
+
+class GwsStatus(BaseModel):
+    configured_path: str
+    resolved_path: str | None = None
+    available: bool
+
+
+class SetupStatus(BaseModel):
+    oauth_configured: bool
+    session_secret_configured: bool
+    explicit_token_key_configured: bool
+
+
+class HealthResponse(BaseModel):
+    status: str
+    app: str
+    database_path: str
+    gws: GwsStatus
+    setup: SetupStatus
+
+
+class GmailThreadSummary(BaseModel):
+    id: str
+    subject: str
+    sender: str
+    snippet: str
+    date: str | None = None
+    message_count: int
+    unread: bool = False
+    participants: list[str] = []
+
+
+class GmailThreadMessage(BaseModel):
+    id: str
+    sender: str
+    to: str | None = None
+    cc: str | None = None
+    subject: str | None = None
+    date: str | None = None
+    snippet: str = ""
+    body: str = ""
+    html_body: str | None = None
+    label_ids: list[str] = []
+
+
+class GmailThreadDetail(BaseModel):
+    id: str
+    subject: str
+    snippet: str
+    message_count: int
+    participants: list[str] = []
+    messages: list[GmailThreadMessage]
+
+
+class GmailThreadListResponse(BaseModel):
+    threads: list[GmailThreadSummary]
+    next_page_token: str | None = None
+
+
+class CalendarEventAttendee(BaseModel):
+    email: str | None = None
+    name: str | None = None
+    response_status: str | None = None
+    organizer: bool = False
+    self: bool = False
+
+
+class CalendarEventSummary(BaseModel):
+    id: str
+    calendar_id: str
+    title: str
+    start: str
+    end: str | None = None
+    is_all_day: bool = False
+    location: str | None = None
+    hangout_link: str | None = None
+    conference_label: str | None = None
+    attendee_count: int = 0
+    status: str | None = None
+    event_type: str | None = None
+
+
+class CalendarEventDetail(BaseModel):
+    id: str
+    calendar_id: str
+    title: str
+    description: str = ""
+    start: str
+    end: str | None = None
+    is_all_day: bool = False
+    location: str | None = None
+    html_link: str | None = None
+    hangout_link: str | None = None
+    conference_label: str | None = None
+    attendee_count: int = 0
+    status: str | None = None
+    event_type: str | None = None
+    recurrence: list[str] = []
+    attendees: list[CalendarEventAttendee] = []
+    organizer: CalendarEventAttendee | None = None
+
+
+class CalendarEventListResponse(BaseModel):
+    calendar_id: str
+    range_start: str
+    range_end: str
+    events: list[CalendarEventSummary]
+    next_page_token: str | None = None
+
+
+class DriveOwner(BaseModel):
+    display_name: str | None = None
+    email: str | None = None
+
+
+class DriveFileSummary(BaseModel):
+    id: str
+    name: str
+    mime_type: str
+    modified_time: str | None = None
+    size_bytes: int | None = None
+    icon_link: str | None = None
+    thumbnail_link: str | None = None
+    web_view_link: str | None = None
+    preview_link: str | None = None
+    parent_ids: list[str] = []
+    owner_name: str | None = None
+    owner_email: str | None = None
+    is_folder: bool = False
+    trashed: bool = False
+    starred: bool = False
+    shared: bool = False
+
+
+class DriveFileDetail(DriveFileSummary):
+    description: str = ""
+    created_time: str | None = None
+    drive_id: str | None = None
+    file_extension: str | None = None
+    folder_color_rgb: str | None = None
+    web_content_link: str | None = None
+    export_links: dict[str, str] = {}
+    owners: list[DriveOwner] = []
+
+
+class DriveFileListResponse(BaseModel):
+    parent_id: str | None = None
+    query: str | None = None
+    files: list[DriveFileSummary]
+    next_page_token: str | None = None
+
+
+class GenericPanelColumn(BaseModel):
+    key: str
+    label: str
+    primary: bool = False
+    format: str | None = None
+
+
+class GenericPanelConfigResponse(BaseModel):
+    service: str
+    list_endpoint: str
+    columns: list[GenericPanelColumn]
+    detail_endpoint: str
+    detail_renderer: str
+
+
+class GenericPanelCollection(BaseModel):
+    id: str
+    label: str
+
+
+class GenericPanelListResponse(BaseModel):
+    service: str
+    rows: list[dict[str, Any]]
+    next_page_token: str | None = None
+    active_collection_id: str | None = None
+    collections: list[GenericPanelCollection] = []
+
+
+class GenericPanelDetailResponse(BaseModel):
+    service: str
+    item: dict[str, Any]

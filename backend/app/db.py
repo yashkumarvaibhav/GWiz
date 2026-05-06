@@ -225,3 +225,58 @@ def upsert_user_with_tokens(
     return user_id
 
 
+def create_web_session(user_id: str) -> str:
+    session_id = new_ulid("ws")
+    now = utc_now()
+    with connect() as connection:
+        connection.execute(
+            "INSERT INTO web_sessions (id, user_id, created_at, last_seen_at) VALUES (?, ?, ?, ?)",
+            (session_id, user_id, now, now),
+        )
+        connection.commit()
+    return session_id
+
+
+def get_session_user(session_id: str) -> sqlite3.Row | None:
+    with connect() as connection:
+        row = connection.execute(
+            """
+            SELECT
+                ws.id AS session_id,
+                u.id AS user_id,
+                u.email,
+                u.name,
+                u.picture_url,
+                ut.scopes_csv
+            FROM web_sessions ws
+            JOIN users u ON u.id = ws.user_id
+            LEFT JOIN user_tokens ut ON ut.user_id = u.id
+            WHERE ws.id = ?
+            """,
+            (session_id,),
+        ).fetchone()
+        if row:
+            connection.execute(
+                "UPDATE web_sessions SET last_seen_at = ? WHERE id = ?",
+                (utc_now(), session_id),
+            )
+            connection.commit()
+        return row
+
+
+def get_user_identity(user_id: str) -> sqlite3.Row | None:
+    with connect() as connection:
+        row = connection.execute(
+            "SELECT id, email, name FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+
+    return row
+
+
+def delete_web_session(session_id: str) -> None:
+    with connect() as connection:
+        connection.execute("DELETE FROM web_sessions WHERE id = ?", (session_id,))
+        connection.commit()
+
+

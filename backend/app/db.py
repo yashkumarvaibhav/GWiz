@@ -127,3 +127,101 @@ def initialize_database() -> None:
         connection.commit()
 
 
+def upsert_user_with_tokens(
+    *,
+    profile: dict[str, Any],
+    refresh_token: str | None,
+    access_token: str,
+    expires_in: int | None,
+    scopes: list[str],
+) -> str:
+    now = utc_now()
+    expires_at = (
+        datetime.now(UTC) + timedelta(seconds=expires_in or 3600)
+    ).isoformat()
+
+    with connect() as connection:
+        existing_user = connection.execute(
+            "SELECT id FROM users WHERE google_sub = ?",
+            (profile["sub"],),
+        ).fetchone()
+
+        if existing_user:
+            user_id = str(existing_user["id"])
+            connection.execute(
+                """
+                UPDATE users
+                SET email = ?, name = ?, picture_url = ?
+                WHERE id = ?
+                """,
+                (
+                    profile.get("email", ""),
+                    profile.get("name"),
+                    profile.get("picture"),
+                    user_id,
+                ),
+            )
+        else:
+            user_id = new_ulid("usr")
+            connection.execute(
+                """
+                INSERT INTO users (id, google_sub, email, name, picture_url, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    user_id,
+                    profile["sub"],
+                    profile.get("email", ""),
+                    profile.get("name"),
+                    profile.get("picture"),
+                    now,
+                ),
+            )
+
+        existing_tokens = connection.execute(
+            "SELECT refresh_token_enc FROM user_tokens WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+
+        if refresh_token:
+            refresh_token_blob = sqlite3.Binary(encrypt_refresh_token(refresh_token))
+        elif existing_tokens:
+            refresh_token_blob = existing_tokens["refresh_token_enc"]
+        else:
+            raise ValueError("Google did not return a refresh token")
+
+        connection.execute(
+            """
+            INSERT INTO user_tokens (
+                user_id,
+                refresh_token_enc,
+                access_token,
+                access_token_expires_at,
+                scopes_csv,
+                key_version,
+                updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+                refresh_token_enc = excluded.refresh_token_enc,
+                access_token = excluded.access_token,
+                access_token_expires_at = excluded.access_token_expires_at,
+                scopes_csv = excluded.scopes_csv,
+                key_version = excluded.key_version,
+                updated_at = excluded.updated_at
+            """,
+            (
+                user_id,
+                refresh_token_blob,
+                access_token,
+                expires_at,
+                ",".join(sorted(set(scopes))),
+                1,
+                now,
+            ),
+        )
+        connection.commit()
+
+    return user_id
+
+

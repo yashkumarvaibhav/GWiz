@@ -1,0 +1,237 @@
+from __future__ import annotations
+
+import secrets
+from urllib.parse import urlsplit
+
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi.responses import RedirectResponse
+
+from app.config import get_settings
+from app.db import create_web_session, delete_web_session, upsert_user_with_tokens
+from app.dependencies import CurrentUser, get_current_user
+from app.google_oauth import build_google_auth_url, exchange_code_for_tokens, fetch_google_userinfo
+from app.schemas import AuthMeResponse, ScopeUpgradeRequest, ScopeUpgradeResponse, UserProfile
+from app.session import sign_session_id, unsign_session_id
+
+
+router = APIRouter(prefix="/auth", tags=["auth"])
+
+
+OAUTH_REDIRECT_URI_COOKIE_SUFFIX = "_redirect_uri"
+OAUTH_RETURN_TO_COOKIE_SUFFIX = "_return_to"
+
+
+def _ensure_google_oauth_settings() -> None:
+    settings = get_settings()
+
+    if not settings.google_client_id or not settings.google_client_secret:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Google OAuth is not configured",
+        )
+
+
+def _parse_extra_scopes(raw_scope: str | None) -> list[str]:
+    if not raw_scope:
+        return []
+
+    normalized = raw_scope.replace(",", " ")
+    return [scope for scope in normalized.split() if scope]
+
+
+def _redirect_to_frontend(path: str = "/") -> str:
+    settings = get_settings()
+    return f"{settings.frontend_base_url.rstrip('/')}" + path
+
+
+def _oauth_redirect_cookie_name() -> str:
+    settings = get_settings()
+    return f"{settings.oauth_state_cookie_name}{OAUTH_REDIRECT_URI_COOKIE_SUFFIX}"
+
+
+def _oauth_return_to_cookie_name() -> str:
+    settings = get_settings()
+    return f"{settings.oauth_state_cookie_name}{OAUTH_RETURN_TO_COOKIE_SUFFIX}"
+
+
+def _request_origin(request: Request) -> str:
+    forwarded_proto = request.headers.get("x-forwarded-proto")
+    if forwarded_proto:
+        forwarded_proto = forwarded_proto.split(",", 1)[0].strip()
+
+    forwarded_host = request.headers.get("x-forwarded-host")
+    if forwarded_host:
+        forwarded_host = forwarded_host.split(",", 1)[0].strip()
+
+    if forwarded_proto and forwarded_host:
+        return f"{forwarded_proto}://{forwarded_host}".rstrip("/")
+    return str(request.base_url).rstrip("/")
+
+
+def _oauth_callback_url(request: Request) -> str:
+    callback_origin = _frontend_origin_from_request(request)
+    if not callback_origin:
+        callback_origin = _request_origin(request)
+    return f"{callback_origin.rstrip('/')}/auth/google/callback"
+
+
+def _frontend_origin_from_request(request: Request) -> str:
+    candidate = request.headers.get("origin") or request.headers.get("referer") or ""
+    if candidate:
+        parsed = urlsplit(candidate)
+        if parsed.scheme and parsed.netloc:
+            return f"{parsed.scheme}://{parsed.netloc}"
+    return ""
+
+
+def _redirect_to_frontend_for_request(request: Request, path: str = "/") -> str:
+    return_to = request.cookies.get(_oauth_return_to_cookie_name())
+    if return_to:
+        return f"{return_to.rstrip('/')}" + path
+    frontend_origin = _frontend_origin_from_request(request)
+    if frontend_origin:
+        return f"{frontend_origin.rstrip('/')}" + path
+    return _redirect_to_frontend(path)
+
+
+def _set_oauth_flow_cookies(response: Response, *, state: str, redirect_uri: str, return_to: str, max_age: int) -> None:
+    settings = get_settings()
+    cookie_kwargs = {
+        "httponly": True,
+        "secure": settings.is_secure_cookie,
+        "samesite": "lax",
+        "max_age": max_age,
+    }
+    response.set_cookie(settings.oauth_state_cookie_name, state, **cookie_kwargs)
+    response.set_cookie(_oauth_redirect_cookie_name(), redirect_uri, **cookie_kwargs)
+    response.set_cookie(_oauth_return_to_cookie_name(), return_to, **cookie_kwargs)
+
+
+def _clear_oauth_flow_cookies(response: Response) -> None:
+    settings = get_settings()
+    response.delete_cookie(settings.oauth_state_cookie_name)
+    response.delete_cookie(_oauth_redirect_cookie_name())
+    response.delete_cookie(_oauth_return_to_cookie_name())
+
+
+@router.get("/google/login")
+async def google_login(request: Request, scope: str | None = Query(default=None)) -> RedirectResponse:
+    _ensure_google_oauth_settings()
+    settings = get_settings()
+    state = secrets.token_urlsafe(32)
+    requested_scopes = sorted(set(settings.base_scopes + _parse_extra_scopes(scope)))
+    redirect_uri = _oauth_callback_url(request)
+    auth_url = build_google_auth_url(state=state, requested_scopes=requested_scopes, redirect_uri=redirect_uri)
+    response = RedirectResponse(auth_url, status_code=status.HTTP_302_FOUND)
+    _set_oauth_flow_cookies(
+        response,
+        state=state,
+        redirect_uri=redirect_uri,
+        return_to=_frontend_origin_from_request(request) or _redirect_to_frontend(),
+        max_age=600,
+    )
+    return response
+
+
+@router.get("/google/callback")
+async def google_callback(
+    request: Request,
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+) -> RedirectResponse:
+    settings = get_settings()
+    cookie_state = request.cookies.get(settings.oauth_state_cookie_name)
+    redirect_uri = request.cookies.get(_oauth_redirect_cookie_name()) or _oauth_callback_url(request)
+
+    if error:
+        response = RedirectResponse(_redirect_to_frontend_for_request(request, f"/?auth_error={error}"), status_code=status.HTTP_302_FOUND)
+        _clear_oauth_flow_cookies(response)
+        return response
+
+    if not code or not state or not cookie_state or state != cookie_state:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="OAuth state validation failed")
+
+    try:
+        token_payload = await exchange_code_for_tokens(code, redirect_uri=redirect_uri)
+        access_token = token_payload["access_token"]
+        profile = await fetch_google_userinfo(access_token)
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Google OAuth exchange failed") from exc
+
+    granted_scopes = token_payload.get("scope", "")
+    scope_list = [scope for scope in granted_scopes.split() if scope] or settings.base_scopes
+    user_id = upsert_user_with_tokens(
+        profile=profile,
+        refresh_token=token_payload.get("refresh_token"),
+        access_token=access_token,
+        expires_in=token_payload.get("expires_in"),
+        scopes=scope_list,
+    )
+    session_id = create_web_session(user_id)
+
+    response = RedirectResponse(_redirect_to_frontend_for_request(request, "/?login=success"), status_code=status.HTTP_302_FOUND)
+    response.set_cookie(
+        settings.session_cookie_name,
+        sign_session_id(session_id),
+        httponly=True,
+        secure=settings.is_secure_cookie,
+        samesite="lax",
+        max_age=60 * 60 * 24 * 14,
+    )
+    _clear_oauth_flow_cookies(response)
+    return response
+
+
+@router.get("/me", response_model=AuthMeResponse)
+def auth_me(current_user: CurrentUser = Depends(get_current_user)) -> AuthMeResponse:
+    settings = get_settings()
+    return AuthMeResponse(
+        user=UserProfile(
+            id=current_user.id,
+            email=current_user.email,
+            name=current_user.name,
+            picture_url=current_user.picture_url,
+        ),
+        scopes=current_user.scopes,
+        recommended_scopes=settings.base_scopes,
+    )
+
+
+@router.post("/scope_upgrade", response_model=ScopeUpgradeResponse)
+def scope_upgrade(
+    request: Request,
+    payload: ScopeUpgradeRequest,
+    response: Response,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> ScopeUpgradeResponse:
+    _ensure_google_oauth_settings()
+    settings = get_settings()
+    state = secrets.token_urlsafe(32)
+    requested_scopes = sorted(set(current_user.scopes + payload.scopes))
+    redirect_uri = _oauth_callback_url(request)
+    auth_url = build_google_auth_url(state=state, requested_scopes=requested_scopes, redirect_uri=redirect_uri)
+    _set_oauth_flow_cookies(
+        response,
+        state=state,
+        redirect_uri=redirect_uri,
+        return_to=_frontend_origin_from_request(request) or _redirect_to_frontend(),
+        max_age=600,
+    )
+    return ScopeUpgradeResponse(auth_url=auth_url)
+
+
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+def logout(request: Request) -> Response:
+    settings = get_settings()
+    signed_session = request.cookies.get(settings.session_cookie_name)
+
+    if signed_session:
+        session_id = unsign_session_id(signed_session)
+        if session_id:
+            delete_web_session(session_id)
+
+    response = Response(status_code=status.HTTP_204_NO_CONTENT)
+    response.delete_cookie(settings.session_cookie_name)
+    return response

@@ -380,3 +380,53 @@ def delete_chat_session(user_id: str, chat_session_id: str) -> bool:
     return True
 
 
+def append_message(
+    *,
+    chat_session_id: str,
+    role: str,
+    content: str,
+    view_context_json: str | None = None,
+    metadata_json: str | None = None,
+) -> sqlite3.Row:
+    message_id = new_ulid("msg")
+    now = utc_now()
+
+    with connect() as connection:
+        connection.execute(
+            """
+            INSERT INTO messages (id, chat_session_id, role, content, view_context_json, metadata_json, ts)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (message_id, chat_session_id, role, content, view_context_json, metadata_json, now),
+        )
+        connection.execute(
+            "UPDATE chat_sessions SET updated_at = ? WHERE id = ?",
+            (now, chat_session_id),
+        )
+        connection.commit()
+        row = connection.execute(
+            "SELECT id, role, content, view_context_json, metadata_json, ts FROM messages WHERE id = ?",
+            (message_id,),
+        ).fetchone()
+
+    if row is None:
+        raise ValueError("Message was not created")
+
+    return row
+
+
+def list_messages(chat_session_id: str) -> list[sqlite3.Row]:
+    with connect() as connection:
+        rows = connection.execute(
+            """
+            SELECT id, role, content, view_context_json, metadata_json, ts
+            FROM messages
+            WHERE chat_session_id = ?
+            ORDER BY ts ASC
+            """,
+            (chat_session_id,),
+        ).fetchall()
+
+    return list(rows)
+
+

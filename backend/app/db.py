@@ -430,3 +430,292 @@ def list_messages(chat_session_id: str) -> list[sqlite3.Row]:
     return list(rows)
 
 
+def create_tool_call(
+    *,
+    message_id: str,
+    tool: str,
+    argv: list[str],
+    result_json: object | None,
+    exit_code: int,
+    duration_ms: int,
+    result_full_path: str | None = None,
+) -> sqlite3.Row:
+    tool_call_id = new_ulid("tool")
+    now = utc_now()
+
+    with connect() as connection:
+        connection.execute(
+            """
+            INSERT INTO tool_calls (
+                id,
+                message_id,
+                tool,
+                argv_json,
+                result_json,
+                result_full_path,
+                exit_code,
+                duration_ms,
+                ts
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                tool_call_id,
+                message_id,
+                tool,
+                json.dumps(argv),
+                json.dumps(result_json) if result_json is not None else None,
+                result_full_path,
+                exit_code,
+                duration_ms,
+                now,
+            ),
+        )
+        connection.commit()
+        row = connection.execute(
+            """
+            SELECT id, message_id, tool, argv_json, result_json, exit_code, duration_ms, ts
+            FROM tool_calls
+            WHERE id = ?
+            """,
+            (tool_call_id,),
+        ).fetchone()
+
+    if row is None:
+        raise ValueError("Tool call was not created")
+
+    return row
+
+
+def list_tool_calls(chat_session_id: str) -> list[sqlite3.Row]:
+    with connect() as connection:
+        rows = connection.execute(
+            """
+            SELECT tc.id, tc.message_id, tc.tool, tc.argv_json, tc.result_json, tc.exit_code, tc.duration_ms, tc.ts
+            FROM tool_calls tc
+            JOIN messages m ON m.id = tc.message_id
+            WHERE m.chat_session_id = ?
+            ORDER BY tc.ts ASC
+            """,
+            (chat_session_id,),
+        ).fetchall()
+
+    return list(rows)
+
+
+def get_user_token_state(user_id: str) -> sqlite3.Row | None:
+    with connect() as connection:
+        row = connection.execute(
+            """
+            SELECT user_id, refresh_token_enc, access_token, access_token_expires_at, scopes_csv, updated_at
+            FROM user_tokens
+            WHERE user_id = ?
+            """,
+            (user_id,),
+        ).fetchone()
+
+    return row
+
+
+def update_user_access_token(
+    *,
+    user_id: str,
+    access_token: str,
+    expires_in: int | None,
+    scopes: list[str] | None = None,
+) -> None:
+    now = utc_now()
+    expires_at = (datetime.now(UTC) + timedelta(seconds=expires_in or 3600)).isoformat()
+
+    with connect() as connection:
+        if scopes is None:
+            cursor = connection.execute(
+                """
+                UPDATE user_tokens
+                SET access_token = ?, access_token_expires_at = ?, updated_at = ?
+                WHERE user_id = ?
+                """,
+                (access_token, expires_at, now, user_id),
+            )
+        else:
+            cursor = connection.execute(
+                """
+                UPDATE user_tokens
+                SET access_token = ?, access_token_expires_at = ?, scopes_csv = ?, updated_at = ?
+                WHERE user_id = ?
+                """,
+                (access_token, expires_at, ",".join(sorted(set(scopes))), now, user_id),
+            )
+
+        if cursor.rowcount != 1:
+            raise ValueError("User token state could not be updated")
+
+        connection.commit()
+
+
+def create_confirmation(
+    *,
+    chat_session_id: str,
+    user_id: str,
+    argv: list[str],
+    preview: dict[str, Any],
+    risk_class: str,
+) -> sqlite3.Row:
+    confirmation_id = new_ulid("conf")
+    now = utc_now()
+
+    with connect() as connection:
+        connection.execute(
+            """
+            INSERT INTO confirmations (
+                id,
+                chat_session_id,
+                user_id,
+                argv_json,
+                preview_json,
+                risk_class,
+                status,
+                edited_argv_json,
+                created_at,
+                resolved_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                confirmation_id,
+                chat_session_id,
+                user_id,
+                json.dumps(argv),
+                json.dumps(preview),
+                risk_class,
+                "pending",
+                None,
+                now,
+                None,
+            ),
+        )
+        connection.commit()
+        row = connection.execute(
+            """
+            SELECT id, chat_session_id, argv_json, preview_json, risk_class, status, edited_argv_json, created_at, resolved_at
+            FROM confirmations
+            WHERE id = ?
+            """,
+            (confirmation_id,),
+        ).fetchone()
+
+    if row is None:
+        raise ValueError("Confirmation was not created")
+
+    return row
+
+
+def get_confirmation(user_id: str, confirmation_id: str) -> sqlite3.Row | None:
+    with connect() as connection:
+        row = connection.execute(
+            """
+            SELECT id, chat_session_id, argv_json, preview_json, risk_class, status, edited_argv_json, created_at, resolved_at
+            FROM confirmations
+            WHERE id = ? AND user_id = ?
+            """,
+            (confirmation_id, user_id),
+        ).fetchone()
+
+    return row
+
+
+def get_pending_confirmation(user_id: str, chat_session_id: str) -> sqlite3.Row | None:
+    with connect() as connection:
+        row = connection.execute(
+            """
+            SELECT id, chat_session_id, argv_json, preview_json, risk_class, status, edited_argv_json, created_at, resolved_at
+            FROM confirmations
+            WHERE user_id = ? AND chat_session_id = ? AND status = 'pending'
+            ORDER BY created_at DESC
+            LIMIT 1
+            """,
+            (user_id, chat_session_id),
+        ).fetchone()
+
+    return row
+
+
+def update_confirmation(
+    *,
+    confirmation_id: str,
+    status: str,
+    edited_argv: list[str] | None = None,
+) -> sqlite3.Row:
+    resolved_at = utc_now() if status != "pending" else None
+
+    with connect() as connection:
+        connection.execute(
+            """
+            UPDATE confirmations
+            SET status = ?, edited_argv_json = ?, resolved_at = ?
+            WHERE id = ?
+            """,
+            (
+                status,
+                json.dumps(edited_argv) if edited_argv is not None else None,
+                resolved_at,
+                confirmation_id,
+            ),
+        )
+        connection.commit()
+        row = connection.execute(
+            """
+            SELECT id, chat_session_id, argv_json, preview_json, risk_class, status, edited_argv_json, created_at, resolved_at
+            FROM confirmations
+            WHERE id = ?
+            """,
+            (confirmation_id,),
+        ).fetchone()
+
+    if row is None:
+        raise ValueError("Confirmation was not updated")
+
+    return row
+
+
+def create_execution(
+    *,
+    confirmation_id: str,
+    exit_code: int,
+    stdout_json: object | None,
+    stderr: str | None,
+    duration_ms: int,
+) -> sqlite3.Row:
+    execution_id = new_ulid("exec")
+    now = utc_now()
+
+    with connect() as connection:
+        connection.execute(
+            """
+            INSERT INTO executions (id, confirmation_id, exit_code, stdout_json, stderr, duration_ms, ts)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                execution_id,
+                confirmation_id,
+                exit_code,
+                json.dumps(stdout_json) if stdout_json is not None else None,
+                stderr,
+                duration_ms,
+                now,
+            ),
+        )
+        connection.commit()
+        row = connection.execute(
+            """
+            SELECT id, confirmation_id, exit_code, stdout_json, stderr, duration_ms, ts
+            FROM executions
+            WHERE id = ?
+            """,
+            (execution_id,),
+        ).fetchone()
+
+    if row is None:
+        raise ValueError("Execution was not created")
+
+    return row

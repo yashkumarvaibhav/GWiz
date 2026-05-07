@@ -280,3 +280,103 @@ def delete_web_session(session_id: str) -> None:
         connection.commit()
 
 
+def create_chat_session(user_id: str, title: str | None = None) -> sqlite3.Row:
+    session_id = new_ulid("chat")
+    now = utc_now()
+
+    with connect() as connection:
+        connection.execute(
+            """
+            INSERT INTO chat_sessions (id, user_id, title, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (session_id, user_id, title, now, now),
+        )
+        connection.commit()
+        row = connection.execute(
+            "SELECT id, title, created_at, updated_at FROM chat_sessions WHERE id = ?",
+            (session_id,),
+        ).fetchone()
+
+    if row is None:
+        raise ValueError("Chat session was not created")
+
+    return row
+
+
+def list_chat_sessions(user_id: str, *, limit: int = 20, offset: int = 0) -> list[sqlite3.Row]:
+    with connect() as connection:
+        rows = connection.execute(
+            """
+            SELECT id, title, created_at, updated_at
+            FROM chat_sessions
+            WHERE user_id = ?
+            ORDER BY updated_at DESC, created_at DESC
+            LIMIT ? OFFSET ?
+            """,
+            (user_id, limit, offset),
+        ).fetchall()
+
+    return list(rows)
+
+
+def get_chat_session(user_id: str, chat_session_id: str) -> sqlite3.Row | None:
+    with connect() as connection:
+        row = connection.execute(
+            """
+            SELECT id, title, created_at, updated_at
+            FROM chat_sessions
+            WHERE id = ? AND user_id = ?
+            """,
+            (chat_session_id, user_id),
+        ).fetchone()
+
+    return row
+
+
+def update_chat_session_title(user_id: str, chat_session_id: str, title: str) -> sqlite3.Row | None:
+    now = utc_now()
+
+    with connect() as connection:
+        connection.execute(
+            """
+            UPDATE chat_sessions
+            SET title = ?, updated_at = ?
+            WHERE id = ? AND user_id = ?
+            """,
+            (title, now, chat_session_id, user_id),
+        )
+        connection.commit()
+        row = connection.execute(
+            "SELECT id, title, created_at, updated_at FROM chat_sessions WHERE id = ? AND user_id = ?",
+            (chat_session_id, user_id),
+        ).fetchone()
+
+    return row
+
+
+def delete_chat_session(user_id: str, chat_session_id: str) -> bool:
+    with connect() as connection:
+        row = connection.execute(
+            "SELECT id FROM chat_sessions WHERE id = ? AND user_id = ?",
+            (chat_session_id, user_id),
+        ).fetchone()
+        if row is None:
+            return False
+
+        connection.execute(
+            "DELETE FROM tool_calls WHERE message_id IN (SELECT id FROM messages WHERE chat_session_id = ?)",
+            (chat_session_id,),
+        )
+        connection.execute(
+            "DELETE FROM executions WHERE confirmation_id IN (SELECT id FROM confirmations WHERE chat_session_id = ?)",
+            (chat_session_id,),
+        )
+        connection.execute("DELETE FROM confirmations WHERE chat_session_id = ?", (chat_session_id,))
+        connection.execute("DELETE FROM messages WHERE chat_session_id = ?", (chat_session_id,))
+        connection.execute("DELETE FROM chat_sessions WHERE id = ? AND user_id = ?", (chat_session_id, user_id))
+        connection.commit()
+
+    return True
+
+

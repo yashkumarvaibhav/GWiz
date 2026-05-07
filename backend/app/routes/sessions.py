@@ -1,0 +1,231 @@
+from __future__ import annotations
+
+import json
+import re
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+
+from app.chat_engine import TurnResult, handle_chat_turn
+from app.db import append_message, create_chat_session, create_confirmation, create_tool_call, delete_chat_session, get_chat_session, get_pending_confirmation, list_chat_sessions, list_messages, list_tool_calls, update_chat_session_title
+from app.dependencies import CurrentUser, get_current_user
+from app.schemas import ChatSessionSummary, ConfirmationRecord, CreateSessionRequest, PostMessageRequest, PostMessageResponse, SessionDetailResponse, StoredMessage, ToolCallRecord, UpdateSessionRequest
+
+
+router = APIRouter(prefix="/sessions", tags=["sessions"])
+
+
+def _derive_session_title(text: str) -> str:
+    cleaned = re.sub(r"\s+", " ", text).strip()
+    cleaned = re.sub(r"[?.!]+$", "", cleaned)
+    if not cleaned:
+        return "Conversation"
+
+    cleaned = cleaned[0].upper() + cleaned[1:]
+    if len(cleaned) <= 52:
+        return cleaned
+
+    shortened = cleaned[:52].rstrip()
+    if " " in shortened:
+        shortened = shortened.rsplit(" ", 1)[0]
+    return shortened.rstrip(" ,;:-") + "..."
+
+
+def _serialize_session(row) -> ChatSessionSummary:
+    return ChatSessionSummary(
+        id=str(row["id"]),
+        title=row["title"],
+        created_at=str(row["created_at"]),
+        updated_at=str(row["updated_at"]),
+    )
+
+
+def _serialize_message(row) -> StoredMessage:
+    metadata_value: str | None = None
+    try:
+        raw_metadata = row["metadata_json"]
+    except (IndexError, KeyError):
+        raw_metadata = None
+    if raw_metadata is not None:
+        metadata_value = str(raw_metadata)
+    return StoredMessage(
+        id=str(row["id"]),
+        role=str(row["role"]),
+        content=str(row["content"]),
+        view_context_json=row["view_context_json"],
+        metadata_json=metadata_value,
+        ts=str(row["ts"]),
+    )
+
+
+def _serialize_tool_call(row) -> ToolCallRecord:
+    return ToolCallRecord(
+        id=str(row["id"]),
+        message_id=str(row["message_id"]),
+        tool=str(row["tool"]),
+        argv=json.loads(str(row["argv_json"])),
+        result_json=json.loads(str(row["result_json"])) if row["result_json"] else None,
+        exit_code=int(row["exit_code"]),
+        duration_ms=int(row["duration_ms"]),
+        ts=str(row["ts"]),
+    )
+
+
+def _serialize_confirmation(row) -> ConfirmationRecord:
+    return ConfirmationRecord(
+        id=str(row["id"]),
+        session_id=str(row["chat_session_id"]),
+        argv=json.loads(str(row["argv_json"])),
+        preview=json.loads(str(row["preview_json"])),
+        risk_class=str(row["risk_class"]),
+        status=str(row["status"]),
+        edited_argv=json.loads(str(row["edited_argv_json"])) if row["edited_argv_json"] else None,
+        created_at=str(row["created_at"]),
+        resolved_at=str(row["resolved_at"]) if row["resolved_at"] else None,
+    )
+
+
+@router.get("", response_model=list[ChatSessionSummary])
+def get_sessions(
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    current_user: CurrentUser = Depends(get_current_user),
+) -> list[ChatSessionSummary]:
+    rows = list_chat_sessions(current_user.id, limit=limit, offset=offset)
+    return [_serialize_session(row) for row in rows]
+
+
+@router.post("", response_model=ChatSessionSummary, status_code=status.HTTP_201_CREATED)
+def post_session(
+    payload: CreateSessionRequest | None = None,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> ChatSessionSummary:
+    row = create_chat_session(current_user.id, title=payload.title if payload else None)
+    return _serialize_session(row)
+
+
+@router.patch("/{session_id}", response_model=ChatSessionSummary)
+def patch_session(
+    session_id: str,
+    payload: UpdateSessionRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> ChatSessionSummary:
+    title = payload.title.strip()
+    if not title:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Session title cannot be empty")
+
+    row = update_chat_session_title(current_user.id, session_id, title)
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+    return _serialize_session(row)
+
+
+@router.delete("/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
+def remove_session(
+    session_id: str,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> Response:
+    deleted = delete_chat_session(current_user.id, session_id)
+    if not deleted:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/{session_id}", response_model=SessionDetailResponse)
+def get_session_detail(
+    session_id: str,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> SessionDetailResponse:
+    row = get_chat_session(current_user.id, session_id)
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+
+    messages = list_messages(session_id)
+    pending_confirmation = get_pending_confirmation(current_user.id, session_id)
+    return SessionDetailResponse(
+        session=_serialize_session(row),
+        messages=[_serialize_message(message_row) for message_row in messages],
+        tool_calls=[_serialize_tool_call(tool_call_row) for tool_call_row in list_tool_calls(session_id)],
+        pending_confirmation=_serialize_confirmation(pending_confirmation) if pending_confirmation else None,
+    )
+
+
+@router.post("/{session_id}/messages", response_model=PostMessageResponse)
+def post_message(
+    session_id: str,
+    payload: PostMessageRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> PostMessageResponse:
+    row = get_chat_session(current_user.id, session_id)
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+
+    view_context_json = payload.view_context.model_dump_json(exclude_none=True) if payload.view_context else None
+    user_message = append_message(
+        chat_session_id=session_id,
+        role="user",
+        content=payload.text,
+        view_context_json=view_context_json,
+    )
+    conversation_history = list_messages(session_id)
+
+    current_title = str(row["title"] or "").strip()
+    if (not current_title or current_title.lower() == "new conversation") and sum(
+        1 for message_row in conversation_history if str(message_row["role"]) == "user"
+    ) == 1:
+        updated_row = update_chat_session_title(current_user.id, session_id, _derive_session_title(payload.text))
+        if updated_row is not None:
+            row = updated_row
+
+    turn_result: TurnResult = handle_chat_turn(
+        user_id=current_user.id,
+        user_email=current_user.email,
+        granted_scopes=current_user.scopes,
+        user_message=payload.text,
+        conversation_history=conversation_history,
+    )
+    assistant_metadata_json = (
+        json.dumps(turn_result.metadata, ensure_ascii=False)
+        if turn_result.metadata
+        else None
+    )
+    assistant_message = append_message(
+        chat_session_id=session_id,
+        role="assistant",
+        content=turn_result.assistant_content,
+        metadata_json=assistant_metadata_json,
+    )
+    pending_confirmation = None
+
+    if turn_result.pending_confirmation is not None:
+        pending_confirmation_row = create_confirmation(
+            chat_session_id=session_id,
+            user_id=current_user.id,
+            argv=list(turn_result.pending_confirmation["argv"]),
+            preview=dict(turn_result.pending_confirmation["preview"]),
+            risk_class=str(turn_result.pending_confirmation["risk_class"]),
+        )
+        pending_confirmation = _serialize_confirmation(pending_confirmation_row)
+
+    persisted_tool_calls: list[ToolCallRecord] = []
+    for tool_call in turn_result.tool_calls:
+        tool_call_row = create_tool_call(
+            message_id=assistant_message["id"],
+            tool=tool_call.tool,
+            argv=tool_call.argv,
+            result_json=tool_call.result_json,
+            exit_code=tool_call.exit_code,
+            duration_ms=tool_call.duration_ms,
+        )
+        persisted_tool_calls.append(_serialize_tool_call(tool_call_row))
+
+    session_row = get_chat_session(current_user.id, session_id)
+    if session_row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+
+    return PostMessageResponse(
+        session=_serialize_session(session_row),
+        user_message=_serialize_message(user_message),
+        assistant_message=_serialize_message(assistant_message),
+        tool_calls=persisted_tool_calls,
+        pending_confirmation=pending_confirmation,
+    )

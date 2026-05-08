@@ -511,3 +511,94 @@ def _latest_view_context(conversation_history: Sequence[Mapping[str, Any]]) -> d
     return None
 
 
+def _selected_thread_summary_prompt(user_message: str) -> bool:
+    normalized = user_message.lower().strip()
+    return normalized in {
+        "summarize this selected thread",
+        "summarize this thread",
+        "summarize selected thread",
+    }
+
+
+def _fallback_selected_thread_summary(thread: Mapping[str, Any]) -> str:
+    subject = _clean_text(str(thread.get("subject") or "selected thread"))
+    participants = thread.get("participants") or []
+    messages = thread.get("messages") or []
+    snippets: list[str] = []
+    for message in messages[:3]:
+        if not isinstance(message, Mapping):
+            continue
+        sender = _clean_text(str(message.get("sender") or message.get("from") or "")) or "Unknown sender"
+        snippet = _shorten_for_prompt(str(message.get("body") or message.get("snippet") or ""), limit=180)
+        if snippet:
+            snippets.append(f"- {sender}: {snippet}")
+
+    parts = [
+        f'Selected thread: "{subject}".',
+        f'Message count: {int(thread.get("message_count") or len(messages) or 0)}.',
+    ]
+    if isinstance(participants, list) and participants:
+        parts.append("Participants: " + ", ".join(_clean_text(str(item)) for item in participants if _clean_text(str(item))) + ".")
+    if snippets:
+        parts.append("Key excerpts:\n" + "\n".join(snippets))
+    return "\n\n".join(parts)
+
+
+def _handle_selected_thread_summary(
+    *,
+    user_message: str,
+    conversation_history: Sequence[Mapping[str, Any]],
+) -> TurnResult | None:
+    if not _selected_thread_summary_prompt(user_message):
+        return None
+
+    view_context = _latest_view_context(conversation_history)
+    if not view_context:
+        return TurnResult(
+            assistant_content="Select a Gmail thread in the reading pane first, then ask me to summarize it.",
+            tool_calls=[],
+        )
+
+    selection = view_context.get("selection") or []
+    if not isinstance(selection, list):
+        selection = []
+
+    selected_thread = next(
+        (
+            item
+            for item in selection
+            if isinstance(item, dict) and str(item.get("kind") or "") == "gmail.thread"
+        ),
+        None,
+    )
+    if selected_thread is None:
+        return TurnResult(
+            assistant_content="Select a Gmail thread in the reading pane first, then ask me to summarize it.",
+            tool_calls=[],
+        )
+
+    provider = get_llm_provider()
+    if provider is not None:
+        prompt = (
+            "Summarize the selected Gmail thread using only the provided context.\n"
+            "Do not ask for IDs, do not request more data, and do not invent facts.\n"
+            "Focus on the topic, the participants, and the latest status.\n\n"
+            f"Thread context:\n{json.dumps(selected_thread, ensure_ascii=False)}"
+        )
+        try:
+            response = provider.generate_content(
+                contents=[types.Content(role="user", parts=[types.Part(text=prompt)])],
+                system_instruction="Return a concise plain-text summary of the selected Gmail thread.",
+                function_declarations=[],
+            )
+            summary = _clean_text(response.text)
+            if summary:
+                return TurnResult(assistant_content=summary, tool_calls=[])
+        except Exception:
+            pass
+
+    return TurnResult(
+        assistant_content=_fallback_selected_thread_summary(selected_thread),
+        tool_calls=[],
+    )
+

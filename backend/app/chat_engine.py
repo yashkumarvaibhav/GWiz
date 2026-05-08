@@ -743,3 +743,20 @@ def _handle_selected_calendar_event_summary(
     )
 
 
+def _header_map(message: dict) -> dict[str, str]:
+    payload = message.get("payload") or {}
+    headers = payload.get("headers") or []
+    mapped: dict[str, str] = {}
+    for header in headers:
+        name = header.get("name")
+        value = header.get("value")
+        if name and value:
+            mapped[str(name).lower()] = str(value)
+    return mapped
+
+
+def _read_only_argv(argv: list[str]) -> bool:
+    verb = _argv_operation(argv)
+    return verb in READ_ONLY_VERBS if verb is not None else False
+
+

@@ -602,3 +602,144 @@ def _handle_selected_thread_summary(
         tool_calls=[],
     )
 
+def _selected_calendar_event_prompt(user_message: str) -> bool:
+    normalized = user_message.lower().strip()
+    if normalized in {
+        "summarize this selected event",
+        "summarize selected event",
+        "summarize this event",
+        "what is this event about",
+        "who is attending this event",
+        "who's attending this event",
+        "when is this event",
+        "when is this meeting",
+    }:
+        return True
+
+    return (
+        any(marker in normalized for marker in ["selected event", "this event", "selected meeting", "this meeting"])
+        and any(keyword in normalized for keyword in ["summarize", "summary", "who", "what", "when", "attend"])
+    )
+
+
+def _parse_calendar_datetime(value: str | None) -> datetime | None:
+    if not value:
+        return None
+
+    normalized = value.strip()
+    if not normalized:
+        return None
+
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", normalized):
+        normalized = f"{normalized}T00:00:00+00:00"
+    elif normalized.endswith("Z"):
+        normalized = normalized[:-1] + "+00:00"
+
+    try:
+        return datetime.fromisoformat(normalized)
+    except ValueError:
+        return None
+
+
+def _format_calendar_clock(value: datetime) -> str:
+    return value.strftime("%I:%M %p").lstrip("0")
+
+
+def _format_calendar_event_window(start: str | None, end: str | None, is_all_day: bool) -> str:
+    start_value = _parse_calendar_datetime(start)
+    if start_value is None:
+        return "Unknown time"
+
+    if is_all_day:
+        end_value = _parse_calendar_datetime(end)
+        if end_value is not None:
+            end_value -= timedelta(days=1)
+        if end_value is None or start_value.date() == end_value.date():
+            return f"{start_value.strftime('%a, %b %d')} (all day)"
+        return f"{start_value.strftime('%b %d')} to {end_value.strftime('%b %d')} (all day)"
+
+    end_value = _parse_calendar_datetime(end)
+    start_label = f"{start_value.strftime('%a, %b %d')} at {_format_calendar_clock(start_value)}"
+    if end_value is None:
+        return start_label
+
+    if start_value.date() == end_value.date():
+        return f"{start_label} to {_format_calendar_clock(end_value)}"
+
+    return f"{start_label} to {end_value.strftime('%a, %b %d')} at {_format_calendar_clock(end_value)}"
+
+
+def _fallback_selected_calendar_event_summary(event: Mapping[str, Any]) -> str:
+    title = _clean_text(str(event.get("title") or "selected event"))
+    when = _format_calendar_event_window(
+        str(event.get("start") or ""),
+        str(event.get("end") or ""),
+        bool(event.get("is_all_day")),
+    )
+    location = _clean_text(str(event.get("location") or ""))
+    description = _shorten_for_prompt(str(event.get("description") or ""), limit=280)
+    attendees = event.get("attendees") or []
+    attendee_summaries: list[str] = []
+    if isinstance(attendees, list):
+        for attendee in attendees[:6]:
+            if not isinstance(attendee, Mapping):
+                continue
+            label = _clean_text(str(attendee.get("name") or attendee.get("email") or "attendee"))
+            status = _clean_text(str(attendee.get("response_status") or ""))
+            attendee_summaries.append(f"{label} ({status})" if status else label)
+
+    parts = [f'Selected event: "{title}".', f"When: {when}."]
+    if location:
+        parts.append(f"Where: {location}.")
+    if attendee_summaries:
+        parts.append("Attendees: " + ", ".join(attendee_summaries) + ".")
+    elif event.get("attendee_count"):
+        parts.append(f"Attendees: {event.get('attendee_count')}.")
+    if description:
+        parts.append(f"Description: {description}")
+    if event.get("hangout_link"):
+        parts.append("A meeting link is attached to this event.")
+    if event.get("recurrence"):
+        parts.append("This event is part of a recurring series.")
+    return "\n\n".join(parts)
+
+
+def _handle_selected_calendar_event_summary(
+    *,
+    user_message: str,
+    conversation_history: Sequence[Mapping[str, Any]],
+) -> TurnResult | None:
+    if not _selected_calendar_event_prompt(user_message):
+        return None
+
+    view_context = _latest_view_context(conversation_history)
+    if not view_context:
+        return TurnResult(
+            assistant_content="Select a Calendar event in the service pane first, then ask me about that event.",
+            tool_calls=[],
+        )
+
+    selection = view_context.get("selection") or []
+    if not isinstance(selection, list):
+        selection = []
+
+    selected_event = next(
+        (
+            item
+            for item in selection
+            if isinstance(item, dict) and str(item.get("kind") or "") == "calendar.event"
+        ),
+        None,
+    )
+    if selected_event is None:
+        return TurnResult(
+            assistant_content="Select a Calendar event in the service pane first, then ask me about that event.",
+            tool_calls=[],
+        )
+
+    return TurnResult(
+        assistant_content=_fallback_selected_calendar_event_summary(selected_event),
+        tool_calls=[],
+    )
+
+

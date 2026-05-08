@@ -398,3 +398,116 @@ def get_llm_provider() -> LLMProvider | None:
     return ProviderChain(providers) if len(providers) > 1 else providers[0]
 
 
+def _parse_json_payload(raw_text: str) -> object | None:
+    cleaned = raw_text.strip()
+    if not cleaned:
+        return None
+
+    fence_match = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", cleaned, flags=re.DOTALL | re.IGNORECASE)
+    if fence_match:
+        cleaned = fence_match.group(1).strip()
+
+    try:
+        return json.loads(cleaned)
+    except json.JSONDecodeError:
+        return {"raw": cleaned}
+
+
+def _clean_text(value: str | None) -> str:
+    if not value:
+        return ""
+
+    cleaned = html.unescape(value)
+    cleaned = re.sub(r"[\u200b-\u200f\ufeff\u034f]+", " ", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned)
+    return cleaned.strip()
+
+
+def _shorten_for_prompt(value: str, limit: int = 180) -> str:
+    cleaned = _clean_text(value)
+    if len(cleaned) <= limit:
+        return cleaned
+    return cleaned[: limit - 3].rstrip() + "..."
+
+
+def _format_view_context(raw_context: Any) -> str:
+    if not raw_context:
+        return ""
+
+    try:
+        parsed = json.loads(str(raw_context)) if not isinstance(raw_context, dict) else raw_context
+    except json.JSONDecodeError:
+        return ""
+
+    if not isinstance(parsed, dict):
+        return ""
+
+    lines: list[str] = []
+    active_service = _clean_text(str(parsed.get("active_service") or ""))
+    if active_service:
+        lines.append(f"Active service: {active_service}")
+
+    selection = parsed.get("selection") or []
+    if isinstance(selection, list) and selection:
+        lines.append("Current selection:")
+        for index, item in enumerate(selection[:6], start=1):
+            if not isinstance(item, dict):
+                continue
+
+            kind = _clean_text(str(item.get("kind") or "item"))
+            parts: list[str] = []
+            for key in ("subject", "title", "sender", "from", "date", "start", "end", "location"):
+                value = _shorten_for_prompt(str(item.get(key) or ""), limit=120)
+                if value:
+                    parts.append(f"{key}={value}")
+
+            if item.get("message_count") is not None:
+                parts.append(f"messages={item.get('message_count')}")
+
+            if item.get("attendee_count") is not None:
+                parts.append(f"attendees={item.get('attendee_count')}")
+
+            snippet = _shorten_for_prompt(str(item.get("snippet") or ""), limit=180)
+            if snippet:
+                parts.append(f"snippet={snippet}")
+
+            messages = item.get("messages") or []
+            if isinstance(messages, list) and messages:
+                excerpts: list[str] = []
+                for message in messages[:3]:
+                    if not isinstance(message, dict):
+                        continue
+                    sender = _shorten_for_prompt(str(message.get("sender") or message.get("from") or ""), limit=60)
+                    body = _shorten_for_prompt(str(message.get("body") or message.get("snippet") or ""), limit=140)
+                    if sender or body:
+                        excerpts.append(f"{sender}: {body}".strip(": "))
+                if excerpts:
+                    parts.append("message_excerpt=" + " | ".join(excerpts))
+
+            lines.append(f"{index}. {kind}: " + ("; ".join(parts) if parts else "selected"))
+
+    return "\n".join(lines)
+
+
+def _parse_view_context(raw_context: Any) -> dict[str, Any] | None:
+    if not raw_context:
+        return None
+
+    try:
+        parsed = json.loads(str(raw_context)) if not isinstance(raw_context, dict) else raw_context
+    except json.JSONDecodeError:
+        return None
+
+    return parsed if isinstance(parsed, dict) else None
+
+
+def _latest_view_context(conversation_history: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
+    for message in reversed(conversation_history):
+        if str(_row_value(message, "role") or "") != "user":
+            continue
+        parsed = _parse_view_context(_row_value(message, "view_context_json"))
+        if parsed is not None:
+            return parsed
+    return None
+
+

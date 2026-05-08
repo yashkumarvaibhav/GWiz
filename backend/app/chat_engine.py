@@ -87,3 +87,66 @@ ATTENDEE_PRONOUNS = {"him", "her", "them", "his", "hers", "their", "theirs"}
 
 
 @dataclass
+class ToolExecution:
+    tool: str
+    argv: list[str]
+    result_json: object | None
+    exit_code: int
+    duration_ms: int
+
+
+@dataclass
+class TurnResult:
+    assistant_content: str
+    tool_calls: list[ToolExecution]
+    pending_confirmation: dict[str, Any] | None = None
+    metadata: dict[str, Any] | None = None
+
+
+@dataclass
+class LLMFunctionCallRequest:
+    id: str
+    name: str
+    args: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class LLMResponse:
+    text: str = ""
+    function_calls: list[LLMFunctionCallRequest] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class MeetingInviteIntent:
+    recipient: str
+    start_at: datetime
+    end_at: datetime
+    subject: str | None = None
+    description: str | None = None
+
+
+@dataclass(frozen=True)
+class CalendarAvailabilityIntent:
+    recipient: str
+    start_at: datetime | None
+    end_at: datetime | None
+    day_token: str
+
+
+@dataclass
+class CalendarInvitePreparation:
+    confirmation: dict[str, Any] | None
+    tool_calls: list[ToolExecution]
+    assistant_content: str
+
+
+class LLMProvider(Protocol):
+    def generate_content(
+        self,
+        *,
+        contents: list[types.Content],
+        system_instruction: str,
+        function_declarations: list[dict[str, Any]],
+    ) -> LLMResponse: ...
+
+

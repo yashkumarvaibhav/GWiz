@@ -944,3 +944,198 @@ def _build_system_instruction(user_email: str, granted_scopes: Sequence[str]) ->
     )
 
 
+def _history_to_contents(conversation_history: Sequence[Mapping[str, Any]]) -> list[types.Content]:
+    contents: list[types.Content] = []
+    for message in conversation_history[-MAX_LLM_HISTORY_MESSAGES:]:
+        role = "model" if str(message["role"]) == "assistant" else "user"
+        text = str(message["content"]).strip()
+        if role == "user":
+            view_context = _format_view_context(_row_value(message, "view_context_json"))
+            if view_context:
+                text = f"{text}\n\nSelection context:\n{view_context}"
+        if not text:
+            continue
+        contents.append(types.Content(role=role, parts=[types.Part(text=text)]))
+    return contents
+
+
+def _candidate_content(response: Any) -> types.Content | None:
+    candidates = getattr(response, "candidates", None) or []
+    if not candidates:
+        return None
+    return getattr(candidates[0], "content", None)
+
+
+def _response_parts(response: Any) -> list[types.Part]:
+    content = _candidate_content(response)
+    if content is None or not getattr(content, "parts", None):
+        return []
+    return list(content.parts)
+
+
+def _response_text(parts: Sequence[types.Part]) -> str:
+    fragments = [_clean_text(part.text) for part in parts if getattr(part, "text", None)]
+    return "\n\n".join(fragment for fragment in fragments if fragment)
+
+
+def _response_function_calls(parts: Sequence[types.Part]) -> list[types.FunctionCall]:
+    return [part.function_call for part in parts if getattr(part, "function_call", None)]
+
+
+def _truncate_text(value: str, limit: int = MAX_TOOL_RESULT_CHARS) -> str:
+    if len(value) <= limit:
+        return value
+    return value[: limit - 15].rstrip() + " ...[truncated]"
+
+
+def _tool_payload_for_model(tool_call: ToolExecution) -> dict[str, Any]:
+    result_payload = tool_call.result_json
+    if result_payload is not None:
+        serialized = json.dumps(result_payload, ensure_ascii=False)
+        if len(serialized) > MAX_TOOL_RESULT_CHARS:
+            result_payload = {
+                "truncated": True,
+                "preview": _truncate_text(serialized),
+                "original_length": len(serialized),
+            }
+
+    return {
+        "tool": tool_call.tool,
+        "argv": tool_call.argv,
+        "exit_code": tool_call.exit_code,
+        "duration_ms": tool_call.duration_ms,
+        "result": result_payload,
+    }
+
+
+def _tool_requests_confirmation(tool_call: ToolExecution) -> bool:
+    if not isinstance(tool_call.result_json, dict):
+        return False
+    return tool_call.result_json.get("type") == "confirmation_request"
+
+
+def _tool_error(tool: str, argv: list[str], message: str) -> ToolExecution:
+    return ToolExecution(
+        tool=tool,
+        argv=argv,
+        result_json={"error": message},
+        exit_code=2,
+        duration_ms=0,
+    )
+
+
+def _dispatch_tool(function_call: types.FunctionCall | LLMFunctionCallRequest, user_id: str) -> ToolExecution:
+    tool_name = function_call.name or "unknown_tool"
+    raw_args = function_call.args or {}
+    if not isinstance(raw_args, dict):
+        return _tool_error(tool_name, [], "Tool arguments must be an object.")
+
+    try:
+        if tool_name == "gws_help":
+            path = _clean_text(str(raw_args.get("path", "")))
+            if not path:
+                return _tool_error(tool_name, [], "Missing required argument: path.")
+            return gws_help(path)
+
+        if tool_name == "gws_schema":
+            method = _clean_text(str(raw_args.get("method", "")))
+            if not method:
+                return _tool_error(tool_name, [], "Missing required argument: method.")
+            return gws_schema(method)
+
+        if tool_name == "gws_exec":
+            argv = raw_args.get("argv")
+            if not isinstance(argv, list) or not all(isinstance(item, str) for item in argv):
+                return _tool_error(tool_name, [], "The argv argument must be a list of strings.")
+            return gws_exec(list(argv), user_id)
+    except Exception as exc:
+        argv = raw_args.get("argv") if isinstance(raw_args.get("argv"), list) else []
+        argv_list = [str(item) for item in argv] if argv else []
+        return _tool_error(tool_name, argv_list, _clean_text(str(exc)) or "Tool execution failed.")
+
+    return _tool_error(tool_name, [], "Unknown tool requested.")
+
+
+def _handle_llm_turn(
+    *,
+    user_id: str,
+    user_email: str,
+    granted_scopes: Sequence[str],
+    conversation_history: Sequence[Mapping[str, Any]],
+) -> TurnResult:
+    provider = get_llm_provider()
+    if provider is None:
+        raise RuntimeError("No LLM provider is configured.")
+
+    contents = _history_to_contents(conversation_history)
+    tool_calls: list[ToolExecution] = []
+    system_instruction = _build_system_instruction(user_email, granted_scopes)
+    declarations = _function_declarations()
+
+    for _ in range(MAX_LLM_TOOL_STEPS):
+        response = provider.generate_content(
+            contents=contents,
+            system_instruction=system_instruction,
+            function_declarations=declarations,
+        )
+
+        if not response.text and not response.function_calls:
+            break
+
+        if not response.function_calls:
+            assistant_text = _clean_text(response.text)
+            if assistant_text:
+                return TurnResult(assistant_content=assistant_text, tool_calls=tool_calls)
+            break
+
+        contents.append(
+            types.Content(
+                role="model",
+                parts=[
+                    types.Part(
+                        function_call=types.FunctionCall(
+                            id=function_call.id,
+                            name=function_call.name,
+                            args=function_call.args,
+                        )
+                    )
+                    for function_call in response.function_calls
+                ],
+            )
+        )
+
+        function_responses: list[types.Part] = []
+        for function_call in response.function_calls:
+            execution = _dispatch_tool(function_call, user_id)
+            tool_calls.append(execution)
+            if _tool_requests_confirmation(execution):
+                confirmation_request = execution.result_json.get("confirmation") if isinstance(execution.result_json, dict) else None
+                return TurnResult(
+                    assistant_content="I prepared a change for review. Approve, edit and approve, or cancel it before anything is executed.",
+                    tool_calls=tool_calls,
+                    pending_confirmation=confirmation_request if isinstance(confirmation_request, dict) else None,
+                )
+            function_responses.append(
+                types.Part(
+                    function_response=types.FunctionResponse(
+                        id=function_call.id,
+                        name=function_call.name,
+                        response={"result": _tool_payload_for_model(execution)},
+                    )
+                )
+            )
+
+        contents.append(types.Content(role="user", parts=function_responses))
+
+    if tool_calls:
+        return TurnResult(
+            assistant_content=(
+                "I hit the current tool-loop limit before finishing the answer cleanly. "
+                "Please narrow the request and try again."
+            ),
+            tool_calls=tool_calls,
+        )
+
+    raise RuntimeError("The configured LLM providers returned no usable content.")
+
+

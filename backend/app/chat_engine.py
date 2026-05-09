@@ -865,3 +865,51 @@ def _is_auth_error(result_json: object | None, stderr: str) -> bool:
     return "autherror" in lower_stderr or "invalid authentication credentials" in lower_stderr
 
 
+def _function_declarations() -> list[dict[str, Any]]:
+    return [
+        {
+            "name": "gws_help",
+            "description": "Look up CLI help for a dotted gws path such as gmail.users.threads.list before constructing unfamiliar commands.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "The dotted gws command path, for example gmail.users.messages.get.",
+                    }
+                },
+                "required": ["path"],
+            },
+        },
+        {
+            "name": "gws_schema",
+            "description": "Fetch the JSON schema for a Google Workspace API method when you need request or response shape details.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "method": {
+                        "type": "string",
+                        "description": "A dotted Google Workspace API method like gmail.users.messages.send or gmail.users.threads.get.",
+                    }
+                },
+                "required": ["method"],
+            },
+        },
+        {
+            "name": "gws_exec",
+            "description": "Run a gws CLI command as argv. Read-only verbs execute immediately. Mutating or destructive verbs must be held for confirmation before they run.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "argv": {
+                        "type": "array",
+                        "description": "The exact gws argv tokens without the binary name, for example ['gmail', 'users', 'threads', 'list', '--params', '{\"userId\":\"me\"}'].",
+                        "items": {"type": "string"},
+                    }
+                },
+                "required": ["argv"],
+            },
+        },
+    ]
+
+

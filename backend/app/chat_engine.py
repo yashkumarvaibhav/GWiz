@@ -760,3 +760,108 @@ def _read_only_argv(argv: list[str]) -> bool:
     return verb in READ_ONLY_VERBS if verb is not None else False
 
 
+def _argv_operation(argv: Sequence[str]) -> str | None:
+    known_verbs = READ_ONLY_VERBS | MUTATION_VERBS | DESTRUCTIVE_VERBS
+    for token in argv:
+        if token.startswith("-"):
+            break
+
+        normalized = token.lower().lstrip("+")
+        if normalized in known_verbs:
+            return normalized
+
+        for fragment in re.findall(r"[A-Z]+(?=[A-Z][a-z]|$)|[A-Z]?[a-z]+", token.lstrip("+")):
+            fragment_normalized = fragment.lower()
+            if fragment_normalized in known_verbs:
+                return fragment_normalized
+
+    return None
+
+
+def _argv_risk_class(argv: list[str]) -> str:
+    verb = _argv_operation(argv)
+    if verb is None:
+        return "mutation"
+
+    if verb in READ_ONLY_VERBS:
+        return "read_only"
+    if verb in DESTRUCTIVE_VERBS:
+        return "destructive"
+    if verb in MUTATION_VERBS:
+        return "mutation"
+    return "mutation"
+
+
+def _current_access_token(user_id: str) -> str:
+    row = get_user_token_state(user_id)
+    if row is None:
+        raise ValueError("No Google access token is available for this user. Sign in again and retry.")
+
+    if row["access_token"] and not _token_expires_soon(row):
+        return str(row["access_token"])
+
+    return _refresh_access_token(user_id, row)
+
+
+def _parse_expiry(value: Any) -> datetime | None:
+    if not value:
+        return None
+
+    try:
+        parsed = datetime.fromisoformat(str(value))
+    except ValueError:
+        return None
+
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=UTC)
+
+    return parsed.astimezone(UTC)
+
+
+def _row_value(row: Mapping[str, Any], key: str) -> Any:
+    try:
+        return row[key]
+    except Exception:
+        return None
+
+
+def _token_expires_soon(row: Mapping[str, Any]) -> bool:
+    expires_at = _parse_expiry(_row_value(row, "access_token_expires_at"))
+    if expires_at is None:
+        return True
+
+    return expires_at <= datetime.now(UTC) + timedelta(seconds=60)
+
+
+def _refresh_access_token(user_id: str, row: Mapping[str, Any]) -> str:
+    refresh_token_enc = _row_value(row, "refresh_token_enc")
+    if not refresh_token_enc:
+        raise ValueError("No Google refresh token is available for this user. Sign in again and retry.")
+
+    refresh_token = decrypt_refresh_token(bytes(refresh_token_enc))
+    refreshed = refresh_google_access_token(refresh_token)
+    access_token = refreshed.get("access_token")
+    if not access_token:
+        raise ValueError("Google did not return a refreshed access token.")
+
+    scopes = refreshed.get("scope")
+    scope_list = str(scopes).split() if scopes else None
+    update_user_access_token(
+        user_id=user_id,
+        access_token=str(access_token),
+        expires_in=refreshed.get("expires_in"),
+        scopes=scope_list,
+    )
+    return str(access_token)
+
+
+def _is_auth_error(result_json: object | None, stderr: str) -> bool:
+    if isinstance(result_json, dict):
+        error = result_json.get("error")
+        if isinstance(error, dict) and error.get("code") == 401:
+            return True
+
+    lower_stderr = stderr.lower()
+    return "autherror" in lower_stderr or "invalid authentication credentials" in lower_stderr
+
+

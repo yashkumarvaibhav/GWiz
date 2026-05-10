@@ -1139,3 +1139,50 @@ def _handle_llm_turn(
     raise RuntimeError("The configured LLM providers returned no usable content.")
 
 
+def gws_help(path: str) -> ToolExecution:
+    binary = resolve_gws_binary()
+    if not binary:
+        raise FileNotFoundError("gws binary is not available")
+
+    argv = path.replace(".", " ").split()
+    started = time.perf_counter()
+    completed = subprocess.run(
+        [binary, *argv, "--help"],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    duration_ms = int((time.perf_counter() - started) * 1000)
+    result_json = {"text": completed.stdout.strip() or completed.stderr.strip()}
+    return ToolExecution(
+        tool="gws_help",
+        argv=argv,
+        result_json=result_json,
+        exit_code=completed.returncode,
+        duration_ms=duration_ms,
+    )
+
+
+def gws_schema(method: str) -> ToolExecution:
+    binary = resolve_gws_binary()
+    if not binary:
+        raise FileNotFoundError("gws binary is not available")
+
+    started = time.perf_counter()
+    completed = subprocess.run(
+        [binary, "schema", method],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    duration_ms = int((time.perf_counter() - started) * 1000)
+    result_json = _parse_json_payload(completed.stdout) or {"raw": completed.stderr.strip()}
+    return ToolExecution(
+        tool="gws_schema",
+        argv=[method],
+        result_json=result_json,
+        exit_code=completed.returncode,
+        duration_ms=duration_ms,
+    )
+
+

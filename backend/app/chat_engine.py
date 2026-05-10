@@ -1186,3 +1186,60 @@ def gws_schema(method: str) -> ToolExecution:
     )
 
 
+def gws_exec(argv: list[str], user_id: str) -> ToolExecution:
+    if not argv or _argv_operation(argv) is None:
+        return _tool_error(
+            "gws_exec",
+            argv,
+            "Invalid gws argv: no recognized verb. Real gws commands look like "
+            "['classroom','courses','list'] or ['classroom','courses','courseWork','studentSubmissions','list','--params','{...}']. "
+            "Call gws_help or gws_schema to discover the correct command shape before retrying.",
+        )
+
+    risk_class = _argv_risk_class(argv)
+    if risk_class != "read_only":
+        try:
+            _validate_mutation_argv(argv)
+        except ValueError as exc:
+            return _tool_error("gws_exec", argv, str(exc))
+        preview = _preview_for_argv(argv)
+        return ToolExecution(
+            tool="gws_exec",
+            argv=argv,
+            result_json={
+                "type": "confirmation_request",
+                "confirmation": {
+                    "argv": argv,
+                    "preview": preview,
+                    "risk_class": risk_class,
+                },
+            },
+            exit_code=0,
+            duration_ms=0,
+        )
+
+    access_token = _current_access_token(user_id)
+    started = time.perf_counter()
+    completed = run_gws(argv, access_token)
+    duration_ms = int((time.perf_counter() - started) * 1000)
+    result_json = _parse_json_payload(completed.stdout)
+
+    if completed.returncode != 0 and _is_auth_error(result_json, completed.stderr):
+        refreshed_token = _current_access_token(user_id)
+        retry_started = time.perf_counter()
+        completed = run_gws(argv, refreshed_token)
+        duration_ms += int((time.perf_counter() - retry_started) * 1000)
+        result_json = _parse_json_payload(completed.stdout)
+
+    if result_json is None:
+        result_json = {"stderr": completed.stderr.strip()} if completed.stderr.strip() else None
+
+    return ToolExecution(
+        tool="gws_exec",
+        argv=argv,
+        result_json=result_json,
+        exit_code=completed.returncode,
+        duration_ms=duration_ms,
+    )
+
+

@@ -1243,3 +1243,4295 @@ def gws_exec(argv: list[str], user_id: str) -> ToolExecution:
     )
 
 
+def execute_confirmed_mutation(argv: list[str], user_id: str) -> ToolExecution:
+    risk_class = _argv_risk_class(argv)
+    if risk_class == "read_only":
+        return gws_exec(argv, user_id)
+
+    access_token = _current_access_token(user_id)
+    started = time.perf_counter()
+    completed = run_gws(argv, access_token)
+    duration_ms = int((time.perf_counter() - started) * 1000)
+    result_json = _parse_json_payload(completed.stdout)
+    if result_json is None:
+        result_json = {"stderr": completed.stderr.strip()} if completed.stderr.strip() else None
+
+    return ToolExecution(
+        tool="gws_exec",
+        argv=argv,
+        result_json=result_json,
+        exit_code=completed.returncode,
+        duration_ms=duration_ms,
+    )
+
+
+def _threads_list(user_id: str, *, query: str, max_results: int = 5) -> ToolExecution:
+    params = {"userId": "me", "maxResults": max_results, "q": query}
+    return gws_exec(["gmail", "users", "threads", "list", "--params", json.dumps(params)], user_id)
+
+
+def _calendar_week_range() -> tuple[str, str]:
+    start = datetime.now(UTC)
+    start = start - timedelta(days=start.weekday())
+    start = start.replace(hour=0, minute=0, second=0, microsecond=0)
+    end = start + timedelta(days=7)
+    return start.isoformat().replace("+00:00", "Z"), end.isoformat().replace("+00:00", "Z")
+
+
+def _calendar_events_list(
+    user_id: str,
+    *,
+    start: str,
+    end: str,
+    calendar_id: str = "primary",
+    max_results: int = 12,
+) -> ToolExecution:
+    params = {
+        "calendarId": calendar_id,
+        "timeMin": start,
+        "timeMax": end,
+        "singleEvents": True,
+        "orderBy": "startTime",
+        "maxResults": max_results,
+    }
+    return gws_exec(["calendar", "events", "list", "--params", json.dumps(params)], user_id)
+
+
+def _thread_get(user_id: str, thread_id: str) -> ToolExecution:
+    params = {
+        "userId": "me",
+        "id": thread_id,
+        "format": "metadata",
+        "metadataHeaders": ["Subject", "From", "Date"],
+    }
+    return gws_exec(["gmail", "users", "threads", "get", "--params", json.dumps(params)], user_id)
+
+
+def _thread_get_for_reply(user_id: str, thread_id: str) -> ToolExecution:
+    params = {
+        "userId": "me",
+        "id": thread_id,
+        "format": "metadata",
+        "metadataHeaders": ["Subject", "From", "Date", "Message-ID", "References", "In-Reply-To"],
+    }
+    return execute_confirmed_mutation(["gmail", "users", "threads", "get", "--params", json.dumps(params)], user_id)
+
+
+def _format_unread_threads(tool_calls: list[ToolExecution]) -> str:
+    summaries: list[str] = []
+
+    for tool_call in tool_calls[1:]:
+        thread = tool_call.result_json or {}
+        if not isinstance(thread, dict):
+            continue
+
+        messages = thread.get("messages") or []
+        if not messages:
+            continue
+
+        first_message = messages[0]
+        headers = _header_map(first_message)
+        subject = _clean_text(headers.get("subject")) or "(no subject)"
+        sender = _clean_text(headers.get("from")) or "Unknown sender"
+        date = _clean_text(headers.get("date")) or "Unknown date"
+        snippet = _clean_text(first_message.get("snippet")) or "No preview available."
+        summaries.append(f"- {subject}\n  From: {sender}\n  Date: {date}\n  Preview: {snippet}")
+
+    if not summaries:
+        return "I did not find unread Gmail threads from the last seven days."
+
+    return "Here are the most recent unread Gmail threads from the last seven days:\n\n" + "\n\n".join(summaries)
+
+
+def _calendar_event_window_from_item(event: Mapping[str, Any]) -> tuple[str | None, str | None, bool]:
+    start = event.get("start") or {}
+    end = event.get("end") or {}
+    start_value = start.get("dateTime") or start.get("date") if isinstance(start, Mapping) else None
+    end_value = end.get("dateTime") or end.get("date") if isinstance(end, Mapping) else None
+    is_all_day = isinstance(start, Mapping) and bool(start.get("date") and not start.get("dateTime"))
+    return (
+        str(start_value) if start_value else None,
+        str(end_value) if end_value else None,
+        is_all_day,
+    )
+
+
+def _format_calendar_events(list_call: ToolExecution) -> str:
+    listing = list_call.result_json or {}
+    if not isinstance(listing, Mapping):
+        return "I could not read the Calendar response for this week."
+
+    items = listing.get("items") or listing.get("events") or []
+    if not isinstance(items, list) or not items:
+        return "I did not find any Calendar events scheduled for this week."
+
+    summaries: list[str] = []
+    for event in items[:8]:
+        if not isinstance(event, Mapping):
+            continue
+        title = _clean_text(str(event.get("summary") or "Untitled event"))
+        start, end, is_all_day = _calendar_event_window_from_item(event)
+        when = _format_calendar_event_window(start, end, is_all_day)
+        location = _clean_text(str(event.get("location") or ""))
+        attendees = event.get("attendees") or []
+        attendee_count = len(attendees) if isinstance(attendees, list) else 0
+        extras: list[str] = []
+        if location:
+            extras.append(f"Location: {location}")
+        if attendee_count:
+            extras.append(f"Attendees: {attendee_count}")
+        if event.get("hangoutLink") or event.get("conferenceData"):
+            extras.append("Meeting link available")
+
+        block = f"- {when} - {title}"
+        if extras:
+            block += "\n  " + "\n  ".join(extras)
+        summaries.append(block)
+
+    if not summaries:
+        return "I did not find any Calendar events scheduled for this week."
+
+    return "Here is your Calendar for this week:\n\n" + "\n\n".join(summaries)
+
+
+def _rfc3339(value: datetime) -> str:
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=UTC)
+    return value.isoformat().replace("+00:00", "Z")
+
+
+def _calendar_time_zone(value: str | None = None) -> str:
+    cleaned = _clean_text(value or "")
+    return cleaned or DEFAULT_CALENDAR_TIME_ZONE
+
+
+def _calendar_zoneinfo(value: str | None = None) -> ZoneInfo:
+    time_zone = _calendar_time_zone(value)
+    try:
+        return ZoneInfo(time_zone)
+    except ZoneInfoNotFoundError:
+        return ZoneInfo(DEFAULT_CALENDAR_TIME_ZONE)
+
+
+def _calendar_freebusy_query(
+    user_id: str,
+    *,
+    calendar_ids: Sequence[str],
+    start_at: datetime,
+    end_at: datetime,
+    time_zone: str | None = None,
+) -> ToolExecution:
+    body = {
+        "timeMin": _rfc3339(start_at),
+        "timeMax": _rfc3339(end_at),
+        "timeZone": _calendar_time_zone(time_zone),
+        "items": [{"id": calendar_id} for calendar_id in calendar_ids],
+    }
+    return gws_exec(["calendar", "freebusy", "query", "--json", json.dumps(body)], user_id)
+
+
+def _calendar_freebusy_payload(freebusy_call: ToolExecution, calendar_id: str) -> Mapping[str, Any] | None:
+    if not isinstance(freebusy_call.result_json, Mapping):
+        return None
+
+    calendars = freebusy_call.result_json.get("calendars")
+    if not isinstance(calendars, Mapping):
+        return None
+
+    payload = calendars.get(calendar_id)
+    if isinstance(payload, Mapping):
+        return payload
+
+    calendar_id_lower = calendar_id.lower()
+    for key, value in calendars.items():
+        if str(key).lower() == calendar_id_lower and isinstance(value, Mapping):
+            return value
+
+    return None
+
+
+def _calendar_freebusy_error_messages(freebusy_call: ToolExecution, calendar_id: str) -> list[str]:
+    if freebusy_call.exit_code != 0:
+        return ["Calendar free/busy lookup failed."]
+
+    payload = _calendar_freebusy_payload(freebusy_call, calendar_id)
+    if payload is None:
+        return ["Calendar did not return availability for that attendee."]
+
+    errors = payload.get("errors") or []
+    if not isinstance(errors, list):
+        return []
+
+    messages: list[str] = []
+    for error in errors:
+        if not isinstance(error, Mapping):
+            continue
+        message = _clean_text(str(error.get("message") or error.get("reason") or error.get("domain") or ""))
+        if message:
+            messages.append(message)
+    return messages
+
+
+def _datetime_for_comparison(value: datetime, reference: datetime) -> datetime:
+    if value.tzinfo is None and reference.tzinfo is not None:
+        return value.replace(tzinfo=reference.tzinfo)
+    if value.tzinfo is not None and reference.tzinfo is not None:
+        return value.astimezone(reference.tzinfo)
+    return value
+
+
+def _calendar_busy_blocks(freebusy_call: ToolExecution, calendar_id: str, *, reference: datetime) -> list[tuple[datetime, datetime]]:
+    payload = _calendar_freebusy_payload(freebusy_call, calendar_id)
+    if payload is None:
+        return []
+
+    busy_items = payload.get("busy") or []
+    if not isinstance(busy_items, list):
+        return []
+
+    blocks: list[tuple[datetime, datetime]] = []
+    for item in busy_items:
+        if not isinstance(item, Mapping):
+            continue
+        start = _parse_calendar_datetime(str(item.get("start") or ""))
+        end = _parse_calendar_datetime(str(item.get("end") or ""))
+        if start is None or end is None:
+            continue
+        start = _datetime_for_comparison(start, reference)
+        end = _datetime_for_comparison(end, reference)
+        if end > start:
+            blocks.append((start, end))
+    return sorted(blocks, key=lambda block: block[0])
+
+
+def _calendar_busy_conflicts(
+    freebusy_call: ToolExecution,
+    calendar_id: str,
+    *,
+    start_at: datetime,
+    end_at: datetime,
+) -> list[tuple[datetime, datetime]]:
+    conflicts: list[tuple[datetime, datetime]] = []
+    for busy_start, busy_end in _calendar_busy_blocks(freebusy_call, calendar_id, reference=start_at):
+        if busy_start < end_at and busy_end > start_at:
+            conflicts.append((max(busy_start, start_at), min(busy_end, end_at)))
+    return conflicts
+
+
+def _format_time_span(start_at: datetime, end_at: datetime) -> str:
+    if start_at.date() == end_at.date():
+        return f"{_format_calendar_clock(start_at)} to {_format_calendar_clock(end_at)}"
+    return _format_calendar_event_window(_rfc3339(start_at), _rfc3339(end_at), False)
+
+
+def _format_conflicts(conflicts: Sequence[tuple[datetime, datetime]]) -> str:
+    return ", ".join(_format_time_span(start, end) for start, end in conflicts[:3])
+
+
+def _free_windows_from_busy(
+    *,
+    busy_blocks: Sequence[tuple[datetime, datetime]],
+    start_at: datetime,
+    end_at: datetime,
+    minimum_duration: timedelta = timedelta(minutes=30),
+) -> list[tuple[datetime, datetime]]:
+    windows: list[tuple[datetime, datetime]] = []
+    cursor = start_at
+    for busy_start, busy_end in busy_blocks:
+        if busy_end <= cursor or busy_start >= end_at:
+            continue
+        clipped_start = max(busy_start, start_at)
+        clipped_end = min(busy_end, end_at)
+        if clipped_start > cursor and clipped_start - cursor >= minimum_duration:
+            windows.append((cursor, clipped_start))
+        if clipped_end > cursor:
+            cursor = clipped_end
+
+    if end_at > cursor and end_at - cursor >= minimum_duration:
+        windows.append((cursor, end_at))
+    return windows
+
+
+def _ceil_datetime(value: datetime, minutes: int = 15) -> datetime:
+    cleaned = value.replace(second=0, microsecond=0)
+    remainder = cleaned.minute % minutes
+    if remainder == 0:
+        return cleaned
+    return cleaned + timedelta(minutes=minutes - remainder)
+
+
+def _default_availability_window(day_token: str) -> tuple[datetime, datetime]:
+    base = _base_datetime_for_day(day_token)
+    start_at = base.replace(hour=9, minute=0, second=0, microsecond=0)
+    end_at = base.replace(hour=18, minute=0, second=0, microsecond=0)
+    if day_token == "today":
+        now = datetime.now().astimezone(start_at.tzinfo)
+        if now > start_at:
+            start_at = _ceil_datetime(now)
+    return start_at, end_at
+
+
+def _availability_problem_message(
+    *,
+    freebusy_call: ToolExecution,
+    email: str,
+    display_name: str,
+    start_at: datetime,
+    end_at: datetime,
+    action: str,
+) -> str | None:
+    errors = _calendar_freebusy_error_messages(freebusy_call, email)
+    if errors:
+        reason = errors[0].rstrip(".")
+        return f"I found {display_name}, but I could not verify availability for {email}: {reason}. {action}"
+
+    conflicts = _calendar_busy_conflicts(freebusy_call, email, start_at=start_at, end_at=end_at)
+    if conflicts:
+        conflict_text = _format_conflicts(conflicts)
+        return f"{display_name} is busy from {conflict_text}. {action}"
+
+    return None
+
+
+def _ensure_calendar_invite_available_for_preview(preview: Mapping[str, Any], *, user_id: str | None) -> None:
+    if user_id is None:
+        return
+
+    attendee_emails = [email for email in preview.get("to") or [] if isinstance(email, str) and email.strip()]
+    if not attendee_emails:
+        return
+
+    start_at = _parse_calendar_datetime(_clean_text(str(preview.get("start") or "")))
+    end_at = _parse_calendar_datetime(_clean_text(str(preview.get("end") or "")))
+    if start_at is None or end_at is None:
+        return
+
+    freebusy_call = _calendar_freebusy_query(
+        user_id,
+        calendar_ids=attendee_emails,
+        start_at=start_at,
+        end_at=end_at,
+        time_zone=_calendar_time_zone(str(preview.get("time_zone") or "")),
+    )
+    if freebusy_call.exit_code != 0:
+        raise ValueError("I could not verify attendee availability, so I did not send the Calendar invite.")
+
+    for email in attendee_emails:
+        display_name = _display_name_from_email(email)
+        problem = _availability_problem_message(
+            freebusy_call=freebusy_call,
+            email=email,
+            display_name=display_name,
+            start_at=start_at,
+            end_at=end_at,
+            action="I did not send the Calendar invite.",
+        )
+        if problem:
+            raise ValueError(problem)
+
+
+def _format_thread_summary(thread: dict) -> str:
+    messages = thread.get("messages") or []
+    if not messages:
+        return "I found the thread, but it did not contain any readable messages."
+
+    first_headers = _header_map(messages[0])
+    subject = _clean_text(first_headers.get("subject")) or "(no subject)"
+
+    participants: list[str] = []
+    snippets: list[str] = []
+    latest_date = "Unknown date"
+    for message in messages:
+        headers = _header_map(message)
+        sender = _clean_text(headers.get("from"))
+        if sender and sender not in participants:
+            participants.append(sender)
+        if headers.get("date"):
+            latest_date = _clean_text(headers["date"])
+        snippet = _clean_text(message.get("snippet"))
+        if snippet:
+            snippets.append(str(snippet))
+
+    excerpt = " ".join(snippets[:3]) if snippets else "No message preview available."
+    people = ", ".join(participants[:4]) if participants else "Unknown participants"
+
+    return (
+        f"Summary of \"{subject}\":\n\n"
+        f"- Messages in thread: {len(messages)}\n"
+        f"- Participants: {people}\n"
+        f"- Latest visible activity: {latest_date}\n"
+        f"- Thread gist: {excerpt}"
+    )
+
+
+def _thread_match_score(topic: str, thread: dict) -> int:
+    topic_normalized = _clean_text(topic).lower()
+    if not topic_normalized:
+        return 0
+
+    topic_terms = [term for term in topic_normalized.split() if len(term) > 2]
+    messages = thread.get("messages") or []
+    if not messages:
+        return 0
+
+    first_headers = _header_map(messages[0])
+    subject = _clean_text(first_headers.get("subject")).lower()
+    first_snippet = _clean_text(messages[0].get("snippet")).lower()
+
+    score = 0
+    if topic_normalized in subject:
+        score += 6
+    if topic_normalized in first_snippet:
+        score += 3
+
+    for term in topic_terms:
+        if term in subject:
+          score += 2
+        if term in first_snippet:
+          score += 1
+
+    return score
+
+
+def _extract_email_addresses(value: str) -> list[str]:
+    addresses: list[str] = []
+    for candidate in [item.strip() for item in value.split(",") if item.strip()]:
+        _, address = parseaddr(candidate)
+        if address and re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", address):
+            addresses.append(address)
+        elif re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", candidate):
+            addresses.append(candidate)
+    return addresses
+
+
+def _extract_named_email_matches(value: str) -> list[tuple[str | None, str]]:
+    matches: list[tuple[str | None, str]] = []
+    for candidate in [item.strip() for item in value.split(",") if item.strip()]:
+        name, address = parseaddr(candidate)
+        if address and re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", address):
+            matches.append((_clean_text(name) or None, address))
+        elif re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", candidate):
+            matches.append((None, candidate))
+    return matches
+
+
+def _display_name_from_email(email: str) -> str:
+    local_part = _clean_text(email).split("@", 1)[0]
+    normalized = re.sub(r"[._-]+", " ", local_part).strip()
+    normalized = re.sub(r"\s+", " ", normalized)
+    return normalized.title() if normalized else "The account owner"
+
+
+def _plain_text_signature(signature_html: str) -> str:
+    if not signature_html.strip():
+        return ""
+
+    with_breaks = re.sub(r"(?i)<br\s*/?>", "\n", signature_html)
+    without_paragraphs = re.sub(r"(?i)</p\s*>", "\n\n", with_breaks)
+    without_tags = re.sub(r"(?s)<.*?>", " ", without_paragraphs)
+    lines = [line.strip() for line in html.unescape(without_tags).splitlines()]
+    cleaned_lines = [line for line in lines if line]
+    return "\n".join(cleaned_lines).strip()
+
+
+def _gmail_send_as_for_user(user_id: str) -> dict[str, str]:
+    params = {"userId": "me"}
+    execution = gws_exec(["gmail", "users", "settings", "sendAs", "list", "--params", json.dumps(params)], user_id)
+    user_row = get_user_identity(user_id)
+    fallback_email = _clean_text(str(user_row["email"] or "")) if user_row is not None else ""
+    fallback_name = _clean_text(str(user_row["name"] or "")) if user_row is not None else ""
+
+    if execution.exit_code != 0 or not isinstance(execution.result_json, dict):
+        resolved_name = fallback_name or _display_name_from_email(fallback_email)
+        return {
+            "signature_html": "",
+            "signature_text": "",
+            "send_as_email": fallback_email,
+            "display_name": resolved_name,
+        }
+
+    send_as_entries = execution.result_json.get("sendAs") or []
+    if not isinstance(send_as_entries, list):
+        resolved_name = fallback_name or _display_name_from_email(fallback_email)
+        return {
+            "signature_html": "",
+            "signature_text": "",
+            "send_as_email": fallback_email,
+            "display_name": resolved_name,
+        }
+
+    primary_entry = next(
+        (
+            entry
+            for entry in send_as_entries
+            if isinstance(entry, dict) and (entry.get("isPrimary") or entry.get("isDefault"))
+        ),
+        None,
+    )
+    chosen_entry = primary_entry if primary_entry is not None else next(
+        (entry for entry in send_as_entries if isinstance(entry, dict)),
+        None,
+    )
+    if not isinstance(chosen_entry, dict):
+        resolved_name = fallback_name or _display_name_from_email(fallback_email)
+        return {
+            "signature_html": "",
+            "signature_text": "",
+            "send_as_email": fallback_email,
+            "display_name": resolved_name,
+        }
+
+    signature_html = str(chosen_entry.get("signature") or "").strip()
+    send_as_email = _clean_text(str(chosen_entry.get("sendAsEmail") or "")) or fallback_email
+    display_name = (
+        _clean_text(str(chosen_entry.get("displayName") or ""))
+        or fallback_name
+        or _display_name_from_email(send_as_email)
+    )
+    return {
+        "signature_html": signature_html,
+        "signature_text": _plain_text_signature(signature_html),
+        "send_as_email": send_as_email,
+        "display_name": display_name,
+    }
+
+
+def _gws_attribution_text(display_name: str) -> str:
+    resolved_name = display_name.strip() or "The account owner"
+    return f"This message was sent by GWS bot on behalf of {resolved_name}"
+
+
+def _apply_signature_and_attribution(body: str, signature: str, attribution_text: str) -> str:
+    body_text = body.strip()
+    signature_text = signature.strip()
+    if signature_text and signature_text not in body_text:
+        divider = "\n\n"
+        if "\n--" not in body_text:
+            body_text = f"{body_text}{divider}--\n{signature_text}".strip()
+        else:
+            body_text = f"{body_text}{divider}{signature_text}".strip()
+
+    if attribution_text and attribution_text not in body_text:
+        body_text = f"{body_text}\n\n{attribution_text}".strip()
+
+    return body_text
+
+
+def _strip_footer_components(body: str, signature: str, attribution_text: str) -> str:
+    stripped_body = body.strip()
+    if attribution_text and stripped_body.endswith(attribution_text):
+        stripped_body = stripped_body[: -len(attribution_text)].rstrip()
+
+    signature_text = signature.strip()
+    if not signature_text:
+        return stripped_body
+
+    signature_with_divider = f"--\n{signature_text}"
+    if stripped_body.endswith(signature_with_divider):
+        return stripped_body[: -len(signature_with_divider)].rstrip()
+    if stripped_body.endswith(signature_text):
+        return stripped_body[: -len(signature_text)].rstrip()
+    return stripped_body
+
+
+def _text_to_html_fragment(text: str) -> str:
+    stripped_text = text.strip()
+    if not stripped_text:
+        return ""
+
+    paragraphs = re.split(r"\n{2,}", stripped_text)
+    html_parts: list[str] = []
+    for paragraph in paragraphs:
+        lines = [html.escape(line) for line in paragraph.splitlines()]
+        html_parts.append(f"<p>{'<br>'.join(lines)}</p>")
+    return "".join(html_parts)
+
+
+def _compose_email_bodies(body: str, signature_html: str, signature_text: str, display_name: str) -> tuple[str, str]:
+    attribution_text = _gws_attribution_text(display_name)
+    plain_body = _apply_signature_and_attribution(body, signature_text, attribution_text)
+    body_core = _strip_footer_components(body, signature_text, attribution_text)
+
+    html_parts: list[str] = []
+    core_html = _text_to_html_fragment(body_core)
+    if core_html:
+        html_parts.append(core_html)
+    if signature_html.strip():
+        html_parts.append(signature_html.strip())
+    elif signature_text.strip():
+        html_parts.append(_text_to_html_fragment(f"--\n{signature_text}"))
+    html_parts.append(
+        f"<p><strong><u><em>{html.escape(attribution_text)}</em></u></strong></p>"
+    )
+    return plain_body, "".join(html_parts)
+
+
+def _strip_html_email(value: str) -> str:
+    without_scripts = re.sub(r"(?is)<(script|style).*?>.*?</\\1>", " ", value)
+    with_breaks = re.sub(r"(?i)<br\s*/?>", "\n", without_scripts)
+    with_paragraphs = re.sub(r"(?i)</p\s*>", "\n\n", with_breaks)
+    without_tags = re.sub(r"(?s)<.*?>", " ", with_paragraphs)
+    return _clean_text(without_tags)
+
+
+def _decode_email_body(message: Any) -> str:
+    if getattr(message, "is_multipart", lambda: False)():
+        html_fallback = ""
+        for part in message.walk():
+            if part.get_content_maintype() == "multipart":
+                continue
+            disposition = str(part.get("Content-Disposition") or "").lower()
+            if "attachment" in disposition:
+                continue
+
+            payload = part.get_payload(decode=True)
+            if not isinstance(payload, (bytes, bytearray)):
+                continue
+
+            decoded = payload.decode(part.get_content_charset() or "utf-8", errors="replace")
+            if part.get_content_type() == "text/plain":
+                return decoded.strip()
+            if part.get_content_type() == "text/html" and not html_fallback:
+                html_fallback = _strip_html_email(decoded)
+
+        return html_fallback.strip()
+
+    body_text = message.get_payload(decode=True)
+    if isinstance(body_text, bytes):
+        return body_text.decode(message.get_content_charset() or "utf-8", errors="replace").strip()
+    return str(body_text or "").strip()
+
+
+def _reply_subject(subject: str) -> str:
+    if subject.lower().startswith("re:"):
+        return subject
+    return f"Re: {subject}"
+
+
+def _encode_gmail_message(
+    *,
+    to: Sequence[str],
+    subject: str,
+    body: str,
+    html_body: str | None = None,
+    in_reply_to: str | None = None,
+    references: str | None = None,
+) -> str:
+    message = EmailMessage()
+    message["To"] = ", ".join(to)
+    message["Subject"] = subject
+    if in_reply_to:
+        message["In-Reply-To"] = in_reply_to
+    if references:
+        message["References"] = references
+    elif in_reply_to:
+        message["References"] = in_reply_to
+    message.set_content(body)
+    if html_body:
+        message.add_alternative(html_body, subtype="html")
+    raw_bytes = message.as_bytes()
+    return base64.urlsafe_b64encode(raw_bytes).decode("ascii").rstrip("=")
+
+
+def _gmail_draft_preview(
+    *,
+    mode: str,
+    to: Sequence[str],
+    subject: str,
+    body: str,
+    summary: str,
+    thread_id: str | None = None,
+    in_reply_to: str | None = None,
+    references: str | None = None,
+) -> dict[str, Any]:
+    return {
+        "kind": "gmail.draft",
+        "mode": mode,
+        "summary": summary,
+        "to": list(to),
+        "subject": subject,
+        "body": body,
+        "body_preview": body,
+        "thread_id": thread_id,
+        "in_reply_to": in_reply_to,
+        "references": references,
+        "editable_fields": ["to", "subject", "body"],
+    }
+
+
+def _gmail_send_preview(
+    *,
+    mode: str,
+    to: Sequence[str],
+    subject: str,
+    body: str,
+    summary: str,
+    thread_id: str | None = None,
+    in_reply_to: str | None = None,
+    references: str | None = None,
+) -> dict[str, Any]:
+    return {
+        "kind": "gmail.send",
+        "mode": mode,
+        "summary": summary,
+        "to": list(to),
+        "subject": subject,
+        "body": body,
+        "body_preview": body,
+        "thread_id": thread_id,
+        "in_reply_to": in_reply_to,
+        "references": references,
+        "recipient_hint": None,
+        "recipient_options": [],
+        "editable_fields": ["to", "subject", "body"],
+    }
+
+
+def build_confirmation_argv(preview: Mapping[str, Any], *, user_id: str | None = None) -> list[str]:
+    kind = str(preview.get("kind", ""))
+    if kind == "calendar.event_invite":
+        to = preview.get("to") or []
+        if not isinstance(to, list) or not all(isinstance(item, str) for item in to) or not to:
+            raise ValueError("Calendar invites require at least one attendee email before approval.")
+
+        subject = _clean_text(str(preview.get("subject") or "")) or "Meeting"
+        start = _clean_text(str(preview.get("start") or ""))
+        end = _clean_text(str(preview.get("end") or ""))
+        if not start or not end:
+            raise ValueError("Calendar invites require a start and end time before approval.")
+        time_zone = _calendar_time_zone(str(preview.get("time_zone") or ""))
+
+        _ensure_calendar_invite_available_for_preview(preview, user_id=user_id)
+
+        description = str(preview.get("body") or "").strip()
+        event_body: dict[str, Any] = {
+            "summary": subject,
+            "start": {"dateTime": start, "timeZone": time_zone},
+            "end": {"dateTime": end, "timeZone": time_zone},
+            "attendees": [{"email": email} for email in to],
+            "conferenceData": {
+                "createRequest": {
+                    "requestId": f"workspace-chat-{int(time.time() * 1000)}",
+                    "conferenceSolutionKey": {"type": "hangoutsMeet"},
+                }
+            },
+        }
+        if description:
+            event_body["description"] = description
+
+        return [
+            "calendar",
+            "events",
+            "insert",
+            "--params",
+            json.dumps({"calendarId": "primary", "sendUpdates": "all", "conferenceDataVersion": 1}),
+            "--json",
+            json.dumps(event_body),
+        ]
+
+    if kind not in {"gmail.draft", "gmail.send"}:
+        raise ValueError("This confirmation kind cannot be rebuilt yet.")
+
+    to = preview.get("to") or []
+    if not isinstance(to, list) or not all(isinstance(item, str) for item in to) or not to:
+        raise ValueError("Email confirmations require at least one recipient.")
+
+    subject_fallback = "Draft message" if kind == "gmail.draft" else "Quick update"
+    subject = _clean_text(str(preview.get("subject") or "")) or subject_fallback
+    body = str(preview.get("body") or "").strip()
+    if not body:
+        raise ValueError("Email confirmations require a message body.")
+
+    html_body: str | None = None
+    if user_id:
+        send_as = _gmail_send_as_for_user(user_id)
+        body, html_body = _compose_email_bodies(
+            body,
+            send_as["signature_html"],
+            send_as["signature_text"],
+            send_as["display_name"],
+        )
+
+    raw_message = _encode_gmail_message(
+        to=to,
+        subject=subject,
+        body=body,
+        html_body=html_body,
+        in_reply_to=_clean_text(str(preview.get("in_reply_to") or "")) or None,
+        references=_clean_text(str(preview.get("references") or "")) or None,
+    )
+    message_body: dict[str, Any] = {"raw": raw_message}
+    thread_id = _clean_text(str(preview.get("thread_id") or ""))
+    if thread_id:
+        message_body["threadId"] = thread_id
+
+    if kind == "gmail.send":
+        return [
+            "gmail",
+            "users",
+            "messages",
+            "send",
+            "--params",
+            json.dumps({"userId": "me"}),
+            "--json",
+            json.dumps(message_body),
+        ]
+
+    return [
+        "gmail",
+        "users",
+        "drafts",
+        "create",
+        "--params",
+        json.dumps({"userId": "me"}),
+        "--json",
+        json.dumps({"message": message_body}),
+    ]
+
+
+def _preview_for_argv(argv: list[str]) -> dict[str, Any]:
+    if argv[:4] == ["gmail", "users", "drafts", "create"]:
+        preview = _preview_from_gmail_draft_argv(argv)
+        if preview is not None:
+            return preview
+    if argv[:4] == ["gmail", "users", "messages", "send"]:
+        preview = _preview_from_gmail_send_argv(argv)
+        if preview is not None:
+            return preview
+    if argv[:3] == ["calendar", "events", "insert"]:
+        preview = _preview_from_calendar_event_insert_argv(argv)
+        if preview is not None:
+            return preview
+
+    return {
+        "kind": "generic.command",
+        "summary": "Review this Workspace command before it runs.",
+        "argv": argv,
+        "editable_fields": [],
+    }
+
+
+def _validate_mutation_argv(argv: list[str]) -> None:
+    if argv[:4] == ["gmail", "users", "messages", "send"] and _preview_from_gmail_send_argv(argv) is None:
+        raise ValueError(
+            "The generated Gmail send command is missing a valid RFC822 raw payload. "
+            "Ask me to 'send email to ... saying ...' so I can prepare the reviewed send flow correctly."
+        )
+
+    if argv[:4] == ["gmail", "users", "drafts", "create"] and _preview_from_gmail_draft_argv(argv) is None:
+        raise ValueError(
+            "The generated Gmail draft command is missing a valid RFC822 raw payload. "
+            "Ask me to draft the email directly so I can prepare the reviewed draft flow correctly."
+        )
+
+    if argv[:3] == ["calendar", "events", "insert"] and _preview_from_calendar_event_insert_argv(argv) is None:
+        event_body: object | None = None
+        if "--json" in argv:
+            json_index = argv.index("--json")
+            if json_index + 1 < len(argv):
+                try:
+                    event_body = json.loads(argv[json_index + 1])
+                except json.JSONDecodeError:
+                    event_body = None
+        attendees = event_body.get("attendees") if isinstance(event_body, Mapping) else None
+        if isinstance(attendees, list) and attendees:
+            raise ValueError(
+                "Calendar invites require attendee email, start time, and end time before approval. "
+                "Ask me to send a meeting invite to <name or email> from 4pm to 5pm."
+            )
+
+
+def _preview_from_gmail_draft_argv(argv: list[str]) -> dict[str, Any] | None:
+    if "--json" not in argv:
+        return None
+
+    json_index = argv.index("--json")
+    if json_index + 1 >= len(argv):
+        return None
+
+    try:
+        body = json.loads(argv[json_index + 1])
+    except json.JSONDecodeError:
+        return None
+
+    message = body.get("message") if isinstance(body, dict) else None
+    if not isinstance(message, dict) or not isinstance(message.get("raw"), str):
+        return None
+
+    try:
+        raw_bytes = base64.urlsafe_b64decode(message["raw"] + "=" * (-len(message["raw"]) % 4))
+        parsed = EmailMessage()
+        parsed = EmailMessage()
+        from email import message_from_bytes
+
+        parsed = message_from_bytes(raw_bytes)
+    except Exception:
+        return None
+
+    to_header = parsed.get("To", "")
+    subject = parsed.get("Subject", "Draft message")
+    decoded_body = _decode_email_body(parsed)
+    return _gmail_draft_preview(
+        mode="reply" if message.get("threadId") else "new",
+        to=_extract_email_addresses(to_header) or [to_header],
+        subject=subject,
+        body=decoded_body,
+        summary="Review this Gmail draft before it is created.",
+        thread_id=message.get("threadId"),
+        in_reply_to=parsed.get("In-Reply-To"),
+        references=parsed.get("References"),
+    )
+
+
+def _preview_from_gmail_send_argv(argv: list[str]) -> dict[str, Any] | None:
+    if "--json" not in argv:
+        return None
+
+    json_index = argv.index("--json")
+    if json_index + 1 >= len(argv):
+        return None
+
+    try:
+        message = json.loads(argv[json_index + 1])
+    except json.JSONDecodeError:
+        return None
+
+    if not isinstance(message, dict) or not isinstance(message.get("raw"), str):
+        return None
+
+    try:
+        raw_bytes = base64.urlsafe_b64decode(message["raw"] + "=" * (-len(message["raw"]) % 4))
+        from email import message_from_bytes
+
+        parsed = message_from_bytes(raw_bytes)
+    except Exception:
+        return None
+
+    to_header = parsed.get("To", "")
+    subject = parsed.get("Subject", "Quick update")
+    decoded_body = _decode_email_body(parsed)
+    return _gmail_send_preview(
+        mode="reply" if message.get("threadId") else "new",
+        to=_extract_email_addresses(to_header) or [to_header],
+        subject=subject,
+        body=decoded_body,
+        summary="Review this email before it is sent.",
+        thread_id=message.get("threadId"),
+        in_reply_to=parsed.get("In-Reply-To"),
+        references=parsed.get("References"),
+    )
+
+
+def _preview_from_calendar_event_insert_argv(argv: list[str]) -> dict[str, Any] | None:
+    if "--json" not in argv:
+        return None
+
+    json_index = argv.index("--json")
+    if json_index + 1 >= len(argv):
+        return None
+
+    try:
+        body = json.loads(argv[json_index + 1])
+    except json.JSONDecodeError:
+        return None
+
+    if not isinstance(body, Mapping):
+        return None
+
+    attendees_payload = body.get("attendees") or []
+    if not isinstance(attendees_payload, list):
+        return None
+    to = [
+        _clean_text(str(attendee.get("email") or ""))
+        for attendee in attendees_payload
+        if isinstance(attendee, Mapping) and _clean_text(str(attendee.get("email") or ""))
+    ]
+    if not to:
+        return None
+
+    start_payload = body.get("start") or {}
+    end_payload = body.get("end") or {}
+    if not isinstance(start_payload, Mapping) or not isinstance(end_payload, Mapping):
+        return None
+    start = _clean_text(str(start_payload.get("dateTime") or ""))
+    end = _clean_text(str(end_payload.get("dateTime") or ""))
+    if not start or not end:
+        return None
+
+    subject = _clean_text(str(body.get("summary") or "")) or "Meeting"
+    description = str(body.get("description") or "").strip()
+    time_zone = _calendar_time_zone(
+        str(start_payload.get("timeZone") or end_payload.get("timeZone") or "")
+    )
+    when_label = _format_calendar_event_window(start, end, False)
+    preview = _calendar_invite_preview(
+        recipient_hint=", ".join(to),
+        to=to,
+        subject=subject,
+        summary=f"Review this Calendar invite for {when_label}. I will recheck attendee availability before sending.",
+        start=start,
+        end=end,
+        when_label=when_label,
+        time_zone=time_zone,
+    )
+    preview["body"] = description
+    preview["body_preview"] = description
+    preview["availability_required"] = True
+    preview["availability_checked"] = False
+    return preview
+
+
+def _draft_email_intent(user_message: str) -> tuple[list[str], str] | None:
+    match = re.match(r"^draft an email to (?P<recipient>.+?) saying (?P<body>.+)$", user_message.strip(), flags=re.IGNORECASE)
+    if not match:
+        return None
+
+    recipients = _extract_email_addresses(match.group("recipient"))
+    if not recipients:
+        raise ValueError("I need a concrete recipient email address to draft that message.")
+
+    body = match.group("body").strip()
+    if not body:
+        raise ValueError("I need message text after 'saying' before I can draft it.")
+
+    return recipients, body
+
+
+def _send_email_intent(user_message: str) -> tuple[str, str] | None:
+    stripped = user_message.strip()
+    match = re.match(
+        r"^send (?:(?:an|another) )?email to (?P<recipient>.+?) (?P<verb>telling|saying|asking) (?P<body>.+)$",
+        stripped,
+        flags=re.IGNORECASE,
+    )
+    if not match:
+        match = re.match(
+            r"^send (?:(?:an|another) )?email to (?P<recipient>.+?) ask(?: him| her)? to (?P<body>.+)$",
+            stripped,
+            flags=re.IGNORECASE,
+        )
+    if not match:
+        match = re.match(
+            r"^send (?:(?:an|another) )?email to (?P<recipient>.+?) to (?P<body>.+)$",
+            stripped,
+            flags=re.IGNORECASE,
+        )
+    if not match:
+        return None
+
+    recipient = match.group("recipient").strip()
+    body = match.group("body").strip()
+    if not recipient or not body:
+        raise ValueError("I need both a recipient and message text before I can prepare that email.")
+
+    return recipient, body
+
+
+def _draft_reply_intent(user_message: str) -> tuple[str, str] | None:
+    match = re.match(r"^draft a reply to (?P<target>.+?) saying (?P<body>.+)$", user_message.strip(), flags=re.IGNORECASE)
+    if not match:
+        return None
+
+    return match.group("target").strip(), match.group("body").strip()
+
+
+def _recent_user_messages(
+    conversation_history: Sequence[Mapping[str, Any]],
+    *,
+    current_user_message: str,
+) -> list[str]:
+    messages: list[str] = []
+    skipped_current = False
+    normalized_current = _clean_text(current_user_message).lower()
+
+    for message in reversed(conversation_history):
+        if str(_row_value(message, "role") or "") != "user":
+            continue
+
+        text = _clean_text(str(_row_value(message, "content") or ""))
+        if not text:
+            continue
+
+        if not skipped_current and text.lower() == normalized_current:
+            skipped_current = True
+            continue
+
+        messages.append(text)
+
+    return messages
+
+
+def _clean_attendee_reference(value: str) -> str:
+    cleaned = _clean_text(value).strip(" .?!,;:'\"")
+    cleaned = re.sub(r"^(?:if|whether)\s+", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\s+(?:today|tomorrow)$", "", cleaned, flags=re.IGNORECASE).strip()
+    cleaned = re.sub(r"\s+(?:for|from|at|around)$", "", cleaned, flags=re.IGNORECASE).strip()
+    return cleaned.strip(" .?!,;:'\"")
+
+
+def _strip_turn_fillers(value: str) -> str:
+    cleaned = _clean_text(value).strip()
+    cleaned = re.sub(r"^(?:ok(?:ay)?|ohkay|alright|sure|please)[,.\s]+", "", cleaned, flags=re.IGNORECASE)
+    return cleaned.strip()
+
+
+def _contact_reference_from_text(text: str) -> str | None:
+    stripped = _strip_turn_fillers(text).strip()
+    stripped = re.sub(r"^(?:[-*•]\s*|\d+[.)]\s*)", "", stripped).strip()
+    if not stripped:
+        return None
+
+    name, address = parseaddr(stripped)
+    if address and re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", address):
+        display_name = _clean_text(name)
+        return f"{display_name} <{address}>" if display_name else address
+
+    addresses = _extract_email_addresses(stripped)
+    if addresses:
+        return addresses[0]
+
+    return None
+
+
+def _availability_window_from_text(user_message: str) -> tuple[datetime | None, datetime | None, str]:
+    day_token = _day_token_from_message(user_message)
+    range_match = TIME_RANGE_PATTERN.search(user_message)
+    if range_match:
+        start_at, end_at = _parse_meeting_time_range(
+            range_match.group("start"),
+            range_match.group("end"),
+            day_token=day_token,
+        )
+        return start_at, end_at, day_token
+
+    point_match = TIME_POINT_PATTERN.search(user_message)
+    if point_match:
+        start_hour, start_minute = _parse_clock_time(point_match.group("time"))
+        base = _base_datetime_for_day(day_token)
+        start_at = base.replace(hour=start_hour, minute=start_minute, second=0, microsecond=0)
+        return start_at, start_at + timedelta(hours=1), day_token
+
+    return None, None, day_token
+
+
+def _latest_availability_context(
+    conversation_history: Sequence[Mapping[str, Any]],
+    *,
+    current_user_message: str,
+) -> tuple[datetime | None, datetime | None, str] | None:
+    for text in _recent_user_messages(conversation_history, current_user_message=current_user_message):
+        normalized = text.lower()
+        if not any(keyword in normalized for keyword in ["calendar", "availability", "available", "free", "busy", "schedule"]):
+            continue
+        if _attendee_target_from_text(text):
+            return _availability_window_from_text(text)
+    return None
+
+
+def _attendee_target_from_text(text: str) -> str | None:
+    contact_reference = _contact_reference_from_text(text)
+    if contact_reference:
+        return contact_reference
+
+    patterns = [
+        r"\bcheck\s+(?P<target>.+?)'?s\s+(?:calendar|availability|schedule)\b",
+        r"\bcheck\s+(?P<target>.+?)\s+(?:calendar|availability|schedule)\b",
+        r"\b(?P<target>[^?.!,]+?)'?s\s+(?:calendar|availability|schedule)\b",
+        r"\bwhen\s+is\s+(?P<target>.+?)\s+(?:free|available|busy)\b",
+        r"\bis\s+(?P<target>.+?)\s+(?:free|available|busy)\b",
+        r"\bfree\s+time\s+with\s+(?P<target>.+?)(?:\s+(?:today|tomorrow|from|at|around|for)\b|[?.!,]|$)",
+        r"\bmeeting\s+with\s+(?P<target>.+?)(?:\s+(?:today|tomorrow|from|at|around)\b|[?.!,]|$)",
+    ]
+    for pattern in patterns:
+        match = re.search(pattern, text, flags=re.IGNORECASE)
+        if not match:
+            continue
+        target = _clean_attendee_reference(match.group("target") or "")
+        if target:
+            return target
+    return None
+
+
+def _resolve_person_reference(
+    recipient: str,
+    *,
+    current_user_message: str,
+    conversation_history: Sequence[Mapping[str, Any]],
+) -> str:
+    normalized = _clean_attendee_reference(recipient).lower()
+    if normalized not in ATTENDEE_PRONOUNS:
+        return recipient
+
+    for text in _recent_user_messages(conversation_history, current_user_message=current_user_message):
+        target = _attendee_target_from_text(text)
+        if target and target.lower() not in ATTENDEE_PRONOUNS:
+            return target
+
+    raise ValueError("I couldn't tell who you mean by that attendee reference. Mention the attendee name or email explicitly.")
+
+
+def _resolve_invite_recipient_reference(
+    recipient: str,
+    *,
+    current_user_message: str,
+    conversation_history: Sequence[Mapping[str, Any]],
+) -> str:
+    return _resolve_person_reference(
+        recipient,
+        current_user_message=current_user_message,
+        conversation_history=conversation_history,
+    )
+
+
+MONTH_NAMES = {
+    "jan": 1, "january": 1,
+    "feb": 2, "february": 2,
+    "mar": 3, "march": 3,
+    "apr": 4, "april": 4,
+    "may": 5,
+    "jun": 6, "june": 6,
+    "jul": 7, "july": 7,
+    "aug": 8, "august": 8,
+    "sep": 9, "sept": 9, "september": 9,
+    "oct": 10, "october": 10,
+    "nov": 11, "november": 11,
+    "dec": 12, "december": 12,
+}
+
+WEEKDAY_NAMES = {
+    "monday": 0, "tuesday": 1, "wednesday": 2, "thursday": 3,
+    "friday": 4, "saturday": 5, "sunday": 6,
+}
+
+DATE_DAY_FIRST_PATTERN = re.compile(
+    r"\b(?P<day>\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?(?P<month>"
+    + "|".join(MONTH_NAMES.keys())
+    + r")(?:\s+(?P<year>\d{4}))?\b",
+    flags=re.IGNORECASE,
+)
+DATE_MONTH_FIRST_PATTERN = re.compile(
+    r"\b(?P<month>"
+    + "|".join(MONTH_NAMES.keys())
+    + r")\s+(?P<day>\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(?P<year>\d{4}))?\b",
+    flags=re.IGNORECASE,
+)
+DATE_ISO_PATTERN = re.compile(r"\b(?P<year>\d{4})-(?P<month>\d{1,2})-(?P<day>\d{1,2})\b")
+DATE_WEEKDAY_PATTERN = re.compile(
+    r"\b(?P<rel>next|this|coming|on)?\s*(?P<weekday>"
+    + "|".join(WEEKDAY_NAMES.keys())
+    + r")\b",
+    flags=re.IGNORECASE,
+)
+
+
+def _parse_explicit_date(
+    text: str,
+    *,
+    now: datetime | None = None,
+) -> tuple[datetime, tuple[int, int]] | None:
+    """Find the first explicit date in `text` and return (date_anchored_at_midnight, match_span).
+
+    Handles forms like '14th May', 'May 14', '14 May 2026', '2026-05-14', 'next Monday',
+    'this Friday', and bare weekday names. Date is anchored to the calendar timezone with
+    hour/minute set to 0 so it can be combined with a parsed clock time.
+    """
+    if not text:
+        return None
+    reference = now or datetime.now(_calendar_zoneinfo())
+    tz = reference.tzinfo
+
+    iso_match = DATE_ISO_PATTERN.search(text)
+    if iso_match:
+        try:
+            parsed = datetime(
+                int(iso_match.group("year")),
+                int(iso_match.group("month")),
+                int(iso_match.group("day")),
+                tzinfo=tz,
+            )
+        except ValueError:
+            parsed = None
+        if parsed is not None:
+            return parsed, iso_match.span()
+
+    for pattern in (DATE_DAY_FIRST_PATTERN, DATE_MONTH_FIRST_PATTERN):
+        match = pattern.search(text)
+        if not match:
+            continue
+        month_name = match.group("month").lower()
+        month = MONTH_NAMES.get(month_name)
+        if month is None:
+            continue
+        try:
+            day = int(match.group("day"))
+        except (TypeError, ValueError):
+            continue
+        year_text = match.group("year")
+        year = int(year_text) if year_text else reference.year
+        try:
+            candidate = datetime(year, month, day, tzinfo=tz)
+        except ValueError:
+            continue
+        if year_text is None and candidate.date() < reference.date():
+            try:
+                candidate = candidate.replace(year=year + 1)
+            except ValueError:
+                pass
+        return candidate, match.span()
+
+    weekday_match = DATE_WEEKDAY_PATTERN.search(text)
+    if weekday_match:
+        weekday = WEEKDAY_NAMES.get(weekday_match.group("weekday").lower())
+        if weekday is not None:
+            relative = (weekday_match.group("rel") or "").lower()
+            today = reference.replace(hour=0, minute=0, second=0, microsecond=0)
+            current_weekday = today.weekday()
+            delta = (weekday - current_weekday) % 7
+            if relative == "next":
+                delta = delta or 7
+                if delta < 7:
+                    delta += 7
+            elif relative in {"this", "coming", "on", ""}:
+                if delta == 0:
+                    delta = 0 if relative in {"this", ""} else 7
+            return today + timedelta(days=delta), weekday_match.span()
+
+    return None
+
+
+def _day_token_from_message(user_message: str, default: str = "today") -> str:
+    normalized = user_message.lower()
+    if re.search(r"\btomorrow\b", normalized):
+        return "tomorrow"
+    if re.search(r"\btoday\b", normalized):
+        return "today"
+    return default
+
+
+def _base_datetime_for_day(day_token: str) -> datetime:
+    base = datetime.now(_calendar_zoneinfo())
+    if day_token.lower() == "tomorrow":
+        base = base + timedelta(days=1)
+    return base
+
+
+def _strip_date_and_subject_phrases(
+    text: str,
+    *,
+    now: datetime | None = None,
+) -> tuple[str, datetime | None, str | None]:
+    """Pull an explicit date and a 'for/about <subject>' phrase out of `text`.
+
+    Returns (cleaned_text, date_at_midnight_or_None, subject_or_None). The cleaned text has the
+    date phrase and the optional 'on <date>' connector removed so downstream regex matchers can
+    detect the recipient cleanly. The subject is detected after the date is stripped so
+    'for mutton party on 14th May' yields subject='mutton party', not 'mutton party on 14th May'.
+    """
+    cleaned = text
+    explicit_date: datetime | None = None
+
+    date_hit = _parse_explicit_date(cleaned, now=now)
+    if date_hit is not None:
+        explicit_date, (start, end) = date_hit
+        prefix = cleaned[:start]
+        suffix = cleaned[end:]
+        prefix_stripped = re.sub(r"\s+on\s*$", "", prefix, flags=re.IGNORECASE)
+        if prefix_stripped == prefix:
+            prefix_stripped = re.sub(r"\s+for\s*$", " for ", prefix, flags=re.IGNORECASE)
+        cleaned = (prefix_stripped + " " + suffix).strip()
+        cleaned = re.sub(r"\s+", " ", cleaned).strip()
+
+    subject: str | None = None
+    subject_match = re.search(
+        r"\b(?:for|about|regarding|re)\s+(?P<subject>[^,;]+?)(?=\s+(?:on|at|from|today|tomorrow|next|this)\b|\s+\d{1,2}(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)|$)",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    if subject_match:
+        raw_subject = _clean_text(subject_match.group("subject") or "").strip(" .?!,;:'\"")
+        contains_clock = bool(
+            re.search(r"\d{1,2}(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)", raw_subject, flags=re.IGNORECASE)
+            or re.search(r"\b(?:am|pm)\b", raw_subject, flags=re.IGNORECASE)
+        )
+        invalid_subject = (
+            not raw_subject
+            or raw_subject.lower() in {"meeting", "a meeting", "the meeting"}
+            or contains_clock
+        )
+        if not invalid_subject:
+            subject = raw_subject
+            cleaned = (cleaned[: subject_match.start()] + " " + cleaned[subject_match.end():]).strip()
+            cleaned = re.sub(r"\s+", " ", cleaned).strip()
+
+    return cleaned, explicit_date, subject
+
+
+def _period_from_time_text(value: str) -> str | None:
+    match = re.search(r"(?P<period>a|p)\.?\s*m\.?", value, flags=re.IGNORECASE)
+    if not match:
+        return None
+    return f"{match.group('period').lower()}m"
+
+
+def _parse_clock_time(value: str, *, default_period: str | None = None) -> tuple[int, int]:
+    normalized = value.strip().lower().replace(".", "")
+    match = re.fullmatch(r"(?P<hour>\d{1,2})(?::(?P<minute>\d{2}))?\s*(?P<period>am|pm)?", normalized)
+    if not match:
+        raise ValueError("I need the meeting time in a format like 4pm to 5pm.")
+
+    hour = int(match.group("hour"))
+    minute = int(match.group("minute") or "0")
+    period = match.group("period") or default_period
+    if minute < 0 or minute > 59:
+        raise ValueError("I couldn't understand that meeting time. Use a format like 4pm to 5pm.")
+
+    if period is None:
+        if 13 <= hour <= 23:
+            return hour, minute
+        if hour == 0:
+            return 0, minute
+        raise ValueError("I need am or pm for ambiguous meeting times, like 4pm to 5pm.")
+
+    if hour < 1 or hour > 12:
+        raise ValueError("I couldn't understand that meeting time. Use a format like 4pm to 5pm.")
+
+    if period == "am":
+        hour = 0 if hour == 12 else hour
+    else:
+        hour = 12 if hour == 12 else hour + 12
+
+    return hour, minute
+
+
+def _parse_meeting_time_range(start_text: str, end_text: str, *, day_token: str) -> tuple[datetime, datetime]:
+    base = _base_datetime_for_day(day_token)
+    start_period = _period_from_time_text(start_text)
+    end_period = _period_from_time_text(end_text)
+
+    start_hour, start_minute = _parse_clock_time(start_text, default_period=end_period)
+    end_hour, end_minute = _parse_clock_time(end_text, default_period=start_period)
+    start_at = base.replace(hour=start_hour, minute=start_minute, second=0, microsecond=0)
+    end_at = base.replace(hour=end_hour, minute=end_minute, second=0, microsecond=0)
+
+    if end_at <= start_at and end_period is None and start_period == "am":
+        end_hour, end_minute = _parse_clock_time(end_text, default_period="pm")
+        end_at = base.replace(hour=end_hour, minute=end_minute, second=0, microsecond=0)
+
+    if end_at <= start_at:
+        raise ValueError("The meeting end time needs to be after the start time.")
+
+    return start_at, end_at
+
+
+def _meeting_invite_details_from_prefix(prefix: str) -> tuple[str | None, str | None]:
+    cleaned_prefix = _strip_turn_fillers(prefix).rstrip(" .?!,;:'\"")
+    cleaned_prefix = re.sub(r"\s+(?:from|at|for|on|today|tomorrow)$", "", cleaned_prefix, flags=re.IGNORECASE).strip()
+    patterns = [
+        r"^send\s+(?P<recipient>.+?)\s+(?:a\s+|an\s+|the\s+)?(?:calendar\s+)?meeting\s+invite(?:\s+for(?:\s+(?P<title>.+?))?)?$",
+        r"^send\s+(?:a\s+|an\s+|the\s+)?(?:calendar\s+)?(?:meeting\s+)?invite\s+(?:to\s+)?(?P<recipient>.+?)(?:\s+for(?:\s+(?P<title>.+?))?)?$",
+        r"^(?:schedule|book|set\s+up|create)\s+(?:(?P<title>.+?)\s+)?(?:meeting|calendar\s+invite|event)\s+(?:with|for)\s+(?P<recipient>.+?)$",
+    ]
+    for pattern in patterns:
+        match = re.match(pattern, cleaned_prefix, flags=re.IGNORECASE)
+        if not match:
+            continue
+
+        recipient = _clean_attendee_reference(match.group("recipient") or "")
+        try:
+            title = _clean_text(match.group("title") or "").strip(" .?!,;:'\"") or None
+        except IndexError:
+            title = None
+        return recipient or None, title
+
+    return None, None
+
+
+def _parse_meeting_time_range_with_date(
+    start_text: str,
+    end_text: str,
+    *,
+    explicit_date: datetime | None,
+    day_token: str,
+) -> tuple[datetime, datetime]:
+    if explicit_date is None:
+        return _parse_meeting_time_range(start_text, end_text, day_token=day_token)
+
+    start_period = _period_from_time_text(start_text)
+    end_period = _period_from_time_text(end_text)
+    start_hour, start_minute = _parse_clock_time(start_text, default_period=end_period)
+    end_hour, end_minute = _parse_clock_time(end_text, default_period=start_period)
+
+    base = explicit_date.astimezone(_calendar_zoneinfo()) if explicit_date.tzinfo else explicit_date.replace(tzinfo=_calendar_zoneinfo())
+    start_at = base.replace(hour=start_hour, minute=start_minute, second=0, microsecond=0)
+    end_at = base.replace(hour=end_hour, minute=end_minute, second=0, microsecond=0)
+
+    if end_at <= start_at and end_period is None and start_period == "am":
+        end_hour, end_minute = _parse_clock_time(end_text, default_period="pm")
+        end_at = base.replace(hour=end_hour, minute=end_minute, second=0, microsecond=0)
+
+    if end_at <= start_at:
+        raise ValueError("The meeting end time needs to be after the start time.")
+
+    return start_at, end_at
+
+
+def _looks_like_calendar_invite(user_message: str) -> bool:
+    normalized = user_message.lower()
+    has_action = any(
+        keyword in normalized
+        for keyword in ["meeting", "invite", "calendar invite", "schedule", "book"]
+    )
+    if not has_action:
+        return False
+    return any(
+        keyword in normalized
+        for keyword in [
+            "send",
+            "set up",
+            "schedule",
+            "book",
+            "create",
+            "invite",
+            "with",
+            "to",
+        ]
+    )
+
+
+def _extract_calendar_invite_intent_llm(
+    user_message: str,
+    *,
+    conversation_history: Sequence[Mapping[str, Any]],
+    now: datetime | None = None,
+) -> MeetingInviteIntent | None:
+    """LLM fallback that parses free-form calendar-invite requests into structured slots.
+
+    Returns None when the LLM is unavailable, the message is not a calendar invite,
+    or required slots (attendee, start, end) cannot be resolved.
+    """
+    provider = get_llm_provider()
+    if provider is None:
+        return None
+
+    reference = now or datetime.now(_calendar_zoneinfo())
+    history_lines: list[str] = []
+    for message in list(conversation_history)[-6:]:
+        role = str(_row_value(message, "role") or "")
+        content = _clean_text(str(_row_value(message, "content") or ""))
+        if not content:
+            continue
+        history_lines.append(f"{role}: {_shorten_for_prompt(content, limit=240)}")
+    history_block = "\n".join(history_lines) if history_lines else "(no prior turns)"
+
+    system_instruction = (
+        "You convert a user request about a calendar meeting into strict JSON slots. "
+        "Return only JSON. Never add commentary or markdown fences. "
+        "When the user does not actually want to schedule a meeting, return {\"kind\": null}."
+    )
+    schema_hint = (
+        "Schema:\n"
+        "{\n"
+        "  \"kind\": \"calendar.invite\" | null,\n"
+        "  \"attendees\": [string, ...],\n"
+        "  \"subject\": string | null,\n"
+        "  \"description\": string | null,\n"
+        "  \"start_iso\": string | null,   // RFC3339 with offset, e.g. 2026-05-14T20:00:00+05:30\n"
+        "  \"end_iso\": string | null,\n"
+        "  \"needs_clarification\": [string, ...]\n"
+        "}\n"
+    )
+    prompt = (
+        f"Today is {reference.isoformat()} in the user's local time zone ({_calendar_time_zone()}).\n"
+        f"Prior turns (oldest to newest):\n{history_block}\n\n"
+        f"User said: {user_message}\n\n"
+        f"{schema_hint}\n"
+        "Rules:\n"
+        "- Output only JSON matching the schema. No prose.\n"
+        "- attendees: list the raw names or emails the user wrote, resolving pronouns from prior turns "
+        "where unambiguous. Keep the user's spelling.\n"
+        "- subject: a short event title taken from the user's words (e.g. 'mutton party'). null if not stated.\n"
+        "- description: longer free-text the user wants in the event body. null if not stated.\n"
+        "- start_iso / end_iso: prefer the user's explicit date. If a date is given without a year, "
+        "use the next future occurrence. Hours follow am/pm; assume IST (+05:30) when unspecified.\n"
+        "- If the user only gives a start time and no duration, default to 1 hour.\n"
+        "- needs_clarification: list which slots are missing or ambiguous (e.g. 'date', 'attendee', 'time').\n"
+        "- Set kind=null if this is not an attempt to create a meeting."
+    )
+
+    try:
+        response = provider.generate_content(
+            contents=[types.Content(role="user", parts=[types.Part(text=prompt)])],
+            system_instruction=system_instruction,
+            function_declarations=[],
+        )
+    except Exception:
+        return None
+
+    payload = _parse_json_payload(response.text or "")
+    if not isinstance(payload, dict):
+        return None
+    if payload.get("kind") != "calendar.invite":
+        return None
+
+    attendees_raw = payload.get("attendees")
+    if not isinstance(attendees_raw, list):
+        attendees_raw = []
+    attendees = [
+        _clean_text(str(item))
+        for item in attendees_raw
+        if isinstance(item, str) and _clean_text(item)
+    ]
+    if not attendees:
+        return None
+
+    start_iso = payload.get("start_iso")
+    end_iso = payload.get("end_iso")
+    if not isinstance(start_iso, str) or not isinstance(end_iso, str):
+        return None
+    start_at = _parse_calendar_datetime(start_iso)
+    end_at = _parse_calendar_datetime(end_iso)
+    if start_at is None or end_at is None or end_at <= start_at:
+        return None
+    if start_at.tzinfo is None:
+        start_at = start_at.replace(tzinfo=_calendar_zoneinfo())
+    if end_at.tzinfo is None:
+        end_at = end_at.replace(tzinfo=_calendar_zoneinfo())
+
+    recipient = attendees[0] if len(attendees) == 1 else ", ".join(attendees)
+    raw_subject = payload.get("subject")
+    subject = _clean_text(str(raw_subject)).strip(" .?!,;:'\"") if isinstance(raw_subject, str) else ""
+    raw_description = payload.get("description")
+    description = _clean_text(str(raw_description)) if isinstance(raw_description, str) else ""
+
+    return MeetingInviteIntent(
+        recipient=recipient,
+        start_at=start_at,
+        end_at=end_at,
+        subject=(subject or None),
+        description=(description or None),
+    )
+
+
+def _meeting_invite_intent(
+    user_message: str,
+    *,
+    conversation_history: Sequence[Mapping[str, Any]],
+) -> MeetingInviteIntent | None:
+    stripped = user_message.strip()
+    normalized = stripped.lower()
+    if not any(keyword in normalized for keyword in ["meeting", "invite", "calendar invite", "schedule", "book"]):
+        return None
+
+    range_match = TIME_RANGE_PATTERN.search(stripped)
+    range_span = range_match.span() if range_match else None
+
+    cleaned_full, explicit_date, subject_phrase = _strip_date_and_subject_phrases(stripped)
+    if range_span is not None:
+        cleaned_range_match = TIME_RANGE_PATTERN.search(cleaned_full)
+        if cleaned_range_match is not None:
+            range_match = cleaned_range_match
+            range_span = cleaned_range_match.span()
+        prefix = cleaned_full[: range_span[0]].strip()
+    else:
+        prefix = cleaned_full.strip()
+
+    recipient, title = _meeting_invite_details_from_prefix(prefix)
+    if not recipient:
+        return None
+
+    recipient = _resolve_invite_recipient_reference(
+        recipient,
+        current_user_message=user_message,
+        conversation_history=conversation_history,
+    )
+
+    if range_match:
+        day_token = _day_token_from_message(user_message)
+        start_at, end_at = _parse_meeting_time_range_with_date(
+            range_match.group("start"),
+            range_match.group("end"),
+            explicit_date=explicit_date,
+            day_token=day_token,
+        )
+    else:
+        context = _latest_availability_context(conversation_history, current_user_message=user_message)
+        if context is None:
+            raise ValueError("I need a meeting time before I can prepare that invite. Include a time range like 4pm to 5pm, or ask right after checking availability.")
+        start_at, end_at, _ = context
+        if start_at is None or end_at is None:
+            raise ValueError("I need a meeting time before I can prepare that invite. Include a time range like 4pm to 5pm.")
+        if explicit_date is not None:
+            start_at = start_at.replace(year=explicit_date.year, month=explicit_date.month, day=explicit_date.day)
+            end_at = end_at.replace(year=explicit_date.year, month=explicit_date.month, day=explicit_date.day)
+
+    raw_subject = subject_phrase or title or None
+    subject = raw_subject.title() if raw_subject else None
+    return MeetingInviteIntent(recipient=recipient, start_at=start_at, end_at=end_at, subject=subject)
+
+
+def _calendar_availability_intent(
+    user_message: str,
+    *,
+    conversation_history: Sequence[Mapping[str, Any]],
+) -> CalendarAvailabilityIntent | None:
+    stripped = user_message.strip()
+    normalized = stripped.lower()
+    selected_contact = _contact_reference_from_text(stripped)
+    if selected_contact:
+        context = _latest_availability_context(conversation_history, current_user_message=user_message)
+        if context is not None:
+            start_at, end_at, day_token = context
+            return CalendarAvailabilityIntent(
+                recipient=selected_contact,
+                start_at=start_at,
+                end_at=end_at,
+                day_token=day_token,
+            )
+
+    if not any(keyword in normalized for keyword in ["calendar", "availability", "available", "free", "busy", "schedule"]):
+        return None
+
+    target = _attendee_target_from_text(stripped)
+    if not target:
+        return None
+
+    recipient = _resolve_person_reference(
+        target,
+        current_user_message=user_message,
+        conversation_history=conversation_history,
+    )
+    start_at, end_at, day_token = _availability_window_from_text(stripped)
+    return CalendarAvailabilityIntent(recipient=recipient, start_at=start_at, end_at=end_at, day_token=day_token)
+
+
+def _prepare_new_email_confirmation(user_id: str, recipients: Sequence[str], body: str) -> dict[str, Any]:
+    subject, drafted_body = _compose_email_copy(
+        recipient_hint=recipients[0] if recipients else None,
+        instruction=body,
+        default_subject="Draft message",
+    )
+    send_as = _gmail_send_as_for_user(user_id)
+    preview_body, _ = _compose_email_bodies(
+        drafted_body,
+        send_as["signature_html"],
+        send_as["signature_text"],
+        send_as["display_name"],
+    )
+    preview = _gmail_draft_preview(
+        mode="new",
+        to=recipients,
+        subject=subject,
+        body=preview_body,
+        summary="Review this Gmail draft before it is created.",
+    )
+    return {
+        "argv": build_confirmation_argv(preview, user_id=user_id),
+        "preview": preview,
+        "risk_class": "mutation",
+    }
+
+
+def _search_people_contacts(user_id: str, query: str) -> ToolExecution:
+    params = {
+        "query": query,
+        "readMask": "names,emailAddresses",
+        "pageSize": 5,
+    }
+    return gws_exec(["people", "people", "searchContacts", "--params", json.dumps(params)], user_id)
+
+
+def _search_other_contacts(user_id: str, query: str) -> ToolExecution:
+    params = {
+        "query": query,
+        "readMask": "names,emailAddresses",
+        "pageSize": 5,
+    }
+    return gws_exec(["people", "otherContacts", "search", "--params", json.dumps(params)], user_id)
+
+
+def _search_result_email_matches(result_json: object | None) -> list[tuple[str | None, str]]:
+    if not isinstance(result_json, dict):
+        return []
+
+    results = result_json.get("results")
+    if not isinstance(results, list):
+        return []
+
+    matches: list[tuple[str | None, str]] = []
+    for result in results:
+        if not isinstance(result, dict):
+            continue
+        person = result.get("person")
+        if not isinstance(person, dict):
+            continue
+
+        display_name: str | None = None
+        names = person.get("names")
+        if isinstance(names, list):
+            for item in names:
+                if not isinstance(item, dict):
+                    continue
+                display_name = _clean_text(
+                    str(item.get("displayName") or item.get("unstructuredName") or item.get("displayNameLastFirst") or "")
+                ) or None
+                if display_name:
+                    break
+
+        email_addresses = person.get("emailAddresses")
+        if not isinstance(email_addresses, list):
+            continue
+        for item in email_addresses:
+            if not isinstance(item, dict):
+                continue
+            email = _clean_text(str(item.get("value") or ""))
+            if email:
+                matches.append((display_name, email))
+
+    return matches
+
+
+def _lookup_recipient_matches(user_id: str, recipient: str) -> tuple[list[tuple[str | None, str]], list[ToolExecution]]:
+    explicit_matches = _extract_named_email_matches(recipient)
+    if explicit_matches:
+        return explicit_matches, []
+
+    tool_calls: list[ToolExecution] = []
+    unique_matches: list[tuple[str | None, str]] = []
+    seen_emails: set[str] = set()
+
+    for search_call in [_search_people_contacts(user_id, recipient), _search_other_contacts(user_id, recipient)]:
+        tool_calls.append(search_call)
+        if search_call.exit_code != 0:
+            continue
+
+        for name, email in _search_result_email_matches(search_call.result_json):
+            if email in seen_emails:
+                continue
+            seen_emails.add(email)
+            unique_matches.append((name, email))
+
+    return unique_matches, tool_calls
+
+
+def _calendar_invite_preview(
+    *,
+    recipient_hint: str,
+    to: Sequence[str],
+    subject: str,
+    summary: str,
+    start: str,
+    end: str,
+    when_label: str,
+    time_zone: str | None = None,
+    recipient_options: Sequence[dict[str, str]] | None = None,
+    body: str = "",
+) -> dict[str, Any]:
+    body_text = (body or "").strip()
+    return {
+        "kind": "calendar.event_invite",
+        "summary": summary,
+        "recipient_hint": recipient_hint,
+        "recipient_options": list(recipient_options or []),
+        "to": list(to),
+        "subject": subject,
+        "body": body_text,
+        "body_preview": body_text,
+        "start": start,
+        "end": end,
+        "time_zone": _calendar_time_zone(time_zone),
+        "when_label": when_label,
+        "availability_required": True,
+        "availability_checked": False,
+        "availability_checked_emails": [],
+        "editable_fields": ["to", "subject", "body"],
+    }
+
+
+def _prepare_calendar_invite_confirmation(
+    *,
+    user_id: str,
+    recipient: str,
+    start_at: datetime,
+    end_at: datetime,
+    subject: str | None = None,
+    description: str | None = None,
+) -> CalendarInvitePreparation:
+    matches, tool_calls = _lookup_recipient_matches(user_id, recipient)
+    start_iso = start_at.isoformat()
+    end_iso = end_at.isoformat()
+    when_label = _format_calendar_event_window(start_iso, end_iso, False)
+    body_text = (description or "").strip()
+
+    if len(matches) == 1:
+        name, email = matches[0]
+        display_name = _clean_text(name or "") or _display_name_from_email(email)
+        invite_subject = _clean_text(subject or "") or f"Meeting with {display_name}"
+        freebusy_call = _calendar_freebusy_query(
+            user_id,
+            calendar_ids=[email],
+            start_at=start_at,
+            end_at=end_at,
+        )
+        tool_calls.append(freebusy_call)
+        problem = _availability_problem_message(
+            freebusy_call=freebusy_call,
+            email=email,
+            display_name=display_name,
+            start_at=start_at,
+            end_at=end_at,
+            action="I did not prepare the invite.",
+        )
+        if problem:
+            return CalendarInvitePreparation(
+                confirmation=None,
+                tool_calls=tool_calls,
+                assistant_content=problem,
+            )
+
+        preview = _calendar_invite_preview(
+            recipient_hint=recipient,
+            to=[email],
+            subject=invite_subject,
+            summary=f"Review this Calendar invite to {email} for {when_label}. I checked that {display_name} is free.",
+            start=start_iso,
+            end=end_iso,
+            when_label=when_label,
+            body=body_text,
+        )
+        preview["availability_checked"] = True
+        preview["availability_checked_emails"] = [email]
+        return CalendarInvitePreparation(
+            confirmation={
+                "argv": build_confirmation_argv(preview),
+                "preview": preview,
+                "risk_class": "mutation",
+            },
+            tool_calls=tool_calls,
+            assistant_content="I checked the attendee's calendar and prepared a Calendar invite for review. Approve it or cancel it before anything is sent.",
+        )
+
+    if len(matches) > 1:
+        invite_subject = _clean_text(subject or "") or "Meeting"
+        preview = _calendar_invite_preview(
+            recipient_hint=recipient,
+            to=[],
+            subject=invite_subject,
+            summary=f'I found multiple matches for "{recipient}". Choose one before sending the Calendar invite for {when_label}. I will check the selected calendar before sending.',
+            start=start_iso,
+            end=end_iso,
+            when_label=when_label,
+            body=body_text,
+            recipient_options=[
+                {
+                    "label": f"{name} <{email}>" if name else email,
+                    "email": email,
+                }
+                for name, email in matches
+            ],
+        )
+        return CalendarInvitePreparation(
+            confirmation={
+                "argv": [],
+                "preview": preview,
+                "risk_class": "mutation",
+            },
+            tool_calls=tool_calls,
+            assistant_content="I found multiple possible attendees. Choose one or enter the correct email, then approve when the invite looks right. I will check that calendar before sending.",
+        )
+
+    invite_subject = _clean_text(subject or "") or "Meeting"
+    preview = _calendar_invite_preview(
+        recipient_hint=recipient,
+        to=[],
+        subject=invite_subject,
+        summary=f'I could not resolve "{recipient}". Enter the attendee email before sending the Calendar invite for {when_label}. I will check that calendar before sending.',
+        start=start_iso,
+        end=end_iso,
+        when_label=when_label,
+        body=body_text,
+    )
+    return CalendarInvitePreparation(
+        confirmation={
+            "argv": [],
+            "preview": preview,
+            "risk_class": "mutation",
+        },
+        tool_calls=tool_calls,
+        assistant_content="I could not resolve the attendee automatically. Enter the attendee email, then approve when the invite looks right. I will check that calendar before sending.",
+    )
+
+
+def _format_contact_matches(matches: Sequence[tuple[str | None, str]]) -> str:
+    lines = []
+    for name, email in matches[:6]:
+        label = f"{name} <{email}>" if name else email
+        lines.append(f"- {label}")
+    return "\n".join(lines)
+
+
+def _handle_calendar_availability_turn(
+    *,
+    user_id: str,
+    user_message: str,
+    conversation_history: Sequence[Mapping[str, Any]],
+) -> TurnResult | None:
+    try:
+        intent = _calendar_availability_intent(user_message, conversation_history=conversation_history)
+    except ValueError as exc:
+        return TurnResult(
+            assistant_content=_clean_text(str(exc)) or "I need a clearer attendee or time before I can check availability.",
+            tool_calls=[],
+        )
+
+    if intent is None:
+        return None
+
+    matches, tool_calls = _lookup_recipient_matches(user_id, intent.recipient)
+    if len(matches) > 1:
+        return TurnResult(
+            assistant_content=(
+                f'I found multiple matches for "{intent.recipient}". Which one should I check?\n\n'
+                f"{_format_contact_matches(matches)}\n\n"
+                "You can also provide the email address directly."
+            ),
+            tool_calls=tool_calls,
+        )
+
+    if not matches:
+        return TurnResult(
+            assistant_content=f'I could not resolve "{intent.recipient}" from Contacts. Send me the email address and I can check that calendar.',
+            tool_calls=tool_calls,
+        )
+
+    name, email = matches[0]
+    display_name = _clean_text(name or "") or _display_name_from_email(email)
+    if intent.start_at is not None and intent.end_at is not None:
+        start_at, end_at = intent.start_at, intent.end_at
+        freebusy_call = _calendar_freebusy_query(user_id, calendar_ids=[email], start_at=start_at, end_at=end_at)
+        tool_calls.append(freebusy_call)
+        errors = _calendar_freebusy_error_messages(freebusy_call, email)
+        if errors:
+            return TurnResult(
+                assistant_content=f"I found {display_name}, but I could not verify availability for {email}: {errors[0]}",
+                tool_calls=tool_calls,
+            )
+
+        conflicts = _calendar_busy_conflicts(freebusy_call, email, start_at=start_at, end_at=end_at)
+        when_label = _format_calendar_event_window(_rfc3339(start_at), _rfc3339(end_at), False)
+        if conflicts:
+            return TurnResult(
+                assistant_content=f"{display_name} is busy during {when_label}. Conflict: {_format_conflicts(conflicts)}.",
+                tool_calls=tool_calls,
+            )
+
+        return TurnResult(
+            assistant_content=f"{display_name} looks free for {when_label}.",
+            tool_calls=tool_calls,
+        )
+
+    start_at, end_at = _default_availability_window(intent.day_token)
+    if start_at >= end_at:
+        day_label = "today" if intent.day_token == "today" else "tomorrow"
+        return TurnResult(
+            assistant_content=f"I do not see a remaining default workday window to check for {display_name} {day_label}. Tell me a specific time range and I can verify it.",
+            tool_calls=tool_calls,
+        )
+
+    freebusy_call = _calendar_freebusy_query(user_id, calendar_ids=[email], start_at=start_at, end_at=end_at)
+    tool_calls.append(freebusy_call)
+    errors = _calendar_freebusy_error_messages(freebusy_call, email)
+    if errors:
+        return TurnResult(
+            assistant_content=f"I found {display_name}, but I could not verify availability for {email}: {errors[0]}",
+            tool_calls=tool_calls,
+        )
+
+    busy_blocks = _calendar_busy_blocks(freebusy_call, email, reference=start_at)
+    free_windows = _free_windows_from_busy(busy_blocks=busy_blocks, start_at=start_at, end_at=end_at)
+    day_label = "today" if intent.day_token == "today" else "tomorrow"
+    if not free_windows:
+        return TurnResult(
+            assistant_content=f"I did not find any 30-minute free windows for {display_name} {day_label} between {_format_calendar_clock(start_at)} and {_format_calendar_clock(end_at)}.",
+            tool_calls=tool_calls,
+        )
+
+    lines = [f"- {_format_time_span(start, end)}" for start, end in free_windows[:6]]
+    if len(free_windows) > 6:
+        lines.append(f"- {len(free_windows) - 6} more later windows")
+    return TurnResult(
+        assistant_content=(
+            f"{display_name} appears free {day_label} during these 30-minute-or-longer windows:\n\n"
+            + "\n".join(lines)
+        ),
+        tool_calls=tool_calls,
+    )
+
+
+def _suggest_email_subject(body: str) -> str:
+    normalized = body.lower()
+    if "placement" in normalized or "placed" in normalized:
+        return "Placement update"
+    return "Quick update"
+
+
+def _fallback_email_copy(*, recipient_hint: str | None, instruction: str, default_subject: str) -> tuple[str, str]:
+    greeting_name = ""
+    if recipient_hint and not _extract_email_addresses(recipient_hint):
+        greeting_name = recipient_hint.split()[0].strip().title()
+
+    normalized_instruction = instruction.strip()
+    if normalized_instruction.lower().startswith("that "):
+        normalized_instruction = normalized_instruction[5:].strip()
+
+    normalized_instruction = re.sub(r"\bhe's\b", "you are", normalized_instruction, flags=re.IGNORECASE)
+    normalized_instruction = re.sub(r"\bhe is\b", "you are", normalized_instruction, flags=re.IGNORECASE)
+    normalized_instruction = re.sub(r"\bhis\b", "your", normalized_instruction, flags=re.IGNORECASE)
+    normalized_instruction = re.sub(r"\bhim\b", "you", normalized_instruction, flags=re.IGNORECASE)
+
+    def sentenceize(value: str) -> str:
+        cleaned = re.sub(r"\s+", " ", value).strip(" .")
+        if not cleaned:
+            return ""
+        return cleaned[0].upper() + cleaned[1:] + "."
+
+    subject = default_subject
+    body_lines: list[str] = []
+    placement_match = re.search(
+        r"you are placed in (?P<company>[^,.;]+)",
+        normalized_instruction,
+        flags=re.IGNORECASE,
+    )
+    if placement_match:
+        company = placement_match.group("company").strip()
+        subject = f"Congratulations on your placement{f' at {company}' if company else ''}"
+        body_lines.append(sentenceize(f"Congratulations on your placement at {company}" if company else "Congratulations on your placement"))
+
+        remainder = normalized_instruction[placement_match.end():].lstrip(" ,;:-")
+        remainder_lower = remainder.lower()
+        if remainder:
+            if "party" in remainder_lower and "promise" in remainder_lower:
+                reminder = "You still owe me the placement party"
+                if "marlboro" in remainder_lower:
+                    reminder += " and the Marlboro you promised"
+                body_lines.append(sentenceize(reminder))
+                body_lines.append("Let me know when you are planning to make good on that promise.")
+            else:
+                body_lines.append(sentenceize(remainder))
+    else:
+        body_lines.append(sentenceize(normalized_instruction))
+
+    greeting = f"Hi {greeting_name}," if greeting_name else "Hi,"
+    body = f"{greeting}\n\n{' '.join(line for line in body_lines if line)}\n"
+    return subject, body
+
+
+def _compose_email_copy(*, recipient_hint: str | None, instruction: str, default_subject: str) -> tuple[str, str]:
+    provider = get_llm_provider()
+    if provider is None:
+        return _fallback_email_copy(
+            recipient_hint=recipient_hint,
+            instruction=instruction,
+            default_subject=default_subject,
+        )
+
+    prompt = (
+        "Draft a polished email from the user's instruction.\n"
+        f"Recipient hint: {recipient_hint or 'unspecified'}\n"
+        f"Raw instruction: {instruction}\n\n"
+        "Requirements:\n"
+        "- Preserve the user's intent and factual content.\n"
+        "- Do not invent facts or commitments.\n"
+        "- Write a concise, useful subject line.\n"
+        "- Rewrite the message into natural email prose rather than copying the raw instruction.\n"
+        "- If the request is playful or informal, keep that tone while making the message coherent and sendable.\n"
+        "- Use a greeting when it fits naturally.\n"
+        "- Return JSON only with keys subject and body."
+    )
+
+    try:
+        response = provider.generate_content(
+            contents=[types.Content(role="user", parts=[types.Part(text=prompt)])],
+            system_instruction="You write polished emails for end users. Return only JSON with subject and body.",
+            function_declarations=[],
+        )
+        payload = _parse_json_payload(response.text)
+        if isinstance(payload, dict):
+            subject = _clean_text(str(payload.get("subject") or ""))
+            body = str(payload.get("body") or "").strip()
+            if subject and body:
+                return subject, _sanitize_email_draft_body(body)
+    except Exception:
+        pass
+
+    subject, body = _fallback_email_copy(
+        recipient_hint=recipient_hint,
+        instruction=instruction,
+        default_subject=default_subject,
+    )
+    return subject, _sanitize_email_draft_body(body)
+
+
+def _sanitize_email_draft_body(body: str) -> str:
+    lines = [line.rstrip() for line in body.replace("\r\n", "\n").split("\n")]
+    filtered_lines = [line for line in lines if line.strip().lower() not in {"[your name]", "your name"}]
+
+    while filtered_lines and not filtered_lines[-1].strip():
+        filtered_lines.pop()
+
+    trailing_signoffs = {
+        "best",
+        "best regards",
+        "regards",
+        "sincerely",
+        "cheers",
+        "warmly",
+    }
+    if filtered_lines:
+        trailing_line = filtered_lines[-1].strip().lower().rstrip(",!")
+        if trailing_line in trailing_signoffs:
+            filtered_lines.pop()
+            while filtered_lines and not filtered_lines[-1].strip():
+                filtered_lines.pop()
+
+    return "\n".join(filtered_lines).strip()
+
+
+def _prepare_send_email_confirmation(*, user_id: str, recipient: str, body: str) -> tuple[dict[str, Any], list[ToolExecution]]:
+    matches, tool_calls = _lookup_recipient_matches(user_id, recipient)
+    recipients = [email for _, email in matches]
+    recipient_hint = recipient
+    if len(matches) == 1 and matches[0][0]:
+        recipient_hint = str(matches[0][0])
+    subject, drafted_body = _compose_email_copy(
+        recipient_hint=recipient_hint,
+        instruction=body,
+        default_subject=_suggest_email_subject(body),
+    )
+    drafted_body = _sanitize_email_draft_body(drafted_body)
+    send_as = _gmail_send_as_for_user(user_id)
+    preview_body, _ = _compose_email_bodies(
+        drafted_body,
+        send_as["signature_html"],
+        send_as["signature_text"],
+        send_as["display_name"],
+    )
+    preview = _gmail_send_preview(
+        mode="new",
+        to=recipients[:1] if len(recipients) == 1 else [],
+        subject=subject,
+        body=preview_body,
+        summary="Review this email before it is sent.",
+    )
+    preview["recipient_hint"] = recipient
+
+    if len(recipients) == 1:
+        preview["summary"] = f"Review this email to {recipients[0]} before it is sent."
+    elif len(recipients) > 1:
+        preview["summary"] = (
+            f'I found multiple matches for "{recipient}". Choose one or enter a different email before sending.'
+        )
+        preview["recipient_options"] = [
+            {
+                "label": f'{name} <{email}>' if name else email,
+                "email": email,
+            }
+            for name, email in matches
+        ]
+    else:
+        preview["summary"] = (
+            f'I could not find a saved email for "{recipient}". Enter the email address before sending.'
+        )
+
+    return {
+        "argv": build_confirmation_argv(preview, user_id=user_id) if len(recipients) == 1 else [],
+        "preview": preview,
+        "risk_class": "mutation",
+    }, tool_calls
+
+
+def _prepare_reply_confirmation(*, user_id: str, target: str, body: str) -> tuple[dict[str, Any], list[ToolExecution]]:
+    best_thread, tool_calls = _locate_thread_by_topic(user_id=user_id, target=target)
+
+    messages = best_thread.get("messages") or []
+    latest_message = messages[-1] if messages else None
+    if not isinstance(latest_message, dict):
+        raise ValueError("I could not read the selected thread well enough to draft a reply.")
+
+    headers = _header_map(latest_message)
+    recipient = parseaddr(_clean_text(headers.get("from")))[1]
+    if not recipient:
+        raise ValueError("I could not determine the reply recipient from the selected thread.")
+
+    subject = _reply_subject(_clean_text(headers.get("subject")) or "Draft reply")
+    in_reply_to = _clean_text(headers.get("message-id")) or None
+    references = _clean_text(headers.get("references")) or in_reply_to
+    body = _sanitize_email_draft_body(body)
+    send_as = _gmail_send_as_for_user(user_id)
+    preview_body, _ = _compose_email_bodies(
+        body,
+        send_as["signature_html"],
+        send_as["signature_text"],
+        send_as["display_name"],
+    )
+    preview = _gmail_draft_preview(
+        mode="reply",
+        to=[recipient],
+        subject=subject,
+        body=preview_body,
+        summary=f'Review this reply draft for the Gmail thread about "{target}".',
+        thread_id=str(best_thread.get("id") or ""),
+        in_reply_to=in_reply_to,
+        references=references,
+    )
+    return {
+        "argv": build_confirmation_argv(preview, user_id=user_id),
+        "preview": preview,
+        "risk_class": "mutation",
+    }, tool_calls
+
+
+def _archive_thread_intent(user_message: str) -> str | None:
+    match = re.match(r"^archive the thread about (?P<target>.+)$", user_message.strip(), flags=re.IGNORECASE)
+    if not match:
+        return None
+    return match.group("target").strip()
+
+
+def _trash_thread_intent(user_message: str) -> str | None:
+    match = re.match(r"^(trash|delete) the thread about (?P<target>.+)$", user_message.strip(), flags=re.IGNORECASE)
+    if not match:
+        return None
+    return match.group("target").strip()
+
+
+def _locate_thread_by_topic(*, user_id: str, target: str) -> tuple[dict[str, Any], list[ToolExecution]]:
+    tool_calls: list[ToolExecution] = []
+    list_call = _threads_list(user_id, query=target, max_results=10)
+    tool_calls.append(list_call)
+    if list_call.exit_code != 0:
+        raise ValueError("I could not search Gmail threads right now. Please try again after reconnecting your Google account.")
+
+    listing = list_call.result_json or {}
+    thread_ids = [thread.get("id") for thread in listing.get("threads", []) if isinstance(thread, dict) and thread.get("id")]
+    if not thread_ids:
+        raise ValueError(f'I could not find a Gmail thread matching "{target}".')
+
+    best_thread: dict[str, Any] | None = None
+    best_score = -1
+    for thread_id in thread_ids[:5]:
+        detail_call = _thread_get(user_id, str(thread_id))
+        tool_calls.append(detail_call)
+        if detail_call.exit_code != 0 or not isinstance(detail_call.result_json, dict):
+            continue
+        score = _thread_match_score(target, detail_call.result_json)
+        if score > best_score:
+            best_score = score
+            best_thread = detail_call.result_json
+
+    if best_thread is None:
+        raise ValueError(f'I found a likely match for "{target}", but I could not read the thread details.')
+
+    return best_thread, tool_calls
+
+
+def _prepare_thread_archive_confirmation(*, user_id: str, target: str) -> tuple[dict[str, Any], list[ToolExecution]]:
+    thread, tool_calls = _locate_thread_by_topic(user_id=user_id, target=target)
+    messages = thread.get("messages") or []
+    first_message = messages[0] if messages else {}
+    headers = _header_map(first_message) if isinstance(first_message, dict) else {}
+    subject = _clean_text(headers.get("subject")) or f"thread about {target}"
+    thread_id = str(thread.get("id") or "")
+
+    preview = {
+        "kind": "gmail.thread_archive",
+        "summary": f'Review archiving the Gmail thread "{subject}".',
+        "subject": subject,
+        "thread_id": thread_id,
+        "editable_fields": [],
+    }
+    argv = [
+        "gmail",
+        "users",
+        "threads",
+        "modify",
+        "--params",
+        json.dumps({"userId": "me", "id": thread_id}),
+        "--json",
+        json.dumps({"removeLabelIds": ["INBOX"]}),
+    ]
+    return {"argv": argv, "preview": preview, "risk_class": "mutation"}, tool_calls
+
+
+def _prepare_thread_trash_confirmation(*, user_id: str, target: str) -> tuple[dict[str, Any], list[ToolExecution]]:
+    thread, tool_calls = _locate_thread_by_topic(user_id=user_id, target=target)
+    messages = thread.get("messages") or []
+    first_message = messages[0] if messages else {}
+    headers = _header_map(first_message) if isinstance(first_message, dict) else {}
+    subject = _clean_text(headers.get("subject")) or f"thread about {target}"
+    thread_id = str(thread.get("id") or "")
+
+    preview = {
+        "kind": "gmail.thread_trash",
+        "summary": f'Review moving the Gmail thread "{subject}" to trash.',
+        "subject": subject,
+        "thread_id": thread_id,
+        "editable_fields": [],
+    }
+    argv = [
+        "gmail",
+        "users",
+        "threads",
+        "trash",
+        "--params",
+        json.dumps({"userId": "me", "id": thread_id}),
+    ]
+    return {"argv": argv, "preview": preview, "risk_class": "destructive"}, tool_calls
+
+
+def _label_thread_intent(user_message: str) -> tuple[str, str] | None:
+    match = re.match(r"^label the thread about (?P<target>.+?) as (?P<label>.+)$", user_message.strip(), flags=re.IGNORECASE)
+    if not match:
+        return None
+    return match.group("target").strip(), match.group("label").strip()
+
+
+def _gmail_labels_list(user_id: str) -> ToolExecution:
+    params = {"userId": "me"}
+    return gws_exec(["gmail", "users", "labels", "list", "--params", json.dumps(params)], user_id)
+
+
+def _resolve_gmail_label_id(user_id: str, label_name: str) -> tuple[dict[str, Any], ToolExecution]:
+    labels_call = _gmail_labels_list(user_id)
+    if labels_call.exit_code != 0 or not isinstance(labels_call.result_json, dict):
+        raise ValueError("I could not load Gmail labels right now. Please try again in a moment.")
+
+    labels = labels_call.result_json.get("labels") or []
+    target_name = _clean_text(label_name).lower()
+    for label in labels:
+        if not isinstance(label, dict):
+            continue
+        resolved_name = _clean_text(str(label.get("name") or "")).lower()
+        if resolved_name == target_name:
+            return label, labels_call
+
+    raise ValueError(f'I could not find a Gmail label named "{label_name}".')
+
+
+def _prepare_thread_label_confirmation(*, user_id: str, target: str, label_name: str) -> tuple[dict[str, Any], list[ToolExecution]]:
+    thread, tool_calls = _locate_thread_by_topic(user_id=user_id, target=target)
+    label, labels_call = _resolve_gmail_label_id(user_id, label_name)
+    tool_calls.append(labels_call)
+
+    messages = thread.get("messages") or []
+    first_message = messages[0] if messages else {}
+    headers = _header_map(first_message) if isinstance(first_message, dict) else {}
+    subject = _clean_text(headers.get("subject")) or f"thread about {target}"
+    thread_id = str(thread.get("id") or "")
+    resolved_label_name = _clean_text(str(label.get("name") or label_name))
+    label_id = _clean_text(str(label.get("id") or ""))
+    if not label_id:
+        raise ValueError(f'I could not resolve the Gmail label id for "{label_name}".')
+
+    preview = {
+        "kind": "gmail.thread_label",
+        "summary": f'Review adding the Gmail label "{resolved_label_name}" to the thread "{subject}".',
+        "subject": subject,
+        "thread_id": thread_id,
+        "label_name": resolved_label_name,
+        "label_id": label_id,
+        "editable_fields": [],
+    }
+    argv = [
+        "gmail",
+        "users",
+        "threads",
+        "modify",
+        "--params",
+        json.dumps({"userId": "me", "id": thread_id}),
+        "--json",
+        json.dumps({"addLabelIds": [label_id]}),
+    ]
+    return {"argv": argv, "preview": preview, "risk_class": "mutation"}, tool_calls
+
+
+def _handle_mutation_turn(
+    *,
+    user_id: str,
+    user_message: str,
+    conversation_history: Sequence[Mapping[str, Any]],
+) -> TurnResult | None:
+    try:
+        invite_details = _meeting_invite_intent(user_message, conversation_history=conversation_history)
+    except ValueError as exc:
+        return TurnResult(assistant_content=_clean_text(str(exc)) or "I need a clearer attendee or time before I can prepare that invite.", tool_calls=[])
+
+    if invite_details is None and _looks_like_calendar_invite(user_message):
+        invite_details = _extract_calendar_invite_intent_llm(
+            user_message,
+            conversation_history=conversation_history,
+        )
+        if invite_details is None:
+            return TurnResult(
+                assistant_content=(
+                    "I see you want to set up a meeting but I could not pin down all the details. "
+                    "Please re-send the request with the attendee, date, and time range, for example: "
+                    "'send a meeting invite to vaibhav for mutton party on 14th May 8pm to 9pm'."
+                ),
+                tool_calls=[],
+            )
+    if invite_details is not None:
+        preparation = _prepare_calendar_invite_confirmation(
+            user_id=user_id,
+            recipient=invite_details.recipient,
+            start_at=invite_details.start_at,
+            end_at=invite_details.end_at,
+            subject=invite_details.subject,
+            description=invite_details.description,
+        )
+        return TurnResult(
+            assistant_content=preparation.assistant_content,
+            tool_calls=preparation.tool_calls,
+            pending_confirmation=preparation.confirmation,
+        )
+
+    send_email = _send_email_intent(user_message)
+    if send_email is not None:
+        recipient, body = send_email
+        confirmation, tool_calls = _prepare_send_email_confirmation(
+            user_id=user_id,
+            recipient=recipient,
+            body=body,
+        )
+        recipient_options = confirmation["preview"].get("recipient_options") or []
+        recipients = confirmation["preview"].get("to") or []
+        if recipient_options:
+            assistant_content = "I found multiple possible recipients. Choose one or enter a different email, then approve when the message looks right."
+        elif recipients:
+            assistant_content = "I prepared an email to send for review. Edit it if needed, then approve or cancel before anything is sent."
+        else:
+            assistant_content = "I could not resolve the recipient automatically. Enter the email address, then approve when you are ready to send it."
+        return TurnResult(
+            assistant_content=assistant_content,
+            tool_calls=tool_calls,
+            pending_confirmation=confirmation,
+        )
+
+    draft_email = _draft_email_intent(user_message)
+    if draft_email is not None:
+        recipients, body = draft_email
+        confirmation = _prepare_new_email_confirmation(user_id, recipients, body)
+        return TurnResult(
+            assistant_content="I prepared a Gmail draft for review. Approve, edit and approve, or cancel it before anything is created.",
+            tool_calls=[],
+            pending_confirmation=confirmation,
+        )
+
+    draft_reply = _draft_reply_intent(user_message)
+    if draft_reply is not None:
+        target, body = draft_reply
+        confirmation, tool_calls = _prepare_reply_confirmation(user_id=user_id, target=target, body=body)
+        return TurnResult(
+            assistant_content="I prepared a Gmail reply draft for review. Approve, edit and approve, or cancel it before anything is created.",
+            tool_calls=tool_calls,
+            pending_confirmation=confirmation,
+        )
+
+    archive_target = _archive_thread_intent(user_message)
+    if archive_target is not None:
+        confirmation, tool_calls = _prepare_thread_archive_confirmation(user_id=user_id, target=archive_target)
+        return TurnResult(
+            assistant_content="I prepared an archive action for review. Approve it or cancel it before anything changes in Gmail.",
+            tool_calls=tool_calls,
+            pending_confirmation=confirmation,
+        )
+
+    trash_target = _trash_thread_intent(user_message)
+    if trash_target is not None:
+        confirmation, tool_calls = _prepare_thread_trash_confirmation(user_id=user_id, target=trash_target)
+        return TurnResult(
+            assistant_content="I prepared a destructive Gmail action for review. Confirm it only if you want that thread moved to trash.",
+            tool_calls=tool_calls,
+            pending_confirmation=confirmation,
+        )
+
+    label_target = _label_thread_intent(user_message)
+    if label_target is not None:
+        target, label_name = label_target
+        confirmation, tool_calls = _prepare_thread_label_confirmation(user_id=user_id, target=target, label_name=label_name)
+        return TurnResult(
+            assistant_content="I prepared a Gmail label change for review. Approve it or cancel it before anything changes in Gmail.",
+            tool_calls=tool_calls,
+            pending_confirmation=confirmation,
+        )
+
+    return None
+
+
+def confirmation_cancel_message(preview: Mapping[str, Any]) -> str:
+    kind = str(preview.get("kind") or "")
+    if kind == "gmail.draft":
+        return "Cancelled the pending Gmail draft."
+    if kind == "gmail.send":
+        return "Cancelled the pending email send."
+    if kind == "calendar.event_invite":
+        return "Cancelled the pending Calendar invite."
+    if kind == "calendar.event_cancel":
+        return "Cancelled the pending Calendar event deletion."
+    if kind == "calendar.event_update":
+        return "Cancelled the pending Calendar event update."
+    if kind == "gmail.thread_archive":
+        return "Cancelled the pending Gmail archive action."
+    if kind == "gmail.thread_trash":
+        return "Cancelled the pending Gmail trash action."
+    if kind == "gmail.thread_label":
+        return "Cancelled the pending Gmail label change."
+
+    summary = _clean_text(str(preview.get("summary") or "the pending Workspace change"))
+    return f"Cancelled the pending change: {summary}."
+
+
+def confirmation_resolution_message(preview: Mapping[str, Any], execution: ToolExecution) -> str:
+    kind = str(preview.get("kind") or "")
+    if execution.exit_code != 0:
+        return "The approved Workspace action failed to execute. Review the command output and try again."
+
+    if kind == "calendar.event_invite":
+        recipients = ", ".join(str(item) for item in preview.get("to") or [])
+        subject = _clean_text(str(preview.get("subject") or "Meeting"))
+        when_label = _clean_text(str(preview.get("when_label") or "the requested time"))
+        return f'Sent the Calendar invite "{subject}" to {recipients or "the selected attendee"} for {when_label}.'
+    if kind == "gmail.draft":
+        recipients = ", ".join(str(item) for item in preview.get("to") or [])
+        subject = _clean_text(str(preview.get("subject") or "Draft message"))
+        return f'Created a Gmail draft for {recipients or "the selected recipient"} with subject "{subject}".'
+    if kind == "gmail.send":
+        recipients = ", ".join(str(item) for item in preview.get("to") or [])
+        subject = _clean_text(str(preview.get("subject") or "Quick update"))
+        return f'Sent the email to {recipients or "the selected recipient"} with subject "{subject}".'
+    if kind == "gmail.thread_archive":
+        subject = _clean_text(str(preview.get("subject") or "the selected Gmail thread"))
+        return f'Archived the Gmail thread "{subject}".'
+    if kind == "gmail.thread_trash":
+        subject = _clean_text(str(preview.get("subject") or "the selected Gmail thread"))
+        return f'Moved the Gmail thread "{subject}" to trash.'
+    if kind == "gmail.thread_label":
+        subject = _clean_text(str(preview.get("subject") or "the selected Gmail thread"))
+        label_name = _clean_text(str(preview.get("label_name") or "the requested label"))
+        return f'Added the Gmail label "{label_name}" to the thread "{subject}".'
+    if kind == "calendar.event_cancel":
+        subject = _clean_text(str(preview.get("subject") or "the selected Calendar event"))
+        return f'Cancelled the Calendar event "{subject}".'
+    if kind == "calendar.event_update":
+        subject = _clean_text(str(preview.get("subject") or "the selected Calendar event"))
+        return f'Updated the Calendar event "{subject}".'
+
+    return "The approved Workspace action completed successfully."
+
+
+def _is_unread_demo_prompt(user_message: str) -> bool:
+    normalized = user_message.lower().strip()
+    return any(
+        phrase in normalized
+        for phrase in [
+            "unread emails from this week",
+            "unread email from this week",
+            "unread mails from this week",
+            "show unread emails",
+            "show me unread emails",
+        ]
+    )
+
+
+def _is_calendar_week_prompt(user_message: str) -> bool:
+    normalized = user_message.lower().strip()
+    return any(
+        phrase in normalized
+        for phrase in [
+            "show my calendar this week",
+            "show calendar this week",
+            "what's on my calendar this week",
+            "what is on my calendar this week",
+            "show my schedule this week",
+            "show my events this week",
+        ]
+    )
+
+
+def _is_thread_summary_prompt(user_message: str) -> bool:
+    normalized = user_message.lower().strip()
+    return normalized.startswith("summarize") and "thread" in normalized and "about" in normalized
+
+
+def _needs_demo_quality_fallback(user_message: str, assistant_content: str) -> bool:
+    normalized_answer = assistant_content.lower()
+
+    if _is_unread_demo_prompt(user_message):
+        return "threadid:" in normalized_answer or re.search(r"\bid:\s*[a-z0-9]{8,}", normalized_answer) is not None
+
+    if _is_thread_summary_prompt(user_message):
+        return any(
+            marker in normalized_answer
+            for marker in [
+                "unable to summarize",
+                "too large to be displayed",
+                "output was truncated",
+                "could not read the thread details",
+            ]
+        )
+
+    return False
+
+
+CALENDAR_AGENT_KEYWORDS = (
+    "meeting",
+    "invite",
+    "calendar",
+    "event",
+    "schedule",
+    "reschedule",
+    "book",
+    "appointment",
+    "availability",
+    "available",
+    "free",
+    "busy",
+    "freebusy",
+    "cancel",
+    "delete",
+    "shift",
+    "move",
+    "add attendee",
+    "remove attendee",
+    "add him",
+    "add her",
+    "remove him",
+    "remove her",
+    "block",
+)
+
+EMAIL_AGENT_KEYWORDS = (
+    "mail ",
+    "mail him",
+    "mail her",
+    "mail them",
+    "email ",
+    "emails ",
+    "send an email",
+    "send him",
+    "send her",
+    "send them",
+    "send a message",
+    "send a note",
+    "send a reply",
+    "reply ",
+    "draft ",
+    "compose ",
+    "inbox",
+    "unread",
+    "thread",
+    "archive",
+    "trash",
+    "label",
+    "starred",
+    "from:",
+)
+
+
+def _looks_like_calendar_topic(user_message: str) -> bool:
+    normalized = user_message.lower()
+    return any(keyword in normalized for keyword in CALENDAR_AGENT_KEYWORDS)
+
+
+def _looks_like_email_action(user_message: str) -> bool:
+    normalized = user_message.lower()
+    return any(keyword in normalized for keyword in EMAIL_AGENT_KEYWORDS)
+
+
+def _looks_like_workspace_action(user_message: str) -> bool:
+    return _looks_like_calendar_topic(user_message) or _looks_like_email_action(user_message)
+
+
+def _calendar_agent_function_declarations() -> list[dict[str, Any]]:
+    return [
+        {
+            "name": "resolve_attendee",
+            "description": (
+                "Resolve a person reference (a name like 'vaibhav' or 'vaibhav tripathi', a partial email, or "
+                "an email address) to a list of Contact candidates. Use BEFORE proposing or checking availability "
+                "whenever the user did not give a full email address. Returns matches as {name, email}."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "The free-text person reference to look up (e.g. 'vaibhav tripathi').",
+                    }
+                },
+                "required": ["query"],
+            },
+        },
+        {
+            "name": "check_freebusy",
+            "description": (
+                "Check the busy and free blocks for one or more attendee emails during a time window. "
+                "Use AFTER resolving attendees and BEFORE proposing an event when the user wants to verify "
+                "availability or find a free slot."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "emails": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "List of resolved attendee email addresses to check.",
+                    },
+                    "start_iso": {
+                        "type": "string",
+                        "description": "Window start in RFC3339, prefer the user's local IST offset (+05:30).",
+                    },
+                    "end_iso": {
+                        "type": "string",
+                        "description": "Window end in RFC3339.",
+                    },
+                },
+                "required": ["emails", "start_iso", "end_iso"],
+            },
+        },
+        {
+            "name": "list_calendar",
+            "description": (
+                "List the user's calendar events in a time window (defaults to next 7 days). "
+                "Use when the user asks 'what's on my calendar' or wants to see scheduled events."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "start_iso": {"type": "string", "description": "Optional start (RFC3339)."},
+                    "end_iso": {"type": "string", "description": "Optional end (RFC3339)."},
+                },
+                "required": [],
+            },
+        },
+        {
+            "name": "find_event",
+            "description": (
+                "Find upcoming or recent Calendar events matching a free-text query (e.g. 'mutton party', "
+                "'standup'). Use when the user refers to an event by name, e.g. 'cancel the mutton party' or "
+                "'add Priya to the standup'. Returns event summaries with id, title, start, end, attendees."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Free-text title or topic to search for."},
+                    "start_iso": {
+                        "type": "string",
+                        "description": "Optional search-window start (RFC3339). Defaults to now.",
+                    },
+                    "end_iso": {
+                        "type": "string",
+                        "description": "Optional search-window end (RFC3339). Defaults to 30 days out.",
+                    },
+                },
+                "required": ["query"],
+            },
+        },
+        {
+            "name": "propose_event",
+            "description": (
+                "Prepare a Calendar event for user confirmation. The system surfaces an editable drawer; nothing is "
+                "sent until the user approves. Run resolve_attendee first if names are not already emails. The "
+                "system runs freebusy itself before the invite goes out; you do not need to gate this call on a "
+                "freebusy check, but you should warn the user if you already saw a conflict."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string", "description": "Event title, e.g. 'Mutton party'."},
+                    "attendee_emails": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Already-resolved attendee email addresses.",
+                    },
+                    "unresolved_attendees": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Optional list of attendee references that could not be resolved; surfaced for manual entry.",
+                    },
+                    "start_iso": {"type": "string", "description": "Event start in RFC3339 with offset."},
+                    "end_iso": {"type": "string", "description": "Event end in RFC3339 with offset."},
+                    "description": {"type": "string", "description": "Optional event description / body text."},
+                    "location": {"type": "string", "description": "Optional event location."},
+                },
+                "required": ["title", "start_iso", "end_iso"],
+            },
+        },
+        {
+            "name": "propose_event_cancel",
+            "description": (
+                "Prepare a Calendar event cancellation (destructive) for confirmation. Use after find_event has "
+                "produced the target event_id."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "event_id": {"type": "string"},
+                    "calendar_id": {"type": "string", "description": "Defaults to 'primary'."},
+                },
+                "required": ["event_id"],
+            },
+        },
+        {
+            "name": "propose_event_update",
+            "description": (
+                "Prepare a Calendar event update (title, time, description, or attendee add/remove) for "
+                "confirmation. Use after find_event has produced the target event_id."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "event_id": {"type": "string"},
+                    "calendar_id": {"type": "string"},
+                    "title": {"type": "string"},
+                    "start_iso": {"type": "string"},
+                    "end_iso": {"type": "string"},
+                    "description": {"type": "string"},
+                    "location": {"type": "string"},
+                    "add_attendee_emails": {"type": "array", "items": {"type": "string"}},
+                    "remove_attendee_emails": {"type": "array", "items": {"type": "string"}},
+                },
+                "required": ["event_id"],
+            },
+        },
+        {
+            "name": "propose_send_email",
+            "description": (
+                "Prepare a Gmail message for confirmation. Use when the user asks to MAIL, EMAIL, MESSAGE, or "
+                "WRITE TO somebody — including when the email content discusses a meeting. Do NOT use this for "
+                "Calendar invites; use propose_event instead. Run resolve_attendee first if recipients are names "
+                "rather than full emails. The body must be a polished, sendable email (greeting, body, sign-off), "
+                "not a verbatim copy of the user's instruction."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "to": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Resolved recipient email addresses.",
+                    },
+                    "subject": {"type": "string", "description": "Email subject line."},
+                    "body": {
+                        "type": "string",
+                        "description": "Plain-text email body. Include a greeting and a sign-off if natural.",
+                    },
+                    "unresolved_recipients": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Optional unresolved name references the user must fill in.",
+                    },
+                },
+                "required": ["subject", "body"],
+            },
+        },
+        {
+            "name": "search_threads",
+            "description": (
+                "Search the user's Gmail and return matching threads with subject, sender, date, snippet, and "
+                "thread_id. Use whenever the user references existing email ('find vaibhav's email', 'show "
+                "unread from finance', 'what did rohan send yesterday'). The query supports Gmail search "
+                "operators (from:, to:, subject:, label:, is:unread, newer_than:7d, etc.). Return at most "
+                "max_results threads (default 5)."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Gmail search query. Plain words also work — e.g. 'project atlas' or 'from:vaibhav'.",
+                    },
+                    "max_results": {
+                        "type": "integer",
+                        "description": "Maximum threads to return (default 5, max 15).",
+                    },
+                },
+                "required": ["query"],
+            },
+        },
+        {
+            "name": "read_thread",
+            "description": (
+                "Fetch headers and snippets for every message in a thread. Use AFTER search_threads when you "
+                "need richer context than a snippet (e.g. before composing a reply, or when the user asks "
+                "'summarize this thread')."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "thread_id": {"type": "string"},
+                },
+                "required": ["thread_id"],
+            },
+        },
+        {
+            "name": "propose_reply",
+            "description": (
+                "Prepare a Gmail REPLY to a specific thread for confirmation. The reply goes to the latest "
+                "message's sender and is threaded correctly (Subject Re:, In-Reply-To, References). The body "
+                "must be polished and sendable. Use AFTER you have a thread_id from search_threads/read_thread."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "thread_id": {"type": "string"},
+                    "body": {
+                        "type": "string",
+                        "description": "The polished plain-text body of the reply.",
+                    },
+                },
+                "required": ["thread_id", "body"],
+            },
+        },
+        {
+            "name": "propose_thread_archive",
+            "description": "Prepare an archive (remove INBOX label) for a Gmail thread for confirmation.",
+            "parameters": {
+                "type": "object",
+                "properties": {"thread_id": {"type": "string"}},
+                "required": ["thread_id"],
+            },
+        },
+        {
+            "name": "propose_thread_trash",
+            "description": "Prepare a destructive move-to-trash for a Gmail thread for confirmation.",
+            "parameters": {
+                "type": "object",
+                "properties": {"thread_id": {"type": "string"}},
+                "required": ["thread_id"],
+            },
+        },
+        {
+            "name": "propose_thread_label",
+            "description": "Prepare adding a label to a Gmail thread for confirmation. Resolves label name to label_id internally.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "thread_id": {"type": "string"},
+                    "label_name": {"type": "string"},
+                },
+                "required": ["thread_id", "label_name"],
+            },
+        },
+    ]
+
+
+def _agent_tool_resolve_attendee(user_id: str, *, query: str) -> dict[str, Any]:
+    query_clean = _clean_text(query)
+    if not query_clean:
+        return {"error": "query is required"}
+    matches, _ = _lookup_recipient_matches(user_id, query_clean)
+    return {
+        "query": query_clean,
+        "match_count": len(matches),
+        "matches": [{"name": name, "email": email} for name, email in matches],
+    }
+
+
+def _agent_tool_check_freebusy(
+    user_id: str,
+    *,
+    emails: Sequence[str],
+    start_iso: str,
+    end_iso: str,
+) -> dict[str, Any]:
+    emails_clean = [_clean_text(item) for item in emails if isinstance(item, str) and _clean_text(item)]
+    if not emails_clean:
+        return {"error": "at least one email is required"}
+    start_at = _parse_calendar_datetime(start_iso)
+    end_at = _parse_calendar_datetime(end_iso)
+    if start_at is None or end_at is None or end_at <= start_at:
+        return {"error": "invalid start_iso or end_iso"}
+    if start_at.tzinfo is None:
+        start_at = start_at.replace(tzinfo=_calendar_zoneinfo())
+    if end_at.tzinfo is None:
+        end_at = end_at.replace(tzinfo=_calendar_zoneinfo())
+
+    call = _calendar_freebusy_query(user_id, calendar_ids=emails_clean, start_at=start_at, end_at=end_at)
+    if call.exit_code != 0:
+        return {"error": "freebusy query failed"}
+
+    result: dict[str, Any] = {"window": {"start": _rfc3339(start_at), "end": _rfc3339(end_at)}, "attendees": []}
+    for email in emails_clean:
+        busy_blocks = _calendar_busy_blocks(call, email, reference=start_at)
+        conflicts = _calendar_busy_conflicts(call, email, start_at=start_at, end_at=end_at)
+        free_windows = _free_windows_from_busy(busy_blocks=busy_blocks, start_at=start_at, end_at=end_at)
+        result["attendees"].append(
+            {
+                "email": email,
+                "busy": [{"start": _rfc3339(s), "end": _rfc3339(e)} for s, e in busy_blocks],
+                "conflicts": [{"start": _rfc3339(s), "end": _rfc3339(e)} for s, e in conflicts],
+                "free": [{"start": _rfc3339(s), "end": _rfc3339(e)} for s, e in free_windows],
+            }
+        )
+    return result
+
+
+def _agent_tool_list_calendar(
+    user_id: str,
+    *,
+    start_iso: str | None = None,
+    end_iso: str | None = None,
+) -> dict[str, Any]:
+    if start_iso:
+        start_at = _parse_calendar_datetime(start_iso) or datetime.now(_calendar_zoneinfo())
+    else:
+        start_at = datetime.now(_calendar_zoneinfo())
+    if end_iso:
+        end_at = _parse_calendar_datetime(end_iso) or (start_at + timedelta(days=7))
+    else:
+        end_at = start_at + timedelta(days=7)
+    if start_at.tzinfo is None:
+        start_at = start_at.replace(tzinfo=_calendar_zoneinfo())
+    if end_at.tzinfo is None:
+        end_at = end_at.replace(tzinfo=_calendar_zoneinfo())
+
+    call = _calendar_events_list(user_id, start=_rfc3339(start_at), end=_rfc3339(end_at), max_results=25)
+    if call.exit_code != 0 or not isinstance(call.result_json, Mapping):
+        return {"error": "calendar list query failed"}
+
+    items = call.result_json.get("items") or call.result_json.get("events") or []
+    events: list[dict[str, Any]] = []
+    for event in items if isinstance(items, list) else []:
+        if not isinstance(event, Mapping):
+            continue
+        start, end, is_all_day = _calendar_event_window_from_item(event)
+        events.append(
+            {
+                "id": event.get("id"),
+                "title": _clean_text(str(event.get("summary") or "Untitled event")),
+                "start": start,
+                "end": end,
+                "is_all_day": is_all_day,
+                "attendees": [
+                    {"email": a.get("email"), "name": a.get("displayName")}
+                    for a in (event.get("attendees") or [])
+                    if isinstance(a, Mapping) and a.get("email")
+                ],
+            }
+        )
+    return {"events": events[:25]}
+
+
+def _agent_tool_find_event(
+    user_id: str,
+    *,
+    query: str,
+    start_iso: str | None = None,
+    end_iso: str | None = None,
+) -> dict[str, Any]:
+    query_clean = _clean_text(query).lower()
+    if not query_clean:
+        return {"error": "query is required"}
+
+    if start_iso:
+        start_at = _parse_calendar_datetime(start_iso) or datetime.now(_calendar_zoneinfo())
+    else:
+        start_at = datetime.now(_calendar_zoneinfo()) - timedelta(days=1)
+    if end_iso:
+        end_at = _parse_calendar_datetime(end_iso) or (start_at + timedelta(days=30))
+    else:
+        end_at = start_at + timedelta(days=30)
+    if start_at.tzinfo is None:
+        start_at = start_at.replace(tzinfo=_calendar_zoneinfo())
+    if end_at.tzinfo is None:
+        end_at = end_at.replace(tzinfo=_calendar_zoneinfo())
+
+    call = _calendar_events_list(user_id, start=_rfc3339(start_at), end=_rfc3339(end_at), max_results=50)
+    if call.exit_code != 0 or not isinstance(call.result_json, Mapping):
+        return {"error": "calendar list query failed"}
+
+    items = call.result_json.get("items") or call.result_json.get("events") or []
+    matches: list[dict[str, Any]] = []
+    for event in items if isinstance(items, list) else []:
+        if not isinstance(event, Mapping):
+            continue
+        title = _clean_text(str(event.get("summary") or ""))
+        description = _clean_text(str(event.get("description") or ""))
+        haystack = f"{title}\n{description}".lower()
+        if query_clean in haystack or all(term in haystack for term in query_clean.split() if len(term) > 2):
+            start, end, _is_all_day = _calendar_event_window_from_item(event)
+            matches.append(
+                {
+                    "id": event.get("id"),
+                    "title": title or "Untitled event",
+                    "start": start,
+                    "end": end,
+                    "calendar_id": "primary",
+                    "attendees": [
+                        {"email": a.get("email"), "name": a.get("displayName")}
+                        for a in (event.get("attendees") or [])
+                        if isinstance(a, Mapping) and a.get("email")
+                    ],
+                }
+            )
+    return {"matches": matches[:10]}
+
+
+def _agent_tool_propose_event(
+    user_id: str,
+    *,
+    title: str,
+    attendee_emails: Sequence[str] | None = None,
+    unresolved_attendees: Sequence[str] | None = None,
+    start_iso: str,
+    end_iso: str,
+    description: str | None = None,
+    location: str | None = None,
+) -> dict[str, Any]:
+    title_clean = _clean_text(title) or "Meeting"
+    start_at = _parse_calendar_datetime(start_iso)
+    end_at = _parse_calendar_datetime(end_iso)
+    if start_at is None or end_at is None or end_at <= start_at:
+        return {"error": "invalid start_iso or end_iso"}
+    if start_at.tzinfo is None:
+        start_at = start_at.replace(tzinfo=_calendar_zoneinfo())
+    if end_at.tzinfo is None:
+        end_at = end_at.replace(tzinfo=_calendar_zoneinfo())
+
+    resolved_emails = [
+        _clean_text(item) for item in (attendee_emails or []) if isinstance(item, str) and _clean_text(item)
+    ]
+    unresolved = [
+        _clean_text(item) for item in (unresolved_attendees or []) if isinstance(item, str) and _clean_text(item)
+    ]
+
+    when_label = _format_calendar_event_window(start_at.isoformat(), end_at.isoformat(), False)
+    body_text = _clean_text(description or "")
+
+    if resolved_emails and not unresolved:
+        freebusy_call = _calendar_freebusy_query(
+            user_id, calendar_ids=resolved_emails, start_at=start_at, end_at=end_at
+        )
+        conflict_lines: list[str] = []
+        for email in resolved_emails:
+            display_name = _display_name_from_email(email)
+            problem = _availability_problem_message(
+                freebusy_call=freebusy_call,
+                email=email,
+                display_name=display_name,
+                start_at=start_at,
+                end_at=end_at,
+                action="I did not prepare the invite.",
+            )
+            if problem:
+                conflict_lines.append(problem)
+        if conflict_lines:
+            return {"type": "conflict", "conflicts": conflict_lines}
+
+        recipient_hint = ", ".join(resolved_emails)
+        preview = _calendar_invite_preview(
+            recipient_hint=recipient_hint,
+            to=resolved_emails,
+            subject=title_clean,
+            summary=f"Review this Calendar invite for {when_label}. I checked everyone is free.",
+            start=start_at.isoformat(),
+            end=end_at.isoformat(),
+            when_label=when_label,
+            body=body_text,
+        )
+        preview["availability_checked"] = True
+        preview["availability_checked_emails"] = resolved_emails
+        if location:
+            preview["location"] = _clean_text(location)
+        return {
+            "type": "confirmation_request",
+            "confirmation": {
+                "argv": build_confirmation_argv(preview),
+                "preview": preview,
+                "risk_class": "mutation",
+            },
+        }
+
+    preview = _calendar_invite_preview(
+        recipient_hint=", ".join(unresolved) or ", ".join(resolved_emails) or "the attendee",
+        to=resolved_emails,
+        subject=title_clean,
+        summary=(
+            f"Review this Calendar invite for {when_label}. I could not resolve "
+            f'"{", ".join(unresolved)}" — enter the email before approving.'
+            if unresolved
+            else f"Review this Calendar invite for {when_label}. Enter the attendee email before approving."
+        ),
+        start=start_at.isoformat(),
+        end=end_at.isoformat(),
+        when_label=when_label,
+        body=body_text,
+    )
+    if location:
+        preview["location"] = _clean_text(location)
+    return {
+        "type": "confirmation_request",
+        "confirmation": {
+            "argv": [],
+            "preview": preview,
+            "risk_class": "mutation",
+        },
+    }
+
+
+def _calendar_event_get(user_id: str, *, event_id: str, calendar_id: str = "primary") -> Mapping[str, Any] | None:
+    call = gws_exec(
+        ["calendar", "events", "get", "--params", json.dumps({"calendarId": calendar_id, "eventId": event_id})],
+        user_id,
+    )
+    if call.exit_code != 0 or not isinstance(call.result_json, Mapping):
+        return None
+    return call.result_json
+
+
+def _agent_tool_propose_event_cancel(
+    user_id: str,
+    *,
+    event_id: str,
+    calendar_id: str | None = None,
+) -> dict[str, Any]:
+    cal_id = _clean_text(calendar_id or "") or "primary"
+    event_id_clean = _clean_text(event_id)
+    if not event_id_clean:
+        return {"error": "event_id is required"}
+    event = _calendar_event_get(user_id, event_id=event_id_clean, calendar_id=cal_id) or {}
+    title = _clean_text(str(event.get("summary") or "Untitled event"))
+    start, end, is_all_day = _calendar_event_window_from_item(event) if event else (None, None, False)
+    when_label = _format_calendar_event_window(start, end, is_all_day) if start else "the selected time"
+
+    preview = {
+        "kind": "calendar.event_cancel",
+        "summary": f'Review cancelling the Calendar event "{title}" on {when_label}.',
+        "subject": title,
+        "event_id": event_id_clean,
+        "calendar_id": cal_id,
+        "when_label": when_label,
+        "start": start,
+        "end": end,
+        "editable_fields": [],
+    }
+    argv = [
+        "calendar",
+        "events",
+        "delete",
+        "--params",
+        json.dumps({"calendarId": cal_id, "eventId": event_id_clean, "sendUpdates": "all"}),
+    ]
+    return {
+        "type": "confirmation_request",
+        "confirmation": {
+            "argv": argv,
+            "preview": preview,
+            "risk_class": "destructive",
+        },
+    }
+
+
+def _agent_tool_propose_event_update(
+    user_id: str,
+    *,
+    event_id: str,
+    calendar_id: str | None = None,
+    title: str | None = None,
+    start_iso: str | None = None,
+    end_iso: str | None = None,
+    description: str | None = None,
+    location: str | None = None,
+    add_attendee_emails: Sequence[str] | None = None,
+    remove_attendee_emails: Sequence[str] | None = None,
+) -> dict[str, Any]:
+    cal_id = _clean_text(calendar_id or "") or "primary"
+    event_id_clean = _clean_text(event_id)
+    if not event_id_clean:
+        return {"error": "event_id is required"}
+    current = _calendar_event_get(user_id, event_id=event_id_clean, calendar_id=cal_id)
+    if current is None:
+        return {"error": "could not fetch the event to update"}
+
+    patch: dict[str, Any] = {}
+    if title:
+        patch["summary"] = _clean_text(title)
+    if description:
+        patch["description"] = _clean_text(description)
+    if location:
+        patch["location"] = _clean_text(location)
+    tz = _calendar_time_zone()
+    if start_iso:
+        start_at = _parse_calendar_datetime(start_iso)
+        if start_at is not None:
+            if start_at.tzinfo is None:
+                start_at = start_at.replace(tzinfo=_calendar_zoneinfo())
+            patch["start"] = {"dateTime": start_at.isoformat(), "timeZone": tz}
+    if end_iso:
+        end_at = _parse_calendar_datetime(end_iso)
+        if end_at is not None:
+            if end_at.tzinfo is None:
+                end_at = end_at.replace(tzinfo=_calendar_zoneinfo())
+            patch["end"] = {"dateTime": end_at.isoformat(), "timeZone": tz}
+
+    if add_attendee_emails or remove_attendee_emails:
+        current_attendees = current.get("attendees") or []
+        remove_set = {_clean_text(e).lower() for e in (remove_attendee_emails or []) if e}
+        kept: list[dict[str, Any]] = []
+        seen_emails: set[str] = set()
+        for attendee in current_attendees:
+            if not isinstance(attendee, Mapping):
+                continue
+            email = _clean_text(str(attendee.get("email") or ""))
+            if not email or email.lower() in remove_set:
+                continue
+            kept.append({"email": email})
+            seen_emails.add(email.lower())
+        for new_email in add_attendee_emails or []:
+            email = _clean_text(str(new_email))
+            if not email or email.lower() in seen_emails:
+                continue
+            kept.append({"email": email})
+            seen_emails.add(email.lower())
+        patch["attendees"] = kept
+
+    if not patch:
+        return {"error": "no fields to update"}
+
+    title_label = _clean_text(str(current.get("summary") or "the event"))
+    preview = {
+        "kind": "calendar.event_update",
+        "summary": f'Review the update to "{title_label}".',
+        "subject": patch.get("summary") or title_label,
+        "event_id": event_id_clean,
+        "calendar_id": cal_id,
+        "patch": patch,
+        "editable_fields": [],
+    }
+    argv = [
+        "calendar",
+        "events",
+        "patch",
+        "--params",
+        json.dumps({"calendarId": cal_id, "eventId": event_id_clean, "sendUpdates": "all"}),
+        "--json",
+        json.dumps(patch),
+    ]
+    return {
+        "type": "confirmation_request",
+        "confirmation": {
+            "argv": argv,
+            "preview": preview,
+            "risk_class": "mutation",
+        },
+    }
+
+
+def _agent_tool_propose_send_email(
+    user_id: str,
+    *,
+    to: Sequence[str] | None = None,
+    subject: str,
+    body: str,
+    unresolved_recipients: Sequence[str] | None = None,
+) -> dict[str, Any]:
+    to_clean = [
+        _clean_text(item) for item in (to or []) if isinstance(item, str) and _clean_text(item)
+    ]
+    unresolved = [
+        _clean_text(item)
+        for item in (unresolved_recipients or [])
+        if isinstance(item, str) and _clean_text(item)
+    ]
+    subject_clean = _clean_text(subject) or "Quick update"
+    body_clean = (body or "").strip()
+    if not body_clean:
+        return {"error": "body is required"}
+
+    body_clean = _sanitize_email_draft_body(body_clean)
+    send_as = _gmail_send_as_for_user(user_id)
+    preview_body, _ = _compose_email_bodies(
+        body_clean,
+        send_as["signature_html"],
+        send_as["signature_text"],
+        send_as["display_name"],
+    )
+
+    preview = _gmail_send_preview(
+        mode="new",
+        to=to_clean,
+        subject=subject_clean,
+        body=preview_body,
+        summary="Review this email before it is sent.",
+    )
+    if to_clean and not unresolved:
+        preview["summary"] = f"Review this email to {', '.join(to_clean)} before it is sent."
+    elif unresolved:
+        preview["summary"] = (
+            f'I could not resolve "{", ".join(unresolved)}". Enter the email address before sending.'
+        )
+        preview["recipient_hint"] = ", ".join(unresolved)
+    else:
+        preview["summary"] = "Enter the recipient email before sending."
+
+    argv = build_confirmation_argv(preview, user_id=user_id) if to_clean and not unresolved else []
+    return {
+        "type": "confirmation_request",
+        "confirmation": {
+            "argv": argv,
+            "preview": preview,
+            "risk_class": "mutation",
+        },
+    }
+
+
+def _agent_tool_search_threads(
+    user_id: str,
+    *,
+    query: str,
+    max_results: int = 5,
+) -> dict[str, Any]:
+    query_clean = _clean_text(query)
+    if not query_clean:
+        return {"error": "query is required"}
+    capped = max(1, min(int(max_results or 5), 15))
+    list_call = _threads_list(user_id, query=query_clean, max_results=capped)
+    if list_call.exit_code != 0 or not isinstance(list_call.result_json, Mapping):
+        return {"error": "Gmail search failed"}
+
+    listing = list_call.result_json
+    thread_ids = [
+        str(item.get("id"))
+        for item in (listing.get("threads") or [])
+        if isinstance(item, Mapping) and item.get("id")
+    ]
+    threads: list[dict[str, Any]] = []
+    for thread_id in thread_ids[:capped]:
+        detail = _thread_get(user_id, thread_id)
+        if detail.exit_code != 0 or not isinstance(detail.result_json, Mapping):
+            continue
+        thread_payload = detail.result_json
+        messages = thread_payload.get("messages") or []
+        first = messages[0] if messages else {}
+        headers = _header_map(first) if isinstance(first, Mapping) else {}
+        threads.append(
+            {
+                "thread_id": thread_payload.get("id") or thread_id,
+                "subject": _clean_text(headers.get("subject") or "") or "(no subject)",
+                "from": _clean_text(headers.get("from") or "") or "Unknown sender",
+                "date": _clean_text(headers.get("date") or ""),
+                "snippet": _clean_text(first.get("snippet") if isinstance(first, Mapping) else "") or "",
+                "message_count": len(messages) if isinstance(messages, list) else 0,
+            }
+        )
+    return {"query": query_clean, "threads": threads}
+
+
+def _agent_tool_read_thread(user_id: str, *, thread_id: str) -> dict[str, Any]:
+    thread_id_clean = _clean_text(thread_id)
+    if not thread_id_clean:
+        return {"error": "thread_id is required"}
+    detail = _thread_get(user_id, thread_id_clean)
+    if detail.exit_code != 0 or not isinstance(detail.result_json, Mapping):
+        return {"error": "could not load thread"}
+    thread_payload = detail.result_json
+    messages = thread_payload.get("messages") or []
+    summaries: list[dict[str, Any]] = []
+    overall_subject: str | None = None
+    for message in messages if isinstance(messages, list) else []:
+        if not isinstance(message, Mapping):
+            continue
+        headers = _header_map(message)
+        if overall_subject is None:
+            overall_subject = _clean_text(headers.get("subject") or "") or None
+        summaries.append(
+            {
+                "message_id": message.get("id"),
+                "from": _clean_text(headers.get("from") or ""),
+                "to": _clean_text(headers.get("to") or ""),
+                "date": _clean_text(headers.get("date") or ""),
+                "subject": _clean_text(headers.get("subject") or ""),
+                "snippet": _clean_text(message.get("snippet") or "") if isinstance(message, Mapping) else "",
+            }
+        )
+    return {
+        "thread_id": thread_payload.get("id") or thread_id_clean,
+        "subject": overall_subject or "(no subject)",
+        "message_count": len(summaries),
+        "messages": summaries,
+    }
+
+
+def _agent_tool_propose_reply(
+    user_id: str,
+    *,
+    thread_id: str,
+    body: str,
+) -> dict[str, Any]:
+    thread_id_clean = _clean_text(thread_id)
+    body_clean = (body or "").strip()
+    if not thread_id_clean:
+        return {"error": "thread_id is required"}
+    if not body_clean:
+        return {"error": "body is required"}
+
+    params = {
+        "userId": "me",
+        "id": thread_id_clean,
+        "format": "metadata",
+        "metadataHeaders": ["Subject", "From", "Date", "Message-ID", "References", "In-Reply-To"],
+    }
+    detail = gws_exec(["gmail", "users", "threads", "get", "--params", json.dumps(params)], user_id)
+    if detail.exit_code != 0 or not isinstance(detail.result_json, Mapping):
+        return {"error": "could not load thread for reply"}
+
+    messages = detail.result_json.get("messages") or []
+    latest = messages[-1] if isinstance(messages, list) and messages else None
+    if not isinstance(latest, Mapping):
+        return {"error": "thread has no messages"}
+    headers = _header_map(latest)
+    recipient = parseaddr(_clean_text(headers.get("from") or ""))[1]
+    if not recipient:
+        return {"error": "could not determine reply recipient"}
+
+    subject = _reply_subject(_clean_text(headers.get("subject") or "") or "Re:")
+    in_reply_to = _clean_text(headers.get("message-id") or "") or None
+    references = _clean_text(headers.get("references") or "") or in_reply_to
+
+    body_clean = _sanitize_email_draft_body(body_clean)
+    send_as = _gmail_send_as_for_user(user_id)
+    preview_body, _ = _compose_email_bodies(
+        body_clean,
+        send_as["signature_html"],
+        send_as["signature_text"],
+        send_as["display_name"],
+    )
+    preview = _gmail_send_preview(
+        mode="reply",
+        to=[recipient],
+        subject=subject,
+        body=preview_body,
+        summary=f'Review this reply to {recipient} in the thread "{subject}" before it is sent.',
+        thread_id=str(detail.result_json.get("id") or thread_id_clean),
+        in_reply_to=in_reply_to,
+        references=references,
+    )
+    return {
+        "type": "confirmation_request",
+        "confirmation": {
+            "argv": build_confirmation_argv(preview, user_id=user_id),
+            "preview": preview,
+            "risk_class": "mutation",
+        },
+    }
+
+
+def _thread_subject_for_preview(user_id: str, thread_id: str) -> str:
+    detail = _thread_get(user_id, thread_id)
+    if detail.exit_code != 0 or not isinstance(detail.result_json, Mapping):
+        return "(unknown subject)"
+    messages = detail.result_json.get("messages") or []
+    if not isinstance(messages, list) or not messages:
+        return "(unknown subject)"
+    first = messages[0]
+    if not isinstance(first, Mapping):
+        return "(unknown subject)"
+    return _clean_text(_header_map(first).get("subject") or "") or "(no subject)"
+
+
+def _agent_tool_propose_thread_archive(user_id: str, *, thread_id: str) -> dict[str, Any]:
+    thread_id_clean = _clean_text(thread_id)
+    if not thread_id_clean:
+        return {"error": "thread_id is required"}
+    subject = _thread_subject_for_preview(user_id, thread_id_clean)
+    preview = {
+        "kind": "gmail.thread_archive",
+        "summary": f'Review archiving the Gmail thread "{subject}".',
+        "subject": subject,
+        "thread_id": thread_id_clean,
+        "editable_fields": [],
+    }
+    argv = [
+        "gmail",
+        "users",
+        "threads",
+        "modify",
+        "--params",
+        json.dumps({"userId": "me", "id": thread_id_clean}),
+        "--json",
+        json.dumps({"removeLabelIds": ["INBOX"]}),
+    ]
+    return {
+        "type": "confirmation_request",
+        "confirmation": {"argv": argv, "preview": preview, "risk_class": "mutation"},
+    }
+
+
+def _agent_tool_propose_thread_trash(user_id: str, *, thread_id: str) -> dict[str, Any]:
+    thread_id_clean = _clean_text(thread_id)
+    if not thread_id_clean:
+        return {"error": "thread_id is required"}
+    subject = _thread_subject_for_preview(user_id, thread_id_clean)
+    preview = {
+        "kind": "gmail.thread_trash",
+        "summary": f'Review moving the Gmail thread "{subject}" to trash.',
+        "subject": subject,
+        "thread_id": thread_id_clean,
+        "editable_fields": [],
+    }
+    argv = [
+        "gmail",
+        "users",
+        "threads",
+        "trash",
+        "--params",
+        json.dumps({"userId": "me", "id": thread_id_clean}),
+    ]
+    return {
+        "type": "confirmation_request",
+        "confirmation": {"argv": argv, "preview": preview, "risk_class": "destructive"},
+    }
+
+
+def _agent_tool_propose_thread_label(
+    user_id: str,
+    *,
+    thread_id: str,
+    label_name: str,
+) -> dict[str, Any]:
+    thread_id_clean = _clean_text(thread_id)
+    label_name_clean = _clean_text(label_name)
+    if not thread_id_clean or not label_name_clean:
+        return {"error": "thread_id and label_name are required"}
+    try:
+        label, _ = _resolve_gmail_label_id(user_id, label_name_clean)
+    except ValueError as exc:
+        return {"error": str(exc)}
+    label_id = _clean_text(str(label.get("id") or ""))
+    if not label_id:
+        return {"error": f'could not resolve Gmail label id for "{label_name_clean}"'}
+    subject = _thread_subject_for_preview(user_id, thread_id_clean)
+    resolved_label_name = _clean_text(str(label.get("name") or label_name_clean))
+    preview = {
+        "kind": "gmail.thread_label",
+        "summary": f'Review adding the Gmail label "{resolved_label_name}" to the thread "{subject}".',
+        "subject": subject,
+        "thread_id": thread_id_clean,
+        "label_name": resolved_label_name,
+        "label_id": label_id,
+        "editable_fields": [],
+    }
+    argv = [
+        "gmail",
+        "users",
+        "threads",
+        "modify",
+        "--params",
+        json.dumps({"userId": "me", "id": thread_id_clean}),
+        "--json",
+        json.dumps({"addLabelIds": [label_id]}),
+    ]
+    return {
+        "type": "confirmation_request",
+        "confirmation": {"argv": argv, "preview": preview, "risk_class": "mutation"},
+    }
+
+
+def _dispatch_calendar_agent_tool(
+    function_call: types.FunctionCall | LLMFunctionCallRequest,
+    user_id: str,
+) -> ToolExecution:
+    tool_name = function_call.name or "unknown_tool"
+    raw_args = function_call.args or {}
+    if not isinstance(raw_args, dict):
+        return _tool_error(tool_name, [], "Tool arguments must be an object.")
+
+    argv_summary = [tool_name, json.dumps(raw_args, ensure_ascii=False, sort_keys=True)]
+    started = time.perf_counter()
+    try:
+        if tool_name == "resolve_attendee":
+            result = _agent_tool_resolve_attendee(user_id, query=str(raw_args.get("query", "")))
+        elif tool_name == "check_freebusy":
+            result = _agent_tool_check_freebusy(
+                user_id,
+                emails=raw_args.get("emails") or [],
+                start_iso=str(raw_args.get("start_iso", "")),
+                end_iso=str(raw_args.get("end_iso", "")),
+            )
+        elif tool_name == "list_calendar":
+            result = _agent_tool_list_calendar(
+                user_id,
+                start_iso=raw_args.get("start_iso") if isinstance(raw_args.get("start_iso"), str) else None,
+                end_iso=raw_args.get("end_iso") if isinstance(raw_args.get("end_iso"), str) else None,
+            )
+        elif tool_name == "find_event":
+            result = _agent_tool_find_event(
+                user_id,
+                query=str(raw_args.get("query", "")),
+                start_iso=raw_args.get("start_iso") if isinstance(raw_args.get("start_iso"), str) else None,
+                end_iso=raw_args.get("end_iso") if isinstance(raw_args.get("end_iso"), str) else None,
+            )
+        elif tool_name == "propose_event":
+            result = _agent_tool_propose_event(
+                user_id,
+                title=str(raw_args.get("title", "")),
+                attendee_emails=raw_args.get("attendee_emails") or [],
+                unresolved_attendees=raw_args.get("unresolved_attendees") or [],
+                start_iso=str(raw_args.get("start_iso", "")),
+                end_iso=str(raw_args.get("end_iso", "")),
+                description=raw_args.get("description") if isinstance(raw_args.get("description"), str) else None,
+                location=raw_args.get("location") if isinstance(raw_args.get("location"), str) else None,
+            )
+        elif tool_name == "propose_event_cancel":
+            result = _agent_tool_propose_event_cancel(
+                user_id,
+                event_id=str(raw_args.get("event_id", "")),
+                calendar_id=raw_args.get("calendar_id") if isinstance(raw_args.get("calendar_id"), str) else None,
+            )
+        elif tool_name == "propose_event_update":
+            result = _agent_tool_propose_event_update(
+                user_id,
+                event_id=str(raw_args.get("event_id", "")),
+                calendar_id=raw_args.get("calendar_id") if isinstance(raw_args.get("calendar_id"), str) else None,
+                title=raw_args.get("title") if isinstance(raw_args.get("title"), str) else None,
+                start_iso=raw_args.get("start_iso") if isinstance(raw_args.get("start_iso"), str) else None,
+                end_iso=raw_args.get("end_iso") if isinstance(raw_args.get("end_iso"), str) else None,
+                description=raw_args.get("description") if isinstance(raw_args.get("description"), str) else None,
+                location=raw_args.get("location") if isinstance(raw_args.get("location"), str) else None,
+                add_attendee_emails=raw_args.get("add_attendee_emails") or [],
+                remove_attendee_emails=raw_args.get("remove_attendee_emails") or [],
+            )
+        elif tool_name == "propose_send_email":
+            result = _agent_tool_propose_send_email(
+                user_id,
+                to=raw_args.get("to") or [],
+                subject=str(raw_args.get("subject", "")),
+                body=str(raw_args.get("body", "")),
+                unresolved_recipients=raw_args.get("unresolved_recipients") or [],
+            )
+        elif tool_name == "search_threads":
+            max_results_raw = raw_args.get("max_results")
+            max_results = int(max_results_raw) if isinstance(max_results_raw, (int, float)) else 5
+            result = _agent_tool_search_threads(
+                user_id,
+                query=str(raw_args.get("query", "")),
+                max_results=max_results,
+            )
+        elif tool_name == "read_thread":
+            result = _agent_tool_read_thread(user_id, thread_id=str(raw_args.get("thread_id", "")))
+        elif tool_name == "propose_reply":
+            result = _agent_tool_propose_reply(
+                user_id,
+                thread_id=str(raw_args.get("thread_id", "")),
+                body=str(raw_args.get("body", "")),
+            )
+        elif tool_name == "propose_thread_archive":
+            result = _agent_tool_propose_thread_archive(user_id, thread_id=str(raw_args.get("thread_id", "")))
+        elif tool_name == "propose_thread_trash":
+            result = _agent_tool_propose_thread_trash(user_id, thread_id=str(raw_args.get("thread_id", "")))
+        elif tool_name == "propose_thread_label":
+            result = _agent_tool_propose_thread_label(
+                user_id,
+                thread_id=str(raw_args.get("thread_id", "")),
+                label_name=str(raw_args.get("label_name", "")),
+            )
+        else:
+            return _tool_error(tool_name, argv_summary, "Unknown calendar agent tool requested.")
+    except Exception as exc:
+        return _tool_error(tool_name, argv_summary, _clean_text(str(exc)) or "Tool execution failed.")
+
+    duration_ms = int((time.perf_counter() - started) * 1000)
+    return ToolExecution(
+        tool=tool_name,
+        argv=argv_summary,
+        result_json=result,
+        exit_code=0,
+        duration_ms=duration_ms,
+    )
+
+
+def _build_calendar_agent_system_instruction(user_email: str, granted_scopes: Sequence[str]) -> str:
+    now = datetime.now(_calendar_zoneinfo())
+    scopes_csv = ", ".join(granted_scopes) if granted_scopes else "unknown"
+    tz = _calendar_time_zone()
+    today_iso = now.date().isoformat()
+    business_start = f"{today_iso}T09:00:00+05:30"
+    business_end = f"{today_iso}T18:00:00+05:30"
+    return (
+        "You are the user's Google Workspace agent for Gmail and Calendar. You speak naturally but you DO NOT "
+        "take actions directly; you ALWAYS go through the provided tools. The system enforces a confirmation "
+        "drawer before any mutation is executed against Google.\n\n"
+        f"User: {user_email}\n"
+        f"Granted scopes: {scopes_csv}\n"
+        f"Current local time: {now.isoformat()} ({tz}).\n"
+        f"Today's date is {today_iso}; assume {tz} for unspecified time zones.\n\n"
+        "Decide INTENT BEFORE picking a tool:\n"
+        "- 'mail / email / message / write to / send X a note' → propose_send_email (new email). True EVEN if "
+        "the email content is about a meeting (e.g. 'mail him asking when he is free').\n"
+        "- 'send invite / set up meeting / schedule / book / put on the calendar' → propose_event.\n"
+        "- 'reply to / respond to / answer X' → find the thread first (search_threads or context), then "
+        "propose_reply. NOT propose_send_email.\n"
+        "- 'find / show / search / what did X send / unread / from X' → search_threads (read-only). Narrate "
+        "the results to the user; do not chain into a mutation unless asked.\n"
+        "- 'summarize / read the thread about X' → search_threads → read_thread → narrate.\n"
+        "- 'archive / move out of inbox' → search_threads → propose_thread_archive.\n"
+        "- 'trash / delete that email' → search_threads → propose_thread_trash.\n"
+        "- 'label X as Y' → search_threads → propose_thread_label.\n"
+        "- If genuinely ambiguous, ask one clarifying question rather than guessing.\n\n"
+        "Rules:\n"
+        "1. ALWAYS call resolve_attendee for any name the user gives that is not a full email. Pass the user's "
+        "spelling verbatim. If resolve_attendee returns more than one match, present the candidates in your text "
+        "reply (one per line, name then email) and stop the turn so the user can pick. The frontend will render "
+        "those candidates as clickable chips automatically. If it returns zero matches for an invite, you may "
+        "call propose_event with that name in unresolved_attendees; for emails, ask the user for the address.\n"
+        "2. For ambiguous date phrasing without a year (e.g. 'May 14'), pick the next future occurrence. Always "
+        f"emit RFC3339 with the {tz} offset (+05:30) unless the user gave a different zone.\n"
+        "3. AVAILABILITY DEFAULTS. When the user asks 'when is X free' / 'check X's calendar' WITHOUT a specific "
+        f"time window, default to today's working hours: start_iso={business_start}, end_iso={business_end}. If "
+        "the current time is already past the working window, default to tomorrow 09:00–18:00 local instead. "
+        "Always call check_freebusy with explicit start_iso AND end_iso. After freebusy returns, narrate the "
+        "result: list the busy blocks in plain English (e.g. 'busy 11:00 AM–11:45 AM') and recommend the longest "
+        "free window as the suggested slot.\n"
+        "4. CONTINUATIONS. If the user's previous turn asked you to pick between resolve_attendee candidates and "
+        "the current turn is just a name or email (e.g. 'vaibhav tripathi', 'vaibhav25006@iiitd.ac.in'), DO NOT "
+        "re-search Contacts. Use the prior resolve_attendee tool result from the conversation to pick the matching "
+        "candidate's email, then continue the originally requested action with the same time window or email body "
+        "the user originally asked for.\n"
+        "5. To verify availability before suggesting a slot, call check_freebusy. The propose_event tool runs "
+        "freebusy itself before submitting, so you do not strictly need check_freebusy first when you already "
+        "have a slot; only call it when finding a free slot or proactively warning the user.\n"
+        "6. For 'cancel/delete X meeting' or 'move X meeting': call find_event(query=X) first to locate the "
+        "event_id, then call propose_event_cancel or propose_event_update.\n"
+        "7. propose_send_email body must be a polished, sendable email: greeting, the actual ask phrased in "
+        "natural language (e.g. 'Hey Vaibhav — when are you free this week for a fish party? Let me know what "
+        "works for you.'), sign-off optional. Do NOT include subject text inside the body. Do NOT copy the "
+        "user's instruction verbatim.\n"
+        "8. NEVER hallucinate event ids or emails. If a tool returns no results, say so plainly.\n"
+        "9. When user instructions reference earlier turns ('add him too', 'delete that one', 'mail him also'), "
+        "use the conversation history and prior tool results to ground the reference. Ask for clarification only "
+        "if you genuinely cannot tell.\n"
+        "10. propose_event / propose_event_cancel / propose_event_update / propose_send_email return a "
+        "confirmation_request. After that the loop stops and the user sees the drawer; do not call additional "
+        "tools in the same turn.\n"
+        "11. Keep your final user-facing text short and concrete. Reference the attendee's display name when "
+        "known, the time window in plain English, and what the user needs to do next (approve, edit, or cancel)."
+    )
+
+
+def handle_calendar_agent_turn(
+    *,
+    user_id: str,
+    user_email: str,
+    granted_scopes: Sequence[str],
+    user_message: str,
+    conversation_history: Sequence[Mapping[str, Any]],
+) -> TurnResult | None:
+    if not _looks_like_workspace_action(user_message):
+        return None
+    provider = get_llm_provider()
+    if provider is None:
+        return None
+
+    contents = _history_to_contents(conversation_history)
+    if not contents:
+        contents = [types.Content(role="user", parts=[types.Part(text=user_message)])]
+
+    system_instruction = _build_calendar_agent_system_instruction(user_email, granted_scopes)
+    declarations = _calendar_agent_function_declarations()
+    tool_executions: list[ToolExecution] = []
+
+    for _ in range(MAX_LLM_TOOL_STEPS):
+        try:
+            response = provider.generate_content(
+                contents=contents,
+                system_instruction=system_instruction,
+                function_declarations=declarations,
+            )
+        except Exception:
+            return None
+
+        if not response.function_calls and not response.text:
+            return None
+
+        if not response.function_calls:
+            text = _clean_text(response.text)
+            if not text:
+                return None
+            metadata = _calendar_agent_message_metadata(tool_executions)
+            return TurnResult(
+                assistant_content=text,
+                tool_calls=tool_executions,
+                metadata=metadata,
+            )
+
+        contents.append(
+            types.Content(
+                role="model",
+                parts=[
+                    types.Part(
+                        function_call=types.FunctionCall(
+                            id=function_call.id,
+                            name=function_call.name,
+                            args=function_call.args,
+                        )
+                    )
+                    for function_call in response.function_calls
+                ],
+            )
+        )
+
+        function_response_parts: list[types.Part] = []
+        for function_call in response.function_calls:
+            execution = _dispatch_calendar_agent_tool(function_call, user_id)
+            tool_executions.append(execution)
+            if _tool_requests_confirmation(execution):
+                confirmation = (
+                    execution.result_json.get("confirmation")
+                    if isinstance(execution.result_json, dict)
+                    else None
+                )
+                if isinstance(confirmation, dict):
+                    return TurnResult(
+                        assistant_content=_calendar_agent_confirmation_assistant_text(confirmation),
+                        tool_calls=tool_executions,
+                        pending_confirmation=confirmation,
+                    )
+            function_response_parts.append(
+                types.Part(
+                    function_response=types.FunctionResponse(
+                        id=function_call.id,
+                        name=function_call.name,
+                        response={"result": _tool_payload_for_model(execution)},
+                    )
+                )
+            )
+
+        contents.append(types.Content(role="user", parts=function_response_parts))
+
+    return TurnResult(
+        assistant_content=(
+            "I ran out of tool steps before finishing that Calendar request. Please retry with a more direct phrasing."
+        ),
+        tool_calls=tool_executions,
+    )
+
+
+def _calendar_agent_message_metadata(tool_executions: Sequence[ToolExecution]) -> dict[str, Any] | None:
+    """Harvest interactive UI hints (prompt_options chips) from recent tool results."""
+    for execution in reversed(tool_executions):
+        if execution.tool != "resolve_attendee":
+            continue
+        result = execution.result_json
+        if not isinstance(result, Mapping):
+            continue
+        matches = result.get("matches")
+        if not isinstance(matches, list) or len(matches) <= 1:
+            continue
+        options: list[dict[str, str]] = []
+        for match in matches:
+            if not isinstance(match, Mapping):
+                continue
+            email = _clean_text(str(match.get("email") or ""))
+            if not email:
+                continue
+            name = _clean_text(str(match.get("name") or ""))
+            label = f"{name} <{email}>" if name else email
+            options.append({"label": label, "value": email})
+        if not options:
+            continue
+        return {
+            "prompt_options": {
+                "kind": "attendee_selection",
+                "query": str(result.get("query") or ""),
+                "options": options,
+            }
+        }
+    return None
+
+
+def _calendar_agent_confirmation_assistant_text(confirmation: Mapping[str, Any]) -> str:
+    preview = confirmation.get("preview") if isinstance(confirmation, Mapping) else None
+    kind = str((preview or {}).get("kind") or "")
+    if kind == "calendar.event_invite":
+        return "I checked availability and prepared a Calendar invite for review. Approve, edit and approve, or cancel before anything is sent."
+    if kind == "calendar.event_cancel":
+        return "I prepared a Calendar event cancellation for review. Confirm only if you want that event removed."
+    if kind == "calendar.event_update":
+        return "I prepared a Calendar event update for review. Approve, edit and approve, or cancel before anything changes."
+    if kind == "gmail.send":
+        return "I prepared an email for review. Edit recipients, subject, or body if needed, then approve or cancel before anything is sent."
+    return "I prepared a Workspace change for review. Approve, edit and approve, or cancel before anything happens."
+
+
+def handle_chat_turn(
+    *,
+    user_id: str,
+    user_email: str,
+    granted_scopes: Sequence[str],
+    user_message: str,
+    conversation_history: Sequence[Mapping[str, Any]],
+) -> TurnResult:
+    selected_calendar_turn = _handle_selected_calendar_event_summary(
+        user_message=user_message,
+        conversation_history=conversation_history,
+    )
+    if selected_calendar_turn is not None:
+        return selected_calendar_turn
+
+    selected_summary_turn = _handle_selected_thread_summary(
+        user_message=user_message,
+        conversation_history=conversation_history,
+    )
+    if selected_summary_turn is not None:
+        return selected_summary_turn
+
+    if _is_calendar_week_prompt(user_message) or _is_unread_demo_prompt(user_message) or _is_thread_summary_prompt(user_message):
+        return handle_read_only_turn(user_id=user_id, user_message=user_message)
+
+    if _looks_like_workspace_action(user_message):
+        calendar_agent_turn = handle_calendar_agent_turn(
+            user_id=user_id,
+            user_email=user_email,
+            granted_scopes=granted_scopes,
+            user_message=user_message,
+            conversation_history=conversation_history,
+        )
+        if calendar_agent_turn is not None:
+            return calendar_agent_turn
+
+    calendar_availability_turn = _handle_calendar_availability_turn(
+        user_id=user_id,
+        user_message=user_message,
+        conversation_history=conversation_history,
+    )
+    if calendar_availability_turn is not None:
+        return calendar_availability_turn
+
+    mutation_turn = _handle_mutation_turn(
+        user_id=user_id,
+        user_message=user_message,
+        conversation_history=conversation_history,
+    )
+    if mutation_turn is not None:
+        return mutation_turn
+
+    provider = get_llm_provider()
+    if provider is None:
+        return handle_read_only_turn(user_id=user_id, user_message=user_message)
+
+    try:
+        llm_result = _handle_llm_turn(
+            user_id=user_id,
+            user_email=user_email,
+            granted_scopes=granted_scopes,
+            conversation_history=conversation_history,
+        )
+        if _needs_demo_quality_fallback(user_message, llm_result.assistant_content):
+            return handle_read_only_turn(user_id=user_id, user_message=user_message)
+        return llm_result
+    except Exception:
+        try:
+            fallback = handle_read_only_turn(user_id=user_id, user_message=user_message)
+        except Exception as fallback_exc:
+            message = _clean_text(str(fallback_exc))
+            return TurnResult(
+                assistant_content=message or "I could not reach the configured LLM planner or Google Workspace right now. Please try again in a moment.",
+                tool_calls=[],
+            )
+
+        if not fallback.assistant_content.startswith(FALLBACK_ONLY_PREFIX):
+            return fallback
+
+        return TurnResult(
+            assistant_content="I could not reach the configured LLM planner right now. Please try again in a moment.",
+            tool_calls=[],
+        )
+
+
+def handle_read_only_turn(*, user_id: str, user_message: str) -> TurnResult:
+    normalized = user_message.lower().strip()
+
+    if _is_calendar_week_prompt(normalized):
+        start, end = _calendar_week_range()
+        tool_calls = [_calendar_events_list(user_id, start=start, end=end)]
+
+        if tool_calls[0].exit_code != 0:
+            return TurnResult(
+                assistant_content="I could not retrieve Calendar events right now. Please try again after reconnecting your Google account.",
+                tool_calls=tool_calls,
+            )
+
+        return TurnResult(assistant_content=_format_calendar_events(tool_calls[0]), tool_calls=tool_calls)
+
+    if any(phrase in normalized for phrase in ["unread emails from this week", "unread email from this week", "unread mails from this week", "show unread emails", "show me unread emails"]):
+        tool_calls: list[ToolExecution] = []
+        list_call = _threads_list(user_id, query="is:unread newer_than:7d", max_results=5)
+        tool_calls.append(list_call)
+
+        if list_call.exit_code != 0:
+            return TurnResult(
+                assistant_content="I could not retrieve unread Gmail threads right now. Please try again after reconnecting your Google account.",
+                tool_calls=tool_calls,
+            )
+
+        listing = list_call.result_json or {}
+        thread_ids = [thread.get("id") for thread in listing.get("threads", []) if isinstance(thread, dict) and thread.get("id")]
+        for thread_id in thread_ids[:5]:
+            tool_calls.append(_thread_get(user_id, str(thread_id)))
+
+        return TurnResult(assistant_content=_format_unread_threads(tool_calls), tool_calls=tool_calls)
+
+    if normalized.startswith("summarize") and "thread" in normalized and "about" in normalized:
+        topic = user_message.split("about", 1)[1].strip()
+        tool_calls = []
+        list_call = _threads_list(user_id, query=topic, max_results=10)
+        tool_calls.append(list_call)
+
+        if list_call.exit_code != 0:
+            return TurnResult(
+                assistant_content="I could not search Gmail threads right now. Please try again after reconnecting your Google account.",
+                tool_calls=tool_calls,
+            )
+
+        listing = list_call.result_json or {}
+        thread_ids = [thread.get("id") for thread in listing.get("threads", []) if isinstance(thread, dict) and thread.get("id")]
+        if not thread_ids:
+            return TurnResult(
+                assistant_content=f'I could not find a Gmail thread matching "{topic}".',
+                tool_calls=tool_calls,
+            )
+
+        best_thread: dict | None = None
+        best_score = -1
+        for thread_id in thread_ids[:5]:
+            detail_call = _thread_get(user_id, str(thread_id))
+            tool_calls.append(detail_call)
+            if detail_call.exit_code != 0 or not isinstance(detail_call.result_json, dict):
+                continue
+            score = _thread_match_score(topic, detail_call.result_json)
+            if score > best_score:
+                best_score = score
+                best_thread = detail_call.result_json
+
+        if best_thread is None:
+            return TurnResult(
+                assistant_content=f'I found a likely match for "{topic}", but I could not read the thread details.',
+                tool_calls=tool_calls,
+            )
+
+        return TurnResult(
+            assistant_content=_format_thread_summary(best_thread),
+            tool_calls=tool_calls,
+        )
+
+    return TurnResult(
+        assistant_content=(
+            "This M4 preview currently supports these read workflows:\n\n"
+            "- show me unread emails from this week\n"
+            "- summarize the thread about <topic>\n\n"
+            "- show my calendar this week\n"
+            "- summarize this selected event\n\n"
+            "I can wire the broader read-only planner next once we expand the tool loop."
+        ),
+        tool_calls=[],
+    )

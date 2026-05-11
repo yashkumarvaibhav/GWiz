@@ -468,3 +468,103 @@ def _thread_detail(user_id: str, thread: Mapping[str, Any]) -> GmailThreadDetail
     )
 
 
+def _drive_owner(owner: Mapping[str, Any]) -> DriveOwner:
+    return DriveOwner(
+        display_name=_clean_text(str(owner.get("displayName") or "")) or None,
+        email=_clean_text(str(owner.get("emailAddress") or "")) or None,
+    )
+
+
+def _drive_size_bytes(value: Any) -> int | None:
+    if value in (None, ""):
+        return None
+    try:
+        return int(str(value))
+    except (TypeError, ValueError):
+        return None
+
+
+def _drive_preview_link(file_id: str, mime_type: str) -> str | None:
+    if not file_id or not mime_type or mime_type == DRIVE_FOLDER_MIME:
+        return None
+    if mime_type == GOOGLE_DOC_MIME:
+        return f"https://docs.google.com/document/d/{file_id}/preview"
+    if mime_type == GOOGLE_SHEET_MIME:
+        return f"https://docs.google.com/spreadsheets/d/{file_id}/preview"
+    if mime_type == GOOGLE_SLIDES_MIME:
+        return f"https://docs.google.com/presentation/d/{file_id}/preview"
+    if mime_type.startswith("application/vnd.google-apps."):
+        return None
+    return f"https://drive.google.com/file/d/{file_id}/preview"
+
+
+def _drive_mime_label(mime_type: str) -> str:
+    if mime_type == DRIVE_FOLDER_MIME:
+        return "Folder"
+    if mime_type == GOOGLE_DOC_MIME:
+        return "Google Doc"
+    if mime_type == GOOGLE_SHEET_MIME:
+        return "Google Sheet"
+    if mime_type == GOOGLE_SLIDES_MIME:
+        return "Google Slides"
+
+    suffix = mime_type.split("/")[-1] if mime_type else "file"
+    return suffix.replace("-", " ").replace("+", " ").replace(".", " ").strip() or "File"
+
+
+def _drive_file_summary(file: Mapping[str, Any]) -> DriveFileSummary:
+    file_id = str(file.get("id") or "")
+    mime_type = _clean_text(str(file.get("mimeType") or ""))
+    owners_payload = file.get("owners") or []
+    owners = [owner for owner in owners_payload if isinstance(owner, Mapping)]
+    first_owner = _drive_owner(owners[0]) if owners else DriveOwner()
+    parent_ids = [str(parent_id) for parent_id in file.get("parents") or [] if isinstance(parent_id, str)]
+
+    return DriveFileSummary(
+        id=file_id,
+        name=_clean_text(str(file.get("name") or "")) or "(untitled file)",
+        mime_type=mime_type,
+        modified_time=_clean_text(str(file.get("modifiedTime") or "")) or None,
+        size_bytes=_drive_size_bytes(file.get("size")),
+        icon_link=_clean_text(str(file.get("iconLink") or "")) or None,
+        thumbnail_link=_clean_text(str(file.get("thumbnailLink") or "")) or None,
+        web_view_link=_clean_text(str(file.get("webViewLink") or "")) or None,
+        preview_link=_drive_preview_link(file_id, mime_type),
+        parent_ids=parent_ids,
+        owner_name=first_owner.display_name,
+        owner_email=first_owner.email,
+        is_folder=mime_type == DRIVE_FOLDER_MIME,
+        trashed=bool(file.get("trashed")),
+        starred=bool(file.get("starred")),
+        shared=bool(file.get("shared")),
+    )
+
+
+def _drive_file_detail(file: Mapping[str, Any]) -> DriveFileDetail:
+    summary = _drive_file_summary(file)
+    owners_payload = file.get("owners") or []
+    owners = [_drive_owner(owner) for owner in owners_payload if isinstance(owner, Mapping)]
+    export_links_payload = file.get("exportLinks") or {}
+    export_links = {
+        str(key): str(value)
+        for key, value in export_links_payload.items()
+        if isinstance(key, str) and isinstance(value, str)
+    } if isinstance(export_links_payload, Mapping) else {}
+
+    return DriveFileDetail(
+        **summary.model_dump(),
+        description=_clean_text(str(file.get("description") or "")),
+        created_time=_clean_text(str(file.get("createdTime") or "")) or None,
+        drive_id=_clean_text(str(file.get("driveId") or "")) or None,
+        file_extension=_clean_text(str(file.get("fileExtension") or "")) or None,
+        folder_color_rgb=_clean_text(str(file.get("folderColorRgb") or "")) or None,
+        web_content_link=_clean_text(str(file.get("webContentLink") or "")) or None,
+        export_links=export_links,
+        owners=owners,
+    )
+
+
+def _drive_query_literal(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("'", "\\'")
+
+

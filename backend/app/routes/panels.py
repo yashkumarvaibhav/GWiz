@@ -624,3 +624,114 @@ def _task_detail(task: Mapping[str, Any], tasklist_id: str, tasklist_title: str)
     return row
 
 
+def _generic_drive_panel_config(service: str) -> GenericPanelConfigResponse:
+    spec = GENERIC_DRIVE_PANEL_SPECS[service]
+    return GenericPanelConfigResponse(
+        service=service,
+        list_endpoint=f"/panels/generic/{service}/list",
+        columns=[
+            GenericPanelColumn(key="title", label=spec["primary_label"], primary=True),
+            GenericPanelColumn(key="modified", label="Modified", format="date"),
+            GenericPanelColumn(key="owner", label="Owner"),
+        ],
+        detail_endpoint=f"/panels/generic/{service}/{{id}}",
+        detail_renderer="file",
+    )
+
+
+def _generic_drive_row(file: Mapping[str, Any]) -> dict[str, Any]:
+    summary = _drive_file_summary(file)
+    return {
+        "id": summary.id,
+        "title": summary.name,
+        "modified": summary.modified_time,
+        "owner": summary.owner_name or summary.owner_email,
+        "owner_name": summary.owner_name,
+        "owner_email": summary.owner_email,
+        "mime_type": summary.mime_type,
+        "mime_label": _drive_mime_label(summary.mime_type),
+        "thumbnail_link": summary.thumbnail_link,
+        "web_view_link": summary.web_view_link,
+        "preview_link": summary.preview_link,
+        "size_bytes": summary.size_bytes,
+        "shared": summary.shared,
+        "starred": summary.starred,
+        "trashed": summary.trashed,
+    }
+
+
+def _generic_drive_detail(file: Mapping[str, Any]) -> dict[str, Any]:
+    detail = _drive_file_detail(file)
+    owner_labels = [owner.display_name or owner.email for owner in detail.owners if owner.display_name or owner.email]
+    return {
+        **_generic_drive_row(file),
+        "description": detail.description or None,
+        "created": detail.created_time,
+        "modified": detail.modified_time,
+        "owner": detail.owner_name or detail.owner_email or ", ".join(owner_labels) or None,
+        "owners": ", ".join(owner_labels) or None,
+        "file_extension": detail.file_extension,
+        "drive_id": detail.drive_id,
+        "web_content_link": detail.web_content_link,
+        "export_pdf_link": detail.export_links.get("application/pdf"),
+    }
+
+
+def _list_generic_drive_files(
+    user_id: str,
+    *,
+    service: str,
+    page_size: int,
+    page_token: str | None,
+    query: str | None,
+) -> GenericPanelListResponse:
+    spec = GENERIC_DRIVE_PANEL_SPECS[service]
+    query_parts = ["trashed = false", f"mimeType = '{spec['mime']}'"]
+    if query:
+        query_parts.append(f"name contains '{_drive_query_literal(query)}'")
+
+    params: dict[str, Any] = {
+        "pageSize": page_size,
+        "supportsAllDrives": True,
+        "includeItemsFromAllDrives": True,
+        "orderBy": "modifiedTime desc,name_natural",
+        "q": " and ".join(query_parts),
+    }
+    if page_token:
+        params["pageToken"] = page_token
+
+    payload = _run_panel_gws(
+        user_id,
+        ["drive", "files", "list", "--params", json.dumps(params)],
+    )
+    rows = [
+        _generic_drive_row(item)
+        for item in payload.get("files", [])
+        if isinstance(item, Mapping) and item.get("id")
+    ]
+    return GenericPanelListResponse(
+        service=service,
+        rows=rows,
+        next_page_token=_clean_text(str(payload.get("nextPageToken") or "")) or None,
+        collections=[],
+    )
+
+
+def _get_generic_drive_file(user_id: str, *, service: str, file_id: str) -> GenericPanelDetailResponse:
+    expected_mime_type = GENERIC_DRIVE_PANEL_SPECS[service]["mime"]
+    payload = _run_panel_gws(
+        user_id,
+        [
+            "drive",
+            "files",
+            "get",
+            "--params",
+            json.dumps({"fileId": file_id, "supportsAllDrives": True}),
+        ],
+    )
+    if _clean_text(str(payload.get("mimeType") or "")) != expected_mime_type:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="File not found for this service.")
+
+    return GenericPanelDetailResponse(service=service, item=_generic_drive_detail(payload))
+
+

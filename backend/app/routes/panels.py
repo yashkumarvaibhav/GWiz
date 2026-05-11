@@ -220,3 +220,44 @@ def _extract_message_html(user_id: str, message: Mapping[str, Any]) -> str | Non
     return _replace_cid_sources(html_text, attachments)
 
 
+def _run_panel_gws(user_id: str, argv: list[str]) -> dict[str, Any]:
+    try:
+        execution = gws_exec(argv, user_id)
+    except Exception as exc:
+        message = _clean_text(str(exc)) or "Unable to load Workspace panel data."
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=message) from exc
+
+    if execution.exit_code != 0:
+        detail = "Unable to load Workspace panel data."
+        status_code = status.HTTP_502_BAD_GATEWAY
+
+        if isinstance(execution.result_json, dict):
+            error_payload = execution.result_json.get("error")
+            if isinstance(error_payload, Mapping):
+                error_code = error_payload.get("code")
+                if isinstance(error_code, int) and 400 <= error_code <= 599:
+                    status_code = error_code
+
+                detail = (
+                    _clean_text(str(error_payload.get("message") or ""))
+                    or _clean_text(str(error_payload.get("status") or ""))
+                    or detail
+                )
+            else:
+                detail = (
+                    _clean_text(str(execution.result_json.get("stderr") or ""))
+                    or _clean_text(str(execution.result_json.get("raw") or ""))
+                    or detail
+                )
+
+        if status_code == status.HTTP_403_FORBIDDEN and "scope" in detail.lower():
+            detail = f"{detail} Grant the required Google Workspace access and retry."
+
+        raise HTTPException(status_code=status_code, detail=detail)
+
+    if not isinstance(execution.result_json, dict):
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Unable to load Workspace panel data.")
+
+    return execution.result_json
+
+

@@ -568,3 +568,59 @@ def _drive_query_literal(value: str) -> str:
     return value.replace("\\", "\\\\").replace("'", "\\'")
 
 
+def _task_collection(tasklist: Mapping[str, Any]) -> GenericPanelCollection:
+    return GenericPanelCollection(
+        id=str(tasklist.get("id") or ""),
+        label=_clean_text(str(tasklist.get("title") or "")) or "Untitled list",
+    )
+
+
+def _task_row(task: Mapping[str, Any], tasklist_id: str, tasklist_title: str) -> dict[str, Any]:
+    return {
+        "id": str(task.get("id") or ""),
+        "title": _clean_text(str(task.get("title") or "")) or "(untitled task)",
+        "due": _clean_text(str(task.get("due") or "")) or None,
+        "status": _clean_text(str(task.get("status") or "")) or None,
+        "updated": _clean_text(str(task.get("updated") or "")) or None,
+        "notes": _clean_text(str(task.get("notes") or "")) or None,
+        "tasklist_id": tasklist_id,
+        "tasklist_title": tasklist_title,
+        "completed": _clean_text(str(task.get("completed") or "")) or None,
+        "web_view_link": _clean_text(str(task.get("webViewLink") or "")) or None,
+        "deleted": bool(task.get("deleted")),
+        "hidden": bool(task.get("hidden")),
+    }
+
+
+def _task_detail(task: Mapping[str, Any], tasklist_id: str, tasklist_title: str) -> dict[str, Any]:
+    row = _task_row(task, tasklist_id, tasklist_title)
+    assignment_info = task.get("assignmentInfo") or {}
+    drive_resource_info = assignment_info.get("driveResourceInfo") if isinstance(assignment_info, Mapping) else {}
+    space_info = assignment_info.get("spaceInfo") if isinstance(assignment_info, Mapping) else {}
+
+    row.update(
+        {
+            "kind": _clean_text(str(task.get("kind") or "")) or None,
+            "self_link": _clean_text(str(task.get("selfLink") or "")) or None,
+            "parent": _clean_text(str(task.get("parent") or "")) or None,
+            "position": _clean_text(str(task.get("position") or "")) or None,
+            "assignment_surface": _clean_text(str(assignment_info.get("surfaceType") or "")) or None
+            if isinstance(assignment_info, Mapping)
+            else None,
+            "assignment_link": _clean_text(str(assignment_info.get("linkToTask") or "")) or None
+            if isinstance(assignment_info, Mapping)
+            else None,
+            "drive_file_id": _clean_text(str(drive_resource_info.get("driveFileId") or "")) or None
+            if isinstance(drive_resource_info, Mapping)
+            else None,
+            "drive_resource_key": _clean_text(str(drive_resource_info.get("resourceKey") or "")) or None
+            if isinstance(drive_resource_info, Mapping)
+            else None,
+            "space": _clean_text(str(space_info.get("space") or "")) or None
+            if isinstance(space_info, Mapping)
+            else None,
+        }
+    )
+    return row
+
+

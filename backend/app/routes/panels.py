@@ -386,3 +386,85 @@ def _calendar_event_detail(calendar_id: str, event: Mapping[str, Any]) -> Calend
     )
 
 
+def _thread_summary(thread: Mapping[str, Any], fallback_snippet: str = "") -> GmailThreadSummary:
+    messages = thread.get("messages") or []
+    first_message = messages[0] if messages else {}
+    latest_message = messages[-1] if messages else {}
+    first_headers = _header_map(first_message) if isinstance(first_message, Mapping) else {}
+    latest_headers = _header_map(latest_message) if isinstance(latest_message, Mapping) else {}
+
+    subject = _clean_text(first_headers.get("subject") or latest_headers.get("subject")) or "(no subject)"
+    sender = _clean_text(latest_headers.get("from") or first_headers.get("from")) or "Unknown sender"
+    date = _clean_text(latest_headers.get("date") or first_headers.get("date")) or None
+    snippet = _clean_text(str(thread.get("snippet") or "")) or _clean_text(
+        str(latest_message.get("snippet") or fallback_snippet)
+    )
+
+    participants: list[str] = []
+    unread = False
+    for message in messages:
+        if not isinstance(message, Mapping):
+            continue
+        headers = _header_map(message)
+        participant = _clean_text(headers.get("from"))
+        if participant and participant not in participants:
+            participants.append(participant)
+        label_ids = message.get("labelIds") or []
+        if isinstance(label_ids, list) and "UNREAD" in label_ids:
+            unread = True
+
+    return GmailThreadSummary(
+        id=str(thread.get("id") or ""),
+        subject=subject,
+        sender=sender,
+        snippet=snippet or "No preview available.",
+        date=date,
+        message_count=len(messages),
+        unread=unread,
+        participants=participants,
+    )
+
+
+def _thread_detail(user_id: str, thread: Mapping[str, Any]) -> GmailThreadDetail:
+    messages_payload = thread.get("messages") or []
+    message_rows: list[GmailThreadMessage] = []
+    participants: list[str] = []
+
+    for message in messages_payload:
+        if not isinstance(message, Mapping):
+            continue
+        headers = _header_map(message)
+        sender = _clean_text(headers.get("from")) or "Unknown sender"
+        if sender not in participants:
+            participants.append(sender)
+        label_ids = message.get("labelIds") or []
+        message_rows.append(
+            GmailThreadMessage(
+                id=str(message.get("id") or ""),
+                sender=sender,
+                to=_clean_text(headers.get("to")) or None,
+                cc=_clean_text(headers.get("cc")) or None,
+                subject=_clean_text(headers.get("subject")) or None,
+                date=_clean_text(headers.get("date")) or None,
+                snippet=_clean_text(str(message.get("snippet") or "")),
+                body=_extract_message_body(message),
+                html_body=_extract_message_html(user_id, message),
+                label_ids=[str(label_id) for label_id in label_ids] if isinstance(label_ids, list) else [],
+            )
+        )
+
+    subject = message_rows[0].subject if message_rows and message_rows[0].subject else "(no subject)"
+    snippet = _clean_text(str(thread.get("snippet") or ""))
+    if not snippet and message_rows:
+        snippet = message_rows[-1].snippet
+
+    return GmailThreadDetail(
+        id=str(thread.get("id") or ""),
+        subject=subject,
+        snippet=snippet,
+        message_count=len(message_rows),
+        participants=participants,
+        messages=message_rows,
+    )
+
+

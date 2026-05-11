@@ -261,3 +261,128 @@ def _run_panel_gws(user_id: str, argv: list[str]) -> dict[str, Any]:
     return execution.result_json
 
 
+def _default_calendar_range() -> tuple[str, str]:
+    range_start = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    range_end = range_start + timedelta(days=7)
+    return range_start.isoformat(), range_end.isoformat()
+
+
+def _normalize_calendar_range(value: str | None, fallback: str) -> str:
+    if not value:
+        return fallback
+
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return fallback
+
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+
+    return parsed.astimezone(UTC).isoformat()
+
+
+def _calendar_datetime_value(value: Any) -> tuple[str | None, bool]:
+    if not isinstance(value, Mapping):
+        return None, False
+
+    if value.get("dateTime"):
+        return str(value["dateTime"]), False
+    if value.get("date"):
+        return str(value["date"]), True
+
+    return None, False
+
+
+def _calendar_conference_info(event: Mapping[str, Any]) -> tuple[str | None, str | None]:
+    conference_data = event.get("conferenceData") or {}
+    if not isinstance(conference_data, Mapping):
+        return None, None
+
+    solution = conference_data.get("conferenceSolution") or {}
+    label = None
+    if isinstance(solution, Mapping):
+        label = _clean_text(str(solution.get("name") or "")) or None
+
+    entry_points = conference_data.get("entryPoints") or []
+    if not isinstance(entry_points, list):
+        return label, None
+
+    for entry_point in entry_points:
+        if not isinstance(entry_point, Mapping):
+            continue
+        uri = _clean_text(str(entry_point.get("uri") or "")) or None
+        if uri:
+            return label, uri
+
+    return label, None
+
+
+def _calendar_attendee(attendee: Mapping[str, Any]) -> CalendarEventAttendee:
+    return CalendarEventAttendee(
+        email=_clean_text(str(attendee.get("email") or "")) or None,
+        name=_clean_text(str(attendee.get("displayName") or "")) or None,
+        response_status=_clean_text(str(attendee.get("responseStatus") or "")) or None,
+        organizer=bool(attendee.get("organizer")),
+        self=bool(attendee.get("self")),
+    )
+
+
+def _calendar_event_summary(calendar_id: str, event: Mapping[str, Any]) -> CalendarEventSummary:
+    start, is_all_day = _calendar_datetime_value(event.get("start"))
+    end, _ = _calendar_datetime_value(event.get("end"))
+    conference_label, hangout_link = _calendar_conference_info(event)
+    attendees = event.get("attendees") or []
+
+    return CalendarEventSummary(
+        id=str(event.get("id") or ""),
+        calendar_id=calendar_id,
+        title=_clean_text(str(event.get("summary") or "")) or "(untitled event)",
+        start=start or "",
+        end=end,
+        is_all_day=is_all_day,
+        location=_clean_text(str(event.get("location") or "")) or None,
+        hangout_link=_clean_text(str(event.get("hangoutLink") or "")) or hangout_link,
+        conference_label=conference_label,
+        attendee_count=len(attendees) if isinstance(attendees, list) else 0,
+        status=_clean_text(str(event.get("status") or "")) or None,
+        event_type=_clean_text(str(event.get("eventType") or "")) or None,
+    )
+
+
+def _calendar_event_detail(calendar_id: str, event: Mapping[str, Any]) -> CalendarEventDetail:
+    start, is_all_day = _calendar_datetime_value(event.get("start"))
+    end, _ = _calendar_datetime_value(event.get("end"))
+    conference_label, conference_uri = _calendar_conference_info(event)
+    attendees_payload = event.get("attendees") or []
+    attendees = [
+        _calendar_attendee(attendee)
+        for attendee in attendees_payload
+        if isinstance(attendee, Mapping)
+    ]
+    organizer_payload = event.get("organizer") or {}
+    organizer = _calendar_attendee(organizer_payload) if isinstance(organizer_payload, Mapping) else None
+    description = _clean_text(_strip_html(str(event.get("description") or "")))
+    recurrence = [str(item) for item in event.get("recurrence") or [] if isinstance(item, str)]
+
+    return CalendarEventDetail(
+        id=str(event.get("id") or ""),
+        calendar_id=calendar_id,
+        title=_clean_text(str(event.get("summary") or "")) or "(untitled event)",
+        description=description,
+        start=start or "",
+        end=end,
+        is_all_day=is_all_day,
+        location=_clean_text(str(event.get("location") or "")) or None,
+        html_link=_clean_text(str(event.get("htmlLink") or "")) or None,
+        hangout_link=_clean_text(str(event.get("hangoutLink") or "")) or conference_uri,
+        conference_label=conference_label,
+        attendee_count=len(attendees),
+        status=_clean_text(str(event.get("status") or "")) or None,
+        event_type=_clean_text(str(event.get("eventType") or "")) or None,
+        recurrence=recurrence,
+        attendees=attendees,
+        organizer=organizer,
+    )
+
+

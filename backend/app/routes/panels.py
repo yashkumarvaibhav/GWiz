@@ -844,3 +844,77 @@ def _classroom_panel_config() -> GenericPanelConfigResponse:
     )
 
 
+def _safe_run_panel_gws(user_id: str, argv: list[str]) -> dict[str, Any]:
+    try:
+        return _run_panel_gws(user_id, argv)
+    except HTTPException:
+        return {}
+
+
+def _classroom_announcement_row(item: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "id": _clean_text(str(item.get("id") or "")),
+        "text": _clean_text(str(item.get("text") or "")) or None,
+        "state": _clean_text(str(item.get("state") or "")) or None,
+        "creation_time": _clean_text(str(item.get("creationTime") or "")) or None,
+        "update_time": _clean_text(str(item.get("updateTime") or "")) or None,
+        "alternate_link": _clean_text(str(item.get("alternateLink") or "")) or None,
+        "creator_user_id": _clean_text(str(item.get("creatorUserId") or "")) or None,
+    }
+
+
+def _classroom_material_row(item: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "id": _clean_text(str(item.get("id") or "")),
+        "title": _clean_text(str(item.get("title") or "")) or "Untitled material",
+        "description": _clean_text(str(item.get("description") or "")) or None,
+        "state": _clean_text(str(item.get("state") or "")) or None,
+        "creation_time": _clean_text(str(item.get("creationTime") or "")) or None,
+        "update_time": _clean_text(str(item.get("updateTime") or "")) or None,
+        "alternate_link": _clean_text(str(item.get("alternateLink") or "")) or None,
+    }
+
+
+def _classroom_submission_summary(submission: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "id": _clean_text(str(submission.get("id") or "")),
+        "state": _clean_text(str(submission.get("state") or "")) or None,
+        "late": bool(submission.get("late")),
+        "assigned_grade": submission.get("assignedGrade"),
+        "draft_grade": submission.get("draftGrade"),
+        "alternate_link": _clean_text(str(submission.get("alternateLink") or "")) or None,
+        "update_time": _clean_text(str(submission.get("updateTime") or "")) or None,
+    }
+
+
+def _classroom_coursework_row(item: Mapping[str, Any], submission: Mapping[str, Any] | None) -> dict[str, Any]:
+    due_date = item.get("dueDate") if isinstance(item.get("dueDate"), Mapping) else None
+    due_time = item.get("dueTime") if isinstance(item.get("dueTime"), Mapping) else None
+    due_iso: str | None = None
+    if isinstance(due_date, Mapping):
+        year = due_date.get("year")
+        month = due_date.get("month")
+        day = due_date.get("day")
+        if year and month and day:
+            hour = int(due_time.get("hours") or 0) if isinstance(due_time, Mapping) else 0
+            minute = int(due_time.get("minutes") or 0) if isinstance(due_time, Mapping) else 0
+            try:
+                due_iso = datetime(int(year), int(month), int(day), hour, minute, tzinfo=UTC).isoformat()
+            except (TypeError, ValueError):
+                due_iso = None
+
+    return {
+        "id": _clean_text(str(item.get("id") or "")),
+        "title": _clean_text(str(item.get("title") or "")) or "Untitled assignment",
+        "description": _clean_text(str(item.get("description") or "")) or None,
+        "work_type": _clean_text(str(item.get("workType") or "")) or None,
+        "state": _clean_text(str(item.get("state") or "")) or None,
+        "max_points": item.get("maxPoints"),
+        "due": due_iso,
+        "alternate_link": _clean_text(str(item.get("alternateLink") or "")) or None,
+        "creation_time": _clean_text(str(item.get("creationTime") or "")) or None,
+        "update_time": _clean_text(str(item.get("updateTime") or "")) or None,
+        "submission": _classroom_submission_summary(submission) if submission else None,
+    }
+
+

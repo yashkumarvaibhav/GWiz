@@ -918,3 +918,44 @@ def _classroom_coursework_row(item: Mapping[str, Any], submission: Mapping[str, 
     }
 
 
+def _chat_space_row(space: Mapping[str, Any]) -> dict[str, Any]:
+    resource_name = _clean_text(str(space.get("name") or ""))
+    space_id = resource_name.split("/")[-1] if resource_name else ""
+    return {
+        "id": space_id,
+        "resource_name": resource_name or None,
+        "display_name": _clean_text(str(space.get("displayName") or "")) or "Unnamed space",
+        "space_type": _clean_text(str(space.get("spaceType") or "")) or None,
+        "history_state": _clean_text(str(space.get("historyState") or "")) or None,
+        "space_threading_state": _clean_text(str(space.get("spaceThreadingState") or "")) or None,
+        "space_uri": _clean_text(str(space.get("spaceUri") or "")) or None,
+        "import_mode": bool(space.get("importMode")),
+        "admin_installed": bool(space.get("adminInstalled")),
+    }
+
+
+def _chat_space_detail(space: Mapping[str, Any]) -> dict[str, Any]:
+    row = _chat_space_row(space)
+    row.update(
+        {
+            "external_user_allowed": bool(space.get("externalUserAllowed")),
+            "customer": _clean_text(str(space.get("customer") or "")) or None,
+        }
+    )
+    return row
+
+
+def _chat_panel_config() -> GenericPanelConfigResponse:
+    return GenericPanelConfigResponse(
+        service="chat",
+        list_endpoint="/panels/generic/chat/list",
+        columns=[
+            GenericPanelColumn(key="display_name", label="Space", primary=True),
+            GenericPanelColumn(key="space_type", label="Type"),
+            GenericPanelColumn(key="history_state", label="History"),
+        ],
+        detail_endpoint="/panels/generic/chat/{id}",
+        detail_renderer="space",
+    )
+
+

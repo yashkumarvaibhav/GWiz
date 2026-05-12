@@ -1099,3 +1099,65 @@ def get_calendar_event(
     return _calendar_event_detail(calendar_id, payload)
 
 
+@router.get("/drive/files", response_model=DriveFileListResponse)
+def list_drive_files(
+    parent_id: str | None = Query(default=None),
+    page_size: int = Query(default=80, ge=1, le=100),
+    page_token: str | None = Query(default=None),
+    query: str | None = Query(default=None),
+    current_user: CurrentUser = Depends(get_current_user),
+) -> DriveFileListResponse:
+    query_parts = ["trashed = false"]
+    if parent_id:
+        query_parts.append(f"'{_drive_query_literal(parent_id)}' in parents")
+    else:
+        query_parts.append("'root' in parents")
+    if query:
+        query_parts.append(f"name contains '{_drive_query_literal(query)}'")
+
+    params: dict[str, Any] = {
+        "pageSize": page_size,
+        "supportsAllDrives": True,
+        "includeItemsFromAllDrives": True,
+        "orderBy": "folder,name_natural",
+        "q": " and ".join(query_parts),
+    }
+    if page_token:
+        params["pageToken"] = page_token
+
+    payload = _run_panel_gws(
+        current_user.id,
+        ["drive", "files", "list", "--params", json.dumps(params)],
+    )
+    files = [
+        _drive_file_summary(item)
+        for item in payload.get("files", [])
+        if isinstance(item, Mapping) and item.get("id")
+    ]
+
+    return DriveFileListResponse(
+        parent_id=parent_id,
+        query=_clean_text(query) or None,
+        files=files,
+        next_page_token=_clean_text(str(payload.get("nextPageToken") or "")) or None,
+    )
+
+
+@router.get("/drive/files/{file_id}", response_model=DriveFileDetail)
+def get_drive_file(
+    file_id: str,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> DriveFileDetail:
+    payload = _run_panel_gws(
+        current_user.id,
+        [
+            "drive",
+            "files",
+            "get",
+            "--params",
+            json.dumps({"fileId": file_id, "supportsAllDrives": True}),
+        ],
+    )
+    return _drive_file_detail(payload)
+
+

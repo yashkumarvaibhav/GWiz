@@ -1032,3 +1032,70 @@ def get_gmail_thread(
     return _thread_detail(current_user.id, detail)
 
 
+@router.get("/calendar/events", response_model=CalendarEventListResponse)
+def list_calendar_events(
+    start: str | None = Query(default=None),
+    end: str | None = Query(default=None),
+    calendar_id: str = Query(default="primary"),
+    page_size: int = Query(default=60, ge=1, le=250),
+    page_token: str | None = Query(default=None),
+    query: str | None = Query(default=None),
+    single_events: bool = Query(default=True),
+    order_by: str = Query(default="startTime", pattern="^(startTime|updated)$"),
+    current_user: CurrentUser = Depends(get_current_user),
+) -> CalendarEventListResponse:
+    default_start, default_end = _default_calendar_range()
+    range_start = _normalize_calendar_range(start, default_start)
+    range_end = _normalize_calendar_range(end, default_end)
+
+    params: dict[str, Any] = {
+        "calendarId": calendar_id,
+        "timeMin": range_start,
+        "timeMax": range_end,
+        "maxResults": page_size,
+        "singleEvents": single_events,
+        "orderBy": order_by,
+    }
+    if page_token:
+        params["pageToken"] = page_token
+    if query:
+        params["q"] = query
+
+    payload = _run_panel_gws(
+        current_user.id,
+        ["calendar", "events", "list", "--params", json.dumps(params)],
+    )
+    events = [
+        _calendar_event_summary(calendar_id, item)
+        for item in payload.get("items", [])
+        if isinstance(item, Mapping) and item.get("id")
+    ]
+
+    return CalendarEventListResponse(
+        calendar_id=calendar_id,
+        range_start=range_start,
+        range_end=range_end,
+        events=events,
+        next_page_token=_clean_text(str(payload.get("nextPageToken") or "")) or None,
+    )
+
+
+@router.get("/calendar/events/{event_id}", response_model=CalendarEventDetail)
+def get_calendar_event(
+    event_id: str,
+    calendar_id: str = Query(default="primary"),
+    current_user: CurrentUser = Depends(get_current_user),
+) -> CalendarEventDetail:
+    payload = _run_panel_gws(
+        current_user.id,
+        [
+            "calendar",
+            "events",
+            "get",
+            "--params",
+            json.dumps({"calendarId": calendar_id, "eventId": event_id, "maxAttendees": 50}),
+        ],
+    )
+    return _calendar_event_detail(calendar_id, payload)
+
+

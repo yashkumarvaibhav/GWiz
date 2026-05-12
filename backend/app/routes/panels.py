@@ -800,3 +800,47 @@ def _people_panel_config() -> GenericPanelConfigResponse:
     )
 
 
+def _classroom_course_row(course: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "id": _clean_text(str(course.get("id") or "")),
+        "name": _clean_text(str(course.get("name") or "")) or "Untitled course",
+        "section": _clean_text(str(course.get("section") or "")) or None,
+        "state": _clean_text(str(course.get("courseState") or "")) or None,
+        "owner_id": _clean_text(str(course.get("ownerId") or "")) or None,
+        "room": _clean_text(str(course.get("room") or "")) or None,
+        "alternate_link": _clean_text(str(course.get("alternateLink") or "")) or None,
+        "enrollment_code": _clean_text(str(course.get("enrollmentCode") or "")) or None,
+    }
+
+
+def _classroom_course_detail(course: Mapping[str, Any]) -> dict[str, Any]:
+    row = _classroom_course_row(course)
+    row.update(
+        {
+            "description": _clean_text(str(course.get("description") or "")) or None,
+            "heading": _clean_text(str(course.get("descriptionHeading") or "")) or None,
+            "creation_time": _clean_text(str(course.get("creationTime") or "")) or None,
+            "update_time": _clean_text(str(course.get("updateTime") or "")) or None,
+            "calendar_id": _clean_text(str(course.get("calendarId") or "")) or None,
+            "teacher_folder_id": _clean_text(str((course.get("teacherFolder") or {}).get("id") or "")) or None
+            if isinstance(course.get("teacherFolder"), Mapping)
+            else None,
+        }
+    )
+    return row
+
+
+def _classroom_panel_config() -> GenericPanelConfigResponse:
+    return GenericPanelConfigResponse(
+        service="classroom",
+        list_endpoint="/panels/generic/classroom/list",
+        columns=[
+            GenericPanelColumn(key="name", label="Course", primary=True),
+            GenericPanelColumn(key="section", label="Section"),
+            GenericPanelColumn(key="state", label="State"),
+        ],
+        detail_endpoint="/panels/generic/classroom/{id}",
+        detail_renderer="course",
+    )
+
+

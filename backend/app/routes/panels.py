@@ -959,3 +959,76 @@ def _chat_panel_config() -> GenericPanelConfigResponse:
     )
 
 
+@router.get("/gmail/threads", response_model=GmailThreadListResponse)
+def list_gmail_threads(
+    label_id: str | None = Query(default="INBOX"),
+    page_size: int = Query(default=50, ge=1, le=50),
+    page_token: str | None = Query(default=None),
+    query: str | None = Query(default=None),
+    current_user: CurrentUser = Depends(get_current_user),
+) -> GmailThreadListResponse:
+    params: dict[str, Any] = {
+        "userId": "me",
+        "maxResults": page_size,
+    }
+    if label_id:
+        params["labelIds"] = [label_id]
+    if page_token:
+        params["pageToken"] = page_token
+    if query:
+        params["q"] = query
+
+    listing = _run_panel_gws(
+        current_user.id,
+        ["gmail", "users", "threads", "list", "--params", json.dumps(params)],
+    )
+
+    summaries: list[GmailThreadSummary] = []
+    for item in listing.get("threads", []):
+        if not isinstance(item, Mapping) or not item.get("id"):
+            continue
+        detail = _run_panel_gws(
+            current_user.id,
+            [
+                "gmail",
+                "users",
+                "threads",
+                "get",
+                "--params",
+                json.dumps(
+                    {
+                        "userId": "me",
+                        "id": str(item["id"]),
+                        "format": "metadata",
+                        "metadataHeaders": ["Subject", "From", "To", "Date"],
+                    }
+                ),
+            ],
+        )
+        summaries.append(_thread_summary(detail, fallback_snippet=str(item.get("snippet") or "")))
+
+    return GmailThreadListResponse(
+        threads=summaries,
+        next_page_token=str(listing.get("nextPageToken")) if listing.get("nextPageToken") else None,
+    )
+
+
+@router.get("/gmail/threads/{thread_id}", response_model=GmailThreadDetail)
+def get_gmail_thread(
+    thread_id: str,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> GmailThreadDetail:
+    detail = _run_panel_gws(
+        current_user.id,
+        [
+            "gmail",
+            "users",
+            "threads",
+            "get",
+            "--params",
+            json.dumps({"userId": "me", "id": thread_id, "format": "full"}),
+        ],
+    )
+    return _thread_detail(current_user.id, detail)
+
+

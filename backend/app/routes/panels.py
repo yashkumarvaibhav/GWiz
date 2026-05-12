@@ -735,3 +735,68 @@ def _get_generic_drive_file(user_id: str, *, service: str, file_id: str) -> Gene
     return GenericPanelDetailResponse(service=service, item=_generic_drive_detail(payload))
 
 
+def _people_value(person: Mapping[str, Any], field: str, key: str) -> str | None:
+    payload = person.get(field) or []
+    if not isinstance(payload, list):
+        return None
+
+    for item in payload:
+        if not isinstance(item, Mapping):
+            continue
+        value = item.get(key)
+        if value:
+            cleaned = _clean_text(str(value))
+            if cleaned:
+                return cleaned
+    return None
+
+
+def _person_row(person: Mapping[str, Any]) -> dict[str, Any]:
+    resource_name = _clean_text(str(person.get("resourceName") or ""))
+    person_id = resource_name.split("/")[-1] if resource_name else ""
+    return {
+        "id": person_id,
+        "resource_name": resource_name or None,
+        "name": _people_value(person, "names", "displayName") or "Unnamed contact",
+        "email": _people_value(person, "emailAddresses", "value"),
+        "organization": _people_value(person, "organizations", "name"),
+        "phone": _people_value(person, "phoneNumbers", "value"),
+        "photo_url": _people_value(person, "photos", "url"),
+    }
+
+
+def _person_detail(person: Mapping[str, Any]) -> dict[str, Any]:
+    row = _person_row(person)
+    biographies = person.get("biographies") or []
+    biography = None
+    if isinstance(biographies, list):
+        for entry in biographies:
+            if not isinstance(entry, Mapping):
+                continue
+            biography = _clean_text(str(entry.get("value") or "")) or None
+            if biography:
+                break
+
+    row.update(
+        {
+            "biography": biography,
+            "etag": _clean_text(str(person.get("etag") or "")) or None,
+        }
+    )
+    return row
+
+
+def _people_panel_config() -> GenericPanelConfigResponse:
+    return GenericPanelConfigResponse(
+        service="people",
+        list_endpoint="/panels/generic/people/list",
+        columns=[
+            GenericPanelColumn(key="name", label="Name", primary=True),
+            GenericPanelColumn(key="email", label="Email"),
+            GenericPanelColumn(key="organization", label="Organization"),
+        ],
+        detail_endpoint="/panels/generic/people/{id}",
+        detail_renderer="person",
+    )
+
+

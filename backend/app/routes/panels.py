@@ -1178,3 +1178,96 @@ def get_tasks_panel_config(
     )
 
 
+@router.get("/generic/docs/config", response_model=GenericPanelConfigResponse)
+def get_docs_panel_config(
+    current_user: CurrentUser = Depends(get_current_user),
+) -> GenericPanelConfigResponse:
+    return _generic_drive_panel_config("docs")
+
+
+@router.get("/generic/docs/list", response_model=GenericPanelListResponse)
+def list_docs_generic(
+    query: str | None = Query(default=None),
+    page_size: int = Query(default=80, ge=1, le=100),
+    page_token: str | None = Query(default=None),
+    current_user: CurrentUser = Depends(get_current_user),
+) -> GenericPanelListResponse:
+    return _list_generic_drive_files(
+        current_user.id,
+        service="docs",
+        page_size=page_size,
+        page_token=page_token,
+        query=query,
+    )
+
+
+@router.get("/generic/docs/{file_id}", response_model=GenericPanelDetailResponse)
+def get_docs_generic(
+    file_id: str,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> GenericPanelDetailResponse:
+    return _get_generic_drive_file(current_user.id, service="docs", file_id=file_id)
+
+
+@router.get("/generic/sheets/config", response_model=GenericPanelConfigResponse)
+def get_sheets_panel_config(
+    current_user: CurrentUser = Depends(get_current_user),
+) -> GenericPanelConfigResponse:
+    return _generic_drive_panel_config("sheets")
+
+
+@router.get("/generic/sheets/list", response_model=GenericPanelListResponse)
+def list_sheets_generic(
+    query: str | None = Query(default=None),
+    page_size: int = Query(default=80, ge=1, le=100),
+    page_token: str | None = Query(default=None),
+    current_user: CurrentUser = Depends(get_current_user),
+) -> GenericPanelListResponse:
+    return _list_generic_drive_files(
+        current_user.id,
+        service="sheets",
+        page_size=page_size,
+        page_token=page_token,
+        query=query,
+    )
+
+
+@router.get("/generic/sheets/{file_id}", response_model=GenericPanelDetailResponse)
+def get_sheets_generic(
+    file_id: str,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> GenericPanelDetailResponse:
+    return _get_generic_drive_file(current_user.id, service="sheets", file_id=file_id)
+
+
+@router.get("/generic/slides/config", response_model=GenericPanelConfigResponse)
+def get_slides_panel_config(
+    current_user: CurrentUser = Depends(get_current_user),
+) -> GenericPanelConfigResponse:
+    return _generic_drive_panel_config("slides")
+
+
+@router.get("/generic/slides/list", response_model=GenericPanelListResponse)
+def list_slides_generic(
+    query: str | None = Query(default=None),
+    page_size: int = Query(default=80, ge=1, le=100),
+    page_token: str | None = Query(default=None),
+    current_user: CurrentUser = Depends(get_current_user),
+) -> GenericPanelListResponse:
+    return _list_generic_drive_files(
+        current_user.id,
+        service="slides",
+        page_size=page_size,
+        page_token=page_token,
+        query=query,
+    )
+
+
+@router.get("/generic/slides/{file_id}", response_model=GenericPanelDetailResponse)
+def get_slides_generic(
+    file_id: str,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> GenericPanelDetailResponse:
+    return _get_generic_drive_file(current_user.id, service="slides", file_id=file_id)
+
+

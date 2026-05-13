@@ -1351,3 +1351,131 @@ def get_person_generic(
     return GenericPanelDetailResponse(service="people", item=_person_detail(payload))
 
 
+@router.get("/generic/classroom/config", response_model=GenericPanelConfigResponse)
+def get_classroom_panel_config(
+    current_user: CurrentUser = Depends(get_current_user),
+) -> GenericPanelConfigResponse:
+    return _classroom_panel_config()
+
+
+@router.get("/generic/classroom/list", response_model=GenericPanelListResponse)
+def list_classroom_courses_generic(
+    query: str | None = Query(default=None),
+    page_size: int = Query(default=80, ge=1, le=100),
+    page_token: str | None = Query(default=None),
+    current_user: CurrentUser = Depends(get_current_user),
+) -> GenericPanelListResponse:
+    params: dict[str, Any] = {"pageSize": page_size}
+    if page_token:
+        params["pageToken"] = page_token
+
+    payload = _run_panel_gws(
+        current_user.id,
+        ["classroom", "courses", "list", "--params", json.dumps(params)],
+    )
+    rows = [
+        _classroom_course_row(item)
+        for item in payload.get("courses", [])
+        if isinstance(item, Mapping) and item.get("id")
+    ]
+    if query:
+        lowered_query = query.strip().lower()
+        rows = [
+            row
+            for row in rows
+            if lowered_query in str(row.get("name") or "").lower()
+            or lowered_query in str(row.get("section") or "").lower()
+            or lowered_query in str(row.get("owner_id") or "").lower()
+        ]
+
+    return GenericPanelListResponse(
+        service="classroom",
+        rows=rows,
+        next_page_token=_clean_text(str(payload.get("nextPageToken") or "")) or None,
+        collections=[],
+    )
+
+
+@router.get("/generic/classroom/{course_id}", response_model=GenericPanelDetailResponse)
+def get_classroom_course_generic(
+    course_id: str,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> GenericPanelDetailResponse:
+    payload = _run_panel_gws(
+        current_user.id,
+        ["classroom", "courses", "get", "--params", json.dumps({"id": course_id})],
+    )
+    detail = _classroom_course_detail(payload)
+
+    announcements_payload = _safe_run_panel_gws(
+        current_user.id,
+        ["classroom", "courses", "announcements", "list", "--params", json.dumps({"courseId": course_id, "pageSize": 50})],
+    )
+    materials_payload = _safe_run_panel_gws(
+        current_user.id,
+        ["classroom", "courses", "courseWorkMaterials", "list", "--params", json.dumps({"courseId": course_id, "pageSize": 50})],
+    )
+    coursework_payload = _safe_run_panel_gws(
+        current_user.id,
+        ["classroom", "courses", "courseWork", "list", "--params", json.dumps({"courseId": course_id, "pageSize": 100})],
+    )
+    submissions_payload = _safe_run_panel_gws(
+        current_user.id,
+        [
+            "classroom",
+            "courses",
+            "courseWork",
+            "studentSubmissions",
+            "list",
+            "--params",
+            json.dumps({"courseId": course_id, "courseWorkId": "-", "userId": "me", "pageSize": 200}),
+        ],
+    )
+
+    submissions_by_coursework: dict[str, dict[str, Any]] = {}
+    for submission in submissions_payload.get("studentSubmissions", []) or []:
+        if not isinstance(submission, Mapping):
+            continue
+        coursework_id = _clean_text(str(submission.get("courseWorkId") or ""))
+        if coursework_id:
+            submissions_by_coursework[coursework_id] = dict(submission)
+
+    coursework_rows: list[dict[str, Any]] = []
+    total_assigned = 0.0
+    total_max = 0.0
+    for item in coursework_payload.get("courseWork", []) or []:
+        if not isinstance(item, Mapping) or not item.get("id"):
+            continue
+        coursework_id = _clean_text(str(item.get("id") or ""))
+        submission = submissions_by_coursework.get(coursework_id)
+        coursework_rows.append(_classroom_coursework_row(item, submission))
+        max_points = item.get("maxPoints")
+        if isinstance(max_points, (int, float)) and submission is not None:
+            graded = submission.get("assignedGrade")
+            if isinstance(graded, (int, float)):
+                total_assigned += float(graded)
+                total_max += float(max_points)
+
+    detail.update(
+        {
+            "stream": [
+                _classroom_announcement_row(item)
+                for item in announcements_payload.get("announcements", []) or []
+                if isinstance(item, Mapping) and item.get("id")
+            ],
+            "materials": [
+                _classroom_material_row(item)
+                for item in materials_payload.get("courseWorkMaterial", []) or []
+                if isinstance(item, Mapping) and item.get("id")
+            ],
+            "coursework": coursework_rows,
+            "grade_summary": {
+                "earned": round(total_assigned, 2) if total_max > 0 else None,
+                "max": round(total_max, 2) if total_max > 0 else None,
+            },
+        }
+    )
+
+    return GenericPanelDetailResponse(service="classroom", item=detail)
+
+

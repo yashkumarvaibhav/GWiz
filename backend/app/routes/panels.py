@@ -1161,3 +1161,20 @@ def get_drive_file(
     return _drive_file_detail(payload)
 
 
+@router.get("/generic/tasks/config", response_model=GenericPanelConfigResponse)
+def get_tasks_panel_config(
+    current_user: CurrentUser = Depends(get_current_user),
+) -> GenericPanelConfigResponse:
+    return GenericPanelConfigResponse(
+        service="tasks",
+        list_endpoint="/panels/generic/tasks/list",
+        columns=[
+            GenericPanelColumn(key="title", label="Task", primary=True),
+            GenericPanelColumn(key="due", label="Due", format="date"),
+            GenericPanelColumn(key="status", label="Status"),
+        ],
+        detail_endpoint="/panels/generic/tasks/{id}",
+        detail_renderer="task",
+    )
+
+

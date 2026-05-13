@@ -1535,3 +1535,111 @@ def get_chat_space_generic(
     return GenericPanelDetailResponse(service="chat", item=_chat_space_detail(payload))
 
 
+@router.get("/generic/tasks/list", response_model=GenericPanelListResponse)
+def list_tasks_generic(
+    collection_id: str | None = Query(default=None),
+    tasklist_id: str | None = Query(default=None),
+    query: str | None = Query(default=None),
+    page_size: int = Query(default=80, ge=1, le=100),
+    page_token: str | None = Query(default=None),
+    include_completed: bool = Query(default=True),
+    show_hidden: bool = Query(default=False),
+    show_deleted: bool = Query(default=False),
+    show_assigned: bool = Query(default=True),
+    current_user: CurrentUser = Depends(get_current_user),
+) -> GenericPanelListResponse:
+    tasklists_payload = _run_panel_gws(current_user.id, ["tasks", "tasklists", "list"])
+    collections = [
+        _task_collection(tasklist)
+        for tasklist in tasklists_payload.get("items", [])
+        if isinstance(tasklist, Mapping) and tasklist.get("id")
+    ]
+
+    if not collections:
+        return GenericPanelListResponse(service="tasks", rows=[])
+
+    requested_collection_id = collection_id or tasklist_id
+    active_tasklist_id = (
+        requested_collection_id
+        if any(collection.id == requested_collection_id for collection in collections)
+        else collections[0].id
+    )
+    active_tasklist_title = next(
+        (collection.label for collection in collections if collection.id == active_tasklist_id),
+        collections[0].label,
+    )
+
+    params: dict[str, Any] = {
+        "tasklist": active_tasklist_id,
+        "maxResults": page_size,
+        "showCompleted": include_completed,
+        "showHidden": show_hidden,
+        "showDeleted": show_deleted,
+        "showAssigned": show_assigned,
+    }
+    if page_token:
+        params["pageToken"] = page_token
+
+    listing = _run_panel_gws(
+        current_user.id,
+        ["tasks", "tasks", "list", "--params", json.dumps(params)],
+    )
+
+    rows = [
+        _task_row(task, active_tasklist_id, active_tasklist_title)
+        for task in listing.get("items", [])
+        if isinstance(task, Mapping) and task.get("id")
+    ]
+
+    if query:
+        lowered_query = query.strip().lower()
+        rows = [
+            row
+            for row in rows
+            if lowered_query in str(row.get("title") or "").lower()
+            or lowered_query in str(row.get("notes") or "").lower()
+        ]
+
+    return GenericPanelListResponse(
+        service="tasks",
+        rows=rows,
+        next_page_token=_clean_text(str(listing.get("nextPageToken") or "")) or None,
+        active_collection_id=active_tasklist_id,
+        collections=collections,
+    )
+
+
+@router.get("/generic/tasks/{task_id}", response_model=GenericPanelDetailResponse)
+def get_task_generic(
+    task_id: str,
+    collection_id: str | None = Query(default=None),
+    tasklist_id: str | None = Query(default=None),
+    current_user: CurrentUser = Depends(get_current_user),
+) -> GenericPanelDetailResponse:
+    resolved_tasklist_id = collection_id or tasklist_id
+    if not resolved_tasklist_id:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Collection id is required.")
+
+    tasklists_payload = _run_panel_gws(current_user.id, ["tasks", "tasklists", "list"])
+    collections = {
+        str(tasklist.get("id") or ""): _clean_text(str(tasklist.get("title") or "")) or "Untitled list"
+        for tasklist in tasklists_payload.get("items", [])
+        if isinstance(tasklist, Mapping) and tasklist.get("id")
+    }
+    if resolved_tasklist_id not in collections:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task list not found.")
+
+    detail = _run_panel_gws(
+        current_user.id,
+        [
+            "tasks",
+            "tasks",
+            "get",
+            "--params",
+            json.dumps({"tasklist": resolved_tasklist_id, "task": task_id}),
+        ],
+    )
+    return GenericPanelDetailResponse(
+        service="tasks",
+        item=_task_detail(detail, resolved_tasklist_id, collections[resolved_tasklist_id]),
+    )

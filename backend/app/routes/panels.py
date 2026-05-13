@@ -1479,3 +1479,59 @@ def get_classroom_course_generic(
     return GenericPanelDetailResponse(service="classroom", item=detail)
 
 
+@router.get("/generic/chat/config", response_model=GenericPanelConfigResponse)
+def get_chat_panel_config(
+    current_user: CurrentUser = Depends(get_current_user),
+) -> GenericPanelConfigResponse:
+    return _chat_panel_config()
+
+
+@router.get("/generic/chat/list", response_model=GenericPanelListResponse)
+def list_chat_spaces_generic(
+    query: str | None = Query(default=None),
+    page_size: int = Query(default=80, ge=1, le=100),
+    page_token: str | None = Query(default=None),
+    current_user: CurrentUser = Depends(get_current_user),
+) -> GenericPanelListResponse:
+    params: dict[str, Any] = {"pageSize": page_size}
+    if page_token:
+        params["pageToken"] = page_token
+
+    payload = _run_panel_gws(
+        current_user.id,
+        ["chat", "spaces", "list", "--params", json.dumps(params)],
+    )
+    rows = [
+        _chat_space_row(item)
+        for item in payload.get("spaces", [])
+        if isinstance(item, Mapping) and item.get("name")
+    ]
+    if query:
+        lowered_query = query.strip().lower()
+        rows = [
+            row
+            for row in rows
+            if lowered_query in str(row.get("display_name") or "").lower()
+            or lowered_query in str(row.get("space_type") or "").lower()
+        ]
+
+    return GenericPanelListResponse(
+        service="chat",
+        rows=rows,
+        next_page_token=_clean_text(str(payload.get("nextPageToken") or "")) or None,
+        collections=[],
+    )
+
+
+@router.get("/generic/chat/{space_id}", response_model=GenericPanelDetailResponse)
+def get_chat_space_generic(
+    space_id: str,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> GenericPanelDetailResponse:
+    payload = _run_panel_gws(
+        current_user.id,
+        ["chat", "spaces", "get", "--params", json.dumps({"name": f"spaces/{space_id}"})],
+    )
+    return GenericPanelDetailResponse(service="chat", item=_chat_space_detail(payload))
+
+

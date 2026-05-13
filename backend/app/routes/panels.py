@@ -1271,3 +1271,83 @@ def get_slides_generic(
     return _get_generic_drive_file(current_user.id, service="slides", file_id=file_id)
 
 
+@router.get("/generic/people/config", response_model=GenericPanelConfigResponse)
+def get_people_panel_config(
+    current_user: CurrentUser = Depends(get_current_user),
+) -> GenericPanelConfigResponse:
+    return _people_panel_config()
+
+
+@router.get("/generic/people/list", response_model=GenericPanelListResponse)
+def list_people_generic(
+    query: str | None = Query(default=None),
+    page_size: int = Query(default=80, ge=1, le=100),
+    page_token: str | None = Query(default=None),
+    current_user: CurrentUser = Depends(get_current_user),
+) -> GenericPanelListResponse:
+    trimmed_query = (query or "").strip()
+
+    if trimmed_query:
+        params: dict[str, Any] = {
+            "query": trimmed_query,
+            "readMask": PEOPLE_LIST_FIELDS,
+            "sources": ["DIRECTORY_SOURCE_TYPE_DOMAIN_PROFILE", "DIRECTORY_SOURCE_TYPE_DOMAIN_CONTACT"],
+            "pageSize": page_size,
+        }
+        if page_token:
+            params["pageToken"] = page_token
+
+        payload = _run_panel_gws(
+            current_user.id,
+            ["people", "people", "searchDirectoryPeople", "--params", json.dumps(params)],
+        )
+        rows = [
+            _person_row(item)
+            for item in payload.get("people", [])
+            if isinstance(item, Mapping) and item.get("resourceName")
+        ]
+    else:
+        params = {
+            "resourceName": "people/me",
+            "personFields": PEOPLE_LIST_FIELDS,
+            "pageSize": page_size,
+        }
+        if page_token:
+            params["pageToken"] = page_token
+
+        payload = _run_panel_gws(
+            current_user.id,
+            ["people", "people", "connections", "list", "--params", json.dumps(params)],
+        )
+        rows = [
+            _person_row(item)
+            for item in payload.get("connections", [])
+            if isinstance(item, Mapping) and item.get("resourceName")
+        ]
+
+    return GenericPanelListResponse(
+        service="people",
+        rows=rows,
+        next_page_token=_clean_text(str(payload.get("nextPageToken") or "")) or None,
+        collections=[],
+    )
+
+
+@router.get("/generic/people/{person_id}", response_model=GenericPanelDetailResponse)
+def get_person_generic(
+    person_id: str,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> GenericPanelDetailResponse:
+    payload = _run_panel_gws(
+        current_user.id,
+        [
+            "people",
+            "people",
+            "get",
+            "--params",
+            json.dumps({"resourceName": f"people/{person_id}", "personFields": PEOPLE_DETAIL_FIELDS}),
+        ],
+    )
+    return GenericPanelDetailResponse(service="people", item=_person_detail(payload))
+
+

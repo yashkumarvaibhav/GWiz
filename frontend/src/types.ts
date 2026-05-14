@@ -1,0 +1,323 @@
+export type AuthStatus = "loading" | "anonymous" | "authenticated";
+
+export type UserProfile = {
+  id: string;
+  email: string;
+  name?: string | null;
+  picture_url?: string | null;
+};
+
+export type AuthMeResponse = {
+  user: UserProfile;
+  scopes: string[];
+  recommended_scopes: string[];
+};
+
+export type ScopeUpgradeResponse = {
+  auth_url: string;
+};
+
+export type GenericPanelColumn = {
+  key: string;
+  label: string;
+  primary?: boolean;
+  format?: string | null;
+};
+
+export type GenericPanelConfig = {
+  service: string;
+  list_endpoint: string;
+  columns: GenericPanelColumn[];
+  detail_endpoint: string;
+  detail_renderer: string;
+};
+
+export type GenericPanelCollection = {
+  id: string;
+  label: string;
+};
+
+export type GenericPanelRow = {
+  id: string;
+  [key: string]: unknown;
+};
+
+export type GenericPanelListResponse = {
+  service: string;
+  rows: GenericPanelRow[];
+  next_page_token?: string | null;
+  active_collection_id?: string | null;
+  collections: GenericPanelCollection[];
+};
+
+export type GenericPanelDetailResponse = {
+  service: string;
+  item: GenericPanelRow;
+};
+
+export type ChatSessionSummary = {
+  id: string;
+  title?: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type StoredMessage = {
+  id: string;
+  role: string;
+  content: string;
+  view_context_json?: string | null;
+  metadata_json?: string | null;
+  ts: string;
+};
+
+export type PromptOptionChip = {
+  label: string;
+  value: string;
+};
+
+export type MessageMetadata = {
+  prompt_options?: {
+    kind: string;
+    query?: string;
+    options: PromptOptionChip[];
+  };
+};
+
+export type ToolCallRecord = {
+  id: string;
+  message_id: string;
+  tool: string;
+  argv: string[];
+  result_json?: unknown;
+  exit_code: number;
+  duration_ms: number;
+  ts: string;
+};
+
+export type ConfirmationPreview = {
+  kind: string;
+  mode?: string | null;
+  summary: string;
+  to?: string[];
+  subject?: string | null;
+  body?: string | null;
+  body_preview?: string | null;
+  thread_id?: string | null;
+  in_reply_to?: string | null;
+  references?: string | null;
+  recipient_hint?: string | null;
+  recipient_options?: Array<{
+    label: string;
+    email: string;
+  }>;
+  start?: string | null;
+  end?: string | null;
+  time_zone?: string | null;
+  when_label?: string | null;
+  availability_required?: boolean;
+  availability_checked?: boolean;
+  availability_checked_emails?: string[];
+  editable_fields?: string[];
+  argv?: string[];
+};
+
+export type ConfirmationRecord = {
+  id: string;
+  session_id: string;
+  argv: string[];
+  preview: ConfirmationPreview;
+  risk_class: string;
+  status: string;
+  edited_argv?: string[] | null;
+  created_at: string;
+  resolved_at?: string | null;
+};
+
+export type SessionDetailResponse = {
+  session: ChatSessionSummary;
+  messages: StoredMessage[];
+  tool_calls: ToolCallRecord[];
+  pending_confirmation?: ConfirmationRecord | null;
+};
+
+export type ViewContext = {
+  active_service: string;
+  selection: Array<Record<string, unknown>>;
+};
+
+export type PostMessageResponse = {
+  session: ChatSessionSummary;
+  user_message: StoredMessage;
+  assistant_message: StoredMessage;
+  tool_calls: ToolCallRecord[];
+  pending_confirmation?: ConfirmationRecord | null;
+};
+
+export type EditConfirmationRequest = {
+  to?: string[];
+  subject?: string;
+  body?: string;
+};
+
+export type UpdateSessionRequest = {
+  title: string;
+};
+
+export type ResolveConfirmationResponse = {
+  session: ChatSessionSummary;
+  assistant_message: StoredMessage;
+  tool_calls: ToolCallRecord[];
+  confirmation: ConfirmationRecord;
+};
+
+export type GwsStatus = {
+  configured_path: string;
+  resolved_path?: string | null;
+  available: boolean;
+};
+
+export type SetupStatus = {
+  oauth_configured: boolean;
+  session_secret_configured: boolean;
+  explicit_token_key_configured: boolean;
+};
+
+export type HealthResponse = {
+  status: string;
+  app: string;
+  database_path: string;
+  gws: GwsStatus;
+  setup: SetupStatus;
+};
+
+export type GmailThreadSummary = {
+  id: string;
+  subject: string;
+  sender: string;
+  snippet: string;
+  date?: string | null;
+  message_count: number;
+  unread: boolean;
+  participants: string[];
+};
+
+export type GmailThreadMessage = {
+  id: string;
+  sender: string;
+  to?: string | null;
+  cc?: string | null;
+  subject?: string | null;
+  date?: string | null;
+  snippet: string;
+  body: string;
+  html_body?: string | null;
+  label_ids: string[];
+};
+
+export type GmailThreadDetail = {
+  id: string;
+  subject: string;
+  snippet: string;
+  message_count: number;
+  participants: string[];
+  messages: GmailThreadMessage[];
+};
+
+export type GmailThreadListResponse = {
+  threads: GmailThreadSummary[];
+  next_page_token?: string | null;
+};
+
+export type CalendarEventAttendee = {
+  email?: string | null;
+  name?: string | null;
+  response_status?: string | null;
+  organizer: boolean;
+  self: boolean;
+};
+
+export type CalendarEventSummary = {
+  id: string;
+  calendar_id: string;
+  title: string;
+  start: string;
+  end?: string | null;
+  is_all_day: boolean;
+  location?: string | null;
+  hangout_link?: string | null;
+  conference_label?: string | null;
+  attendee_count: number;
+  status?: string | null;
+  event_type?: string | null;
+};
+
+export type CalendarEventDetail = {
+  id: string;
+  calendar_id: string;
+  title: string;
+  description: string;
+  start: string;
+  end?: string | null;
+  is_all_day: boolean;
+  location?: string | null;
+  html_link?: string | null;
+  hangout_link?: string | null;
+  conference_label?: string | null;
+  attendee_count: number;
+  status?: string | null;
+  event_type?: string | null;
+  recurrence: string[];
+  attendees: CalendarEventAttendee[];
+  organizer?: CalendarEventAttendee | null;
+};
+
+export type CalendarEventListResponse = {
+  calendar_id: string;
+  range_start: string;
+  range_end: string;
+  events: CalendarEventSummary[];
+  next_page_token?: string | null;
+};
+
+export type DriveOwner = {
+  display_name?: string | null;
+  email?: string | null;
+};
+
+export type DriveFileSummary = {
+  id: string;
+  name: string;
+  mime_type: string;
+  modified_time?: string | null;
+  size_bytes?: number | null;
+  icon_link?: string | null;
+  thumbnail_link?: string | null;
+  web_view_link?: string | null;
+  preview_link?: string | null;
+  parent_ids: string[];
+  owner_name?: string | null;
+  owner_email?: string | null;
+  is_folder: boolean;
+  trashed: boolean;
+  starred: boolean;
+  shared: boolean;
+};
+
+export type DriveFileDetail = DriveFileSummary & {
+  description: string;
+  created_time?: string | null;
+  drive_id?: string | null;
+  file_extension?: string | null;
+  folder_color_rgb?: string | null;
+  web_content_link?: string | null;
+  export_links: Record<string, string>;
+  owners: DriveOwner[];
+};
+
+export type DriveFileListResponse = {
+  parent_id?: string | null;
+  query?: string | null;
+  files: DriveFileSummary[];
+  next_page_token?: string | null;
+};

@@ -1,0 +1,314 @@
+import type {
+  AuthMeResponse,
+  CalendarEventDetail,
+  CalendarEventListResponse,
+  ChatSessionSummary,
+  DriveFileDetail,
+  DriveFileListResponse,
+  EditConfirmationRequest,
+  GenericPanelConfig,
+  GenericPanelDetailResponse,
+  GenericPanelListResponse,
+  GmailThreadDetail,
+  GmailThreadListResponse,
+  HealthResponse,
+  PostMessageResponse,
+  ResolveConfirmationResponse,
+  ScopeUpgradeResponse,
+  SessionDetailResponse,
+  UpdateSessionRequest,
+  ViewContext,
+} from "./types";
+
+class RequestError extends Error {
+  status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function requestJson<T>(input: RequestInfo, init?: RequestInit): Promise<T> {
+  const response = await fetch(input, {
+    credentials: "include",
+    ...init,
+  });
+
+  if (!response.ok) {
+    let message = `Request failed with status ${response.status}`;
+
+    try {
+      const payload = await response.json();
+      if (payload && typeof payload === "object" && "detail" in payload && typeof payload.detail === "string") {
+        message = payload.detail;
+      }
+    } catch {
+      const fallback = await response.text().catch(() => "");
+      if (fallback.trim()) {
+        message = fallback.trim();
+      }
+    }
+
+    throw new RequestError(message, response.status);
+  }
+
+  return response.json() as Promise<T>;
+}
+
+export async function fetchAuthState(): Promise<AuthMeResponse> {
+  return requestJson<AuthMeResponse>("/auth/me");
+}
+
+export async function fetchHealth(): Promise<HealthResponse> {
+  return requestJson<HealthResponse>("/health");
+}
+
+export async function fetchSessions(limit = 20, offset = 0): Promise<ChatSessionSummary[]> {
+  const searchParams = new URLSearchParams({
+    limit: String(limit),
+    offset: String(offset),
+  });
+
+  return requestJson<ChatSessionSummary[]>(`/sessions?${searchParams.toString()}`);
+}
+
+export async function createSession(title?: string): Promise<ChatSessionSummary> {
+  return requestJson<ChatSessionSummary>("/sessions", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(title ? { title } : {}),
+  });
+}
+
+export async function fetchSession(sessionId: string): Promise<SessionDetailResponse> {
+  return requestJson<SessionDetailResponse>(`/sessions/${sessionId}`);
+}
+
+export async function renameSession(sessionId: string, title: string): Promise<ChatSessionSummary> {
+  return requestJson<ChatSessionSummary>(`/sessions/${sessionId}`, {
+    method: "PATCH",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ title } satisfies UpdateSessionRequest),
+  });
+}
+
+export async function deleteSession(sessionId: string): Promise<void> {
+  const response = await fetch(`/sessions/${sessionId}`, {
+    method: "DELETE",
+    credentials: "include",
+  });
+
+  if (!response.ok && response.status !== 204) {
+    throw new RequestError(`Request failed with status ${response.status}`, response.status);
+  }
+}
+
+export async function postSessionMessage(
+  sessionId: string,
+  text: string,
+  viewContext?: ViewContext | null,
+): Promise<PostMessageResponse> {
+  return requestJson<PostMessageResponse>(`/sessions/${sessionId}/messages`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(viewContext ? { text, view_context: viewContext } : { text }),
+  });
+}
+
+export async function fetchGmailThreads(
+  pageSize = 50,
+  pageToken?: string | null,
+  labelId?: string | null,
+  query?: string,
+): Promise<GmailThreadListResponse> {
+  const searchParams = new URLSearchParams({
+    page_size: String(pageSize),
+  });
+
+  if (pageToken) {
+    searchParams.set("page_token", pageToken);
+  }
+
+  if (labelId !== undefined && labelId !== null) {
+    searchParams.set("label_id", labelId);
+  }
+
+  if (query?.trim()) {
+    searchParams.set("query", query.trim());
+  }
+
+  return requestJson<GmailThreadListResponse>(`/panels/gmail/threads?${searchParams.toString()}`);
+}
+
+export async function fetchGmailThread(threadId: string): Promise<GmailThreadDetail> {
+  return requestJson<GmailThreadDetail>(`/panels/gmail/threads/${threadId}`);
+}
+
+export async function fetchCalendarEvents(
+  start: string,
+  end: string,
+  calendarId = "primary",
+  query?: string,
+  pageSize = 60,
+  pageToken?: string | null,
+): Promise<CalendarEventListResponse> {
+  const searchParams = new URLSearchParams({
+    start,
+    end,
+    calendar_id: calendarId,
+    page_size: String(pageSize),
+  });
+
+  if (query?.trim()) {
+    searchParams.set("query", query.trim());
+  }
+
+  if (pageToken) {
+    searchParams.set("page_token", pageToken);
+  }
+
+  return requestJson<CalendarEventListResponse>(`/panels/calendar/events?${searchParams.toString()}`);
+}
+
+export async function fetchCalendarEvent(eventId: string, calendarId = "primary"): Promise<CalendarEventDetail> {
+  const searchParams = new URLSearchParams({
+    calendar_id: calendarId,
+  });
+  return requestJson<CalendarEventDetail>(`/panels/calendar/events/${eventId}?${searchParams.toString()}`);
+}
+
+export async function fetchDriveFiles(
+  parentId?: string | null,
+  query?: string,
+  pageSize = 80,
+  pageToken?: string | null,
+): Promise<DriveFileListResponse> {
+  const searchParams = new URLSearchParams({
+    page_size: String(pageSize),
+  });
+
+  if (parentId) {
+    searchParams.set("parent_id", parentId);
+  }
+
+  if (query?.trim()) {
+    searchParams.set("query", query.trim());
+  }
+
+  if (pageToken) {
+    searchParams.set("page_token", pageToken);
+  }
+
+  return requestJson<DriveFileListResponse>(`/panels/drive/files?${searchParams.toString()}`);
+}
+
+export async function fetchDriveFile(fileId: string): Promise<DriveFileDetail> {
+  return requestJson<DriveFileDetail>(`/panels/drive/files/${fileId}`);
+}
+
+export async function fetchGenericPanelConfig(service: string): Promise<GenericPanelConfig> {
+  return requestJson<GenericPanelConfig>(`/panels/generic/${encodeURIComponent(service)}/config`);
+}
+
+export async function fetchGenericPanelRows(
+  service: string,
+  options?: {
+    collectionId?: string | null;
+    query?: string;
+  },
+): Promise<GenericPanelListResponse> {
+  const searchParams = new URLSearchParams();
+
+  if (options?.collectionId) {
+    searchParams.set("collection_id", options.collectionId);
+  }
+
+  if (options?.query?.trim()) {
+    searchParams.set("query", options.query.trim());
+  }
+
+  const queryString = searchParams.toString();
+  return requestJson<GenericPanelListResponse>(
+    `/panels/generic/${encodeURIComponent(service)}/list${queryString ? `?${queryString}` : ""}`,
+  );
+}
+
+export async function fetchGenericPanelDetail(
+  service: string,
+  itemId: string,
+  options?: {
+    collectionId?: string | null;
+  },
+): Promise<GenericPanelDetailResponse> {
+  const searchParams = new URLSearchParams();
+
+  if (options?.collectionId) {
+    searchParams.set("collection_id", options.collectionId);
+  }
+
+  const queryString = searchParams.toString();
+  return requestJson<GenericPanelDetailResponse>(
+    `/panels/generic/${encodeURIComponent(service)}/${encodeURIComponent(itemId)}${queryString ? `?${queryString}` : ""}`,
+  );
+}
+
+export async function approveConfirmation(confirmationId: string): Promise<ResolveConfirmationResponse> {
+  return requestJson<ResolveConfirmationResponse>(`/confirmations/${confirmationId}/approve`, {
+    method: "POST",
+  });
+}
+
+export async function editConfirmation(
+  confirmationId: string,
+  payload: EditConfirmationRequest,
+): Promise<ResolveConfirmationResponse> {
+  return requestJson<ResolveConfirmationResponse>(`/confirmations/${confirmationId}/edit`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function cancelConfirmation(confirmationId: string): Promise<ResolveConfirmationResponse> {
+  return requestJson<ResolveConfirmationResponse>(`/confirmations/${confirmationId}/cancel`, {
+    method: "POST",
+  });
+}
+
+export async function logout(): Promise<void> {
+  const response = await fetch("/auth/logout", {
+    method: "POST",
+    credentials: "include",
+  });
+
+  if (!response.ok && response.status !== 204) {
+    throw new RequestError(`Logout failed with status ${response.status}`, response.status);
+  }
+}
+
+export async function startScopeUpgrade(scopes: string[]): Promise<void> {
+  const payload = await requestJson<ScopeUpgradeResponse>("/auth/scope_upgrade", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ scopes }),
+  });
+
+  window.location.assign(payload.auth_url);
+}
+
+export function startGoogleLogin(): void {
+  window.location.assign("/auth/google/login");
+}
+
+export { RequestError };

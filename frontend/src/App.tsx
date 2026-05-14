@@ -131,3 +131,71 @@ function genericPanelNeedsDriveScope(service: GenericPanelService): boolean {
 }
 
 
+function SetupCard({
+  label,
+  detail,
+  state,
+  tone,
+}: {
+  label: string;
+  detail: string;
+  state: string;
+  tone: SetupTone;
+}) {
+  return (
+    <article className={`setup-card ${tone}`}>
+      <div className="setup-card-header">
+        <strong>{label}</strong>
+        <span className="setup-state">{state}</span>
+      </div>
+      <p className="panel-copy">{detail}</p>
+    </article>
+  );
+}
+
+
+type ClassroomStreamPost = {
+  id?: string;
+  text?: string | null;
+  state?: string | null;
+  creation_time?: string | null;
+  update_time?: string | null;
+  alternate_link?: string | null;
+};
+
+type ClassroomMaterial = {
+  id?: string;
+  title?: string | null;
+  description?: string | null;
+  state?: string | null;
+  creation_time?: string | null;
+  alternate_link?: string | null;
+};
+
+type ClassroomSubmissionSummary = {
+  id?: string;
+  state?: string | null;
+  late?: boolean;
+  assigned_grade?: number | null;
+  draft_grade?: number | null;
+  alternate_link?: string | null;
+  update_time?: string | null;
+};
+
+type ClassroomCourseworkItem = {
+  id?: string;
+  title?: string | null;
+  description?: string | null;
+  work_type?: string | null;
+  state?: string | null;
+  max_points?: number | null;
+  due?: string | null;
+  alternate_link?: string | null;
+  submission?: ClassroomSubmissionSummary | null;
+};
+
+type ClassroomGradeSummary = {
+  earned?: number | null;
+  max?: number | null;
+};
+

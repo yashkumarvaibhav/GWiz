@@ -706,3 +706,3039 @@ function driveMimeLabel(mimeType: string, isFolder: boolean): string {
   return suffix ? suffix.replace(/[-+.]/g, " ") : mimeType || "File";
 }
 
+function buildCalendarEventSelectionItem(event: CalendarEventDetail): Record<string, unknown> {
+  return {
+    kind: "calendar.event",
+    id: event.id,
+    calendar_id: event.calendar_id,
+    title: event.title,
+    start: event.start,
+    end: event.end,
+    is_all_day: event.is_all_day,
+    location: event.location,
+    description: truncateText(event.description, 600),
+    attendee_count: event.attendee_count,
+    attendees: event.attendees.slice(0, 6).map((attendee) => ({
+      name: attendee.name,
+      email: attendee.email,
+      response_status: attendee.response_status,
+    })),
+    hangout_link: event.hangout_link,
+    recurrence: event.recurrence,
+  };
+}
+
+function buildDriveFileSelectionItem(file: DriveFileSummary | DriveFileDetail): Record<string, unknown> {
+  return {
+    kind: "drive.file",
+    id: file.id,
+    name: file.name,
+    mime_type: file.mime_type,
+    modified_time: file.modified_time,
+    size_bytes: file.size_bytes,
+    owner_name: file.owner_name,
+    owner_email: file.owner_email,
+    is_folder: file.is_folder,
+    shared: file.shared,
+    starred: file.starred,
+    parent_ids: file.parent_ids,
+    preview_link: file.preview_link,
+    web_view_link: file.web_view_link,
+  };
+}
+
+function genericPanelString(item: GenericPanelRow, key: string): string | null {
+  const value = item[key];
+  if (typeof value === "string") {
+    return value;
+  }
+  if (typeof value === "number") {
+    return String(value);
+  }
+  return null;
+}
+
+function genericPanelBoolean(item: GenericPanelRow, key: string): boolean {
+  return item[key] === true;
+}
+
+function formatGenericPanelDate(value: string | null | undefined): string {
+  if (!value) {
+    return "No date";
+  }
+
+  const timestamp = new Date(value);
+  if (Number.isNaN(timestamp.getTime())) {
+    return value;
+  }
+
+  return timestamp.toLocaleString([], {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+function formatGenericPanelValue(
+  column: GenericPanelColumn | null | undefined,
+  item: GenericPanelRow | null | undefined,
+): string | null {
+  if (!column || !item) {
+    return null;
+  }
+
+  const value = genericPanelString(item, column.key);
+  if (!value) {
+    return null;
+  }
+
+  return column.format === "date" ? formatGenericPanelDate(value) : value;
+}
+
+function buildTaskSelectionItem(task: GenericPanelRow): Record<string, unknown> {
+  return {
+    kind: "tasks.task",
+    id: task.id,
+    title: genericPanelString(task, "title"),
+    status: genericPanelString(task, "status"),
+    due: genericPanelString(task, "due"),
+    updated: genericPanelString(task, "updated"),
+    notes: genericPanelString(task, "notes"),
+    tasklist_id: genericPanelString(task, "tasklist_id"),
+    tasklist_title: genericPanelString(task, "tasklist_title"),
+    completed: genericPanelString(task, "completed"),
+    assignment_surface: genericPanelString(task, "assignment_surface"),
+    assignment_link: genericPanelString(task, "assignment_link"),
+    web_view_link: genericPanelString(task, "web_view_link"),
+  };
+}
+
+function buildGenericPanelSelectionItem(service: GenericPanelService, item: GenericPanelRow): Record<string, unknown> {
+  if (service === "tasks") {
+    return buildTaskSelectionItem(item);
+  }
+
+  if (service === "people") {
+    return {
+      kind: "people.person",
+      id: item.id,
+      resource_name: genericPanelString(item, "resource_name"),
+      name: genericPanelString(item, "name"),
+      email: genericPanelString(item, "email"),
+      organization: genericPanelString(item, "organization"),
+      phone: genericPanelString(item, "phone"),
+    };
+  }
+
+  if (service === "classroom") {
+    return {
+      kind: "classroom.course",
+      id: item.id,
+      name: genericPanelString(item, "name"),
+      section: genericPanelString(item, "section"),
+      state: genericPanelString(item, "state"),
+      owner_id: genericPanelString(item, "owner_id"),
+      alternate_link: genericPanelString(item, "alternate_link"),
+    };
+  }
+
+  if (service === "chat") {
+    return {
+      kind: "chat.space",
+      id: item.id,
+      resource_name: genericPanelString(item, "resource_name"),
+      display_name: genericPanelString(item, "display_name"),
+      space_type: genericPanelString(item, "space_type"),
+      history_state: genericPanelString(item, "history_state"),
+      space_uri: genericPanelString(item, "space_uri"),
+    };
+  }
+
+  return {
+    kind: `${service}.file`,
+    id: item.id,
+    title: genericPanelString(item, "title"),
+    mime_type: genericPanelString(item, "mime_type"),
+    modified: genericPanelString(item, "modified"),
+    owner: genericPanelString(item, "owner"),
+    web_view_link: genericPanelString(item, "web_view_link"),
+    preview_link: genericPanelString(item, "preview_link"),
+  };
+}
+
+function genericPanelCollectionId(service: GenericPanelService, item: GenericPanelRow): string | null {
+  if (service === "tasks") {
+    return genericPanelString(item, "tasklist_id");
+  }
+
+  return null;
+}
+
+function groupCalendarEventsByDay(events: CalendarEventSummary[]): Array<{ key: string; label: string; events: CalendarEventSummary[] }> {
+  const groups = new Map<string, { key: string; label: string; events: CalendarEventSummary[] }>();
+
+  for (const event of events) {
+    const start = parseCalendarBoundary(event.start, event.is_all_day);
+    const key = start ? start.toDateString() : event.start;
+    const label = start
+      ? start.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })
+      : event.start;
+    const existingGroup = groups.get(key);
+    if (existingGroup) {
+      existingGroup.events.push(event);
+      continue;
+    }
+
+    groups.set(key, { key, label, events: [event] });
+  }
+
+  return Array.from(groups.values());
+}
+
+const SESSION_PAGE_SIZE = 20;
+const GMAIL_PAGE_SIZE = 50;
+const MAIL_GOOGLE_SCOPE = "https://mail.google.com/";
+const GMAIL_MODIFY_SCOPE = "https://www.googleapis.com/auth/gmail.modify";
+const CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar";
+const CALENDAR_READ_SCOPE = "https://www.googleapis.com/auth/calendar.readonly";
+const DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file";
+const DRIVE_FULL_SCOPE = "https://www.googleapis.com/auth/drive";
+const CONTACTS_SCOPE = "https://www.googleapis.com/auth/contacts";
+const CONTACTS_READ_SCOPE = "https://www.googleapis.com/auth/contacts.readonly";
+const CLASSROOM_COURSES_SCOPE = "https://www.googleapis.com/auth/classroom.courses";
+const CLASSROOM_TEACHER_SCOPES = [
+  "https://www.googleapis.com/auth/classroom.coursework.students",
+  "https://www.googleapis.com/auth/classroom.rosters",
+  "https://www.googleapis.com/auth/classroom.student-submissions.students.readonly",
+  "https://www.googleapis.com/auth/classroom.profile.emails",
+  "https://www.googleapis.com/auth/classroom.profile.photos",
+];
+const CHAT_SPACES_SCOPE = "https://www.googleapis.com/auth/chat.spaces";
+const TASKS_SCOPE = "https://www.googleapis.com/auth/tasks";
+const SCOPE_ALIAS_GROUPS: string[][] = [
+  ["email", "https://www.googleapis.com/auth/userinfo.email"],
+  ["profile", "https://www.googleapis.com/auth/userinfo.profile"],
+];
+const SCOPE_ALIASES: Record<string, string[]> = SCOPE_ALIAS_GROUPS.reduce<Record<string, string[]>>((acc, group) => {
+  for (const scope of group) {
+    acc[scope] = group;
+  }
+  return acc;
+}, {});
+function isScopeGranted(scope: string, grantedScopes: string[]): boolean {
+  const aliases = SCOPE_ALIASES[scope] ?? [scope];
+  return aliases.some((alias) => grantedScopes.includes(alias));
+}
+const WORKSPACE_SERVICES = [
+  { id: "gmail", label: "Gmail" },
+  { id: "calendar", label: "Calendar" },
+  { id: "drive", label: "Drive" },
+  { id: "docs", label: "Docs" },
+  { id: "sheets", label: "Sheets" },
+  { id: "slides", label: "Slides" },
+  { id: "people", label: "People" },
+  { id: "classroom", label: "Classroom" },
+  { id: "chat", label: "Chat" },
+  { id: "tasks", label: "Tasks" },
+] as const;
+const GMAIL_MAILBOXES = [
+  { labelId: "INBOX", label: "Inbox" },
+  { labelId: "SENT", label: "Sent" },
+  { labelId: "DRAFT", label: "Drafts" },
+  { labelId: "STARRED", label: "Starred" },
+  { labelId: "IMPORTANT", label: "Important" },
+  { labelId: "UNREAD", label: "Unread" },
+  { labelId: "", label: "All mail" },
+  { labelId: "SPAM", label: "Spam" },
+  { labelId: "TRASH", label: "Trash" },
+] as const;
+
+function mergeSessionPages(
+  currentSessions: ChatSessionSummary[],
+  incomingSessions: ChatSessionSummary[],
+): ChatSessionSummary[] {
+  const seen = new Set(currentSessions.map((session) => session.id));
+  return [...currentSessions, ...incomingSessions.filter((session) => !seen.has(session.id))];
+}
+
+
+export default function App() {
+  const [activeSession, setActiveSession] = useState<SessionDetailResponse | null>(null);
+  const [activeService, setActiveService] = useState<WorkspaceService>("gmail");
+  const [activeCalendarEvent, setActiveCalendarEvent] = useState<CalendarEventDetail | null>(null);
+  const [activeDriveFile, setActiveDriveFile] = useState<DriveFileDetail | null>(null);
+  const [activeThread, setActiveThread] = useState<GmailThreadDetail | null>(null);
+  const [calendarAnchorDate, setCalendarAnchorDate] = useState<string>(() => startOfLocalDay(new Date()).toISOString());
+  const [calendarDetailLoading, setCalendarDetailLoading] = useState(false);
+  const [calendarError, setCalendarError] = useState<string | null>(null);
+  const [calendarEvents, setCalendarEvents] = useState<CalendarEventSummary[]>([]);
+  const [calendarLoading, setCalendarLoading] = useState(false);
+  const [calendarView, setCalendarView] = useState<CalendarViewMode>("agenda");
+  const [chatBootstrapping, setChatBootstrapping] = useState(false);
+  const [chatBusy, setChatBusy] = useState(false);
+  const [chatError, setChatError] = useState<string | null>(null);
+  const [confirmationBusy, setConfirmationBusy] = useState<ConfirmationAction | null>(null);
+  const [destructiveConfirmed, setDestructiveConfirmed] = useState(false);
+  const [confirmationDraft, setConfirmationDraft] = useState({ to: "", subject: "", body: "" });
+  const [conversationsCollapsed, setConversationsCollapsed] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [driveDetailLoading, setDriveDetailLoading] = useState(false);
+  const [driveError, setDriveError] = useState<string | null>(null);
+  const [driveFiles, setDriveFiles] = useState<DriveFileSummary[]>([]);
+  const [driveFolderTrail, setDriveFolderTrail] = useState<Array<{ id: string | null; name: string }>>([
+    { id: null, name: "My Drive" },
+  ]);
+  const [driveLoading, setDriveLoading] = useState(false);
+  const [driveQuery, setDriveQuery] = useState("");
+  const error = useAuthStore((state) => state.error);
+  const [gmailError, setGmailError] = useState<string | null>(null);
+  const [gmailListCollapsed, setGmailListCollapsed] = useState(false);
+  const [gmailLabelId, setGmailLabelId] = useState<string>("INBOX");
+  const [gmailMailboxChooserOpen, setGmailMailboxChooserOpen] = useState(false);
+  const [gmailPageHistory, setGmailPageHistory] = useState<Array<string | null>>([]);
+  const [gmailCurrentPageToken, setGmailCurrentPageToken] = useState<string | null>(null);
+  const [gmailLoading, setGmailLoading] = useState(false);
+  const [gmailLoadingMore, setGmailLoadingMore] = useState(false);
+  const [gmailNextPageToken, setGmailNextPageToken] = useState<string | null>(null);
+  const [gmailThreads, setGmailThreads] = useState<GmailThreadSummary[]>([]);
+  const [health, setHealth] = useState<HealthResponse | null>(null);
+  const [healthError, setHealthError] = useState<string | null>(null);
+  const recommendedScopes = useAuthStore((state) => state.recommendedScopes);
+  const refresh = useAuthStore((state) => state.refresh);
+  const grantedScopes = useAuthStore((state) => state.scopes);
+  const [selectedDriveFileIds, setSelectedDriveFileIds] = useState<string[]>([]);
+  const [selectedMessageId, setSelectedMessageId] = useState<string | null>(null);
+  const [selectedThreadIds, setSelectedThreadIds] = useState<string[]>([]);
+  const [genericPanel, setGenericPanel] = useState<GenericPanelState>(() => createEmptyGenericPanelState());
+  const [sessionActionBusy, setSessionActionBusy] = useState<"delete" | "rename" | null>(null);
+  const [sessionDeleteConfirming, setSessionDeleteConfirming] = useState(false);
+  const [sessionRenameOpen, setSessionRenameOpen] = useState(false);
+  const [sessionTitleDraft, setSessionTitleDraft] = useState("");
+  const [sessionsHasMore, setSessionsHasMore] = useState(false);
+  const [sessionsLoadingMore, setSessionsLoadingMore] = useState(false);
+  const [sessions, setSessions] = useState<ChatSessionSummary[]>([]);
+  const signOut = useAuthStore((state) => state.signOut);
+  const [scopeUpgradeBusy, setScopeUpgradeBusy] = useState(false);
+  const status = useAuthStore((state) => state.status);
+  const [servicePaneWidth, setServicePaneWidth] = useState(760);
+  const [serviceResizeState, setServiceResizeState] = useState<{ startX: number; startWidth: number } | null>(null);
+  const [threadLoading, setThreadLoading] = useState(false);
+  const [threadMetaExpanded, setThreadMetaExpanded] = useState(false);
+  const user = useAuthStore((state) => state.user);
+  const [expandedMessageIds, setExpandedMessageIds] = useState<string[]>([]);
+  const workspaceColumnsRef = useRef<HTMLDivElement | null>(null);
+  const activeGenericPanelService = isGenericPanelService(activeService) ? activeService : null;
+
+  const starterPrompts = user
+    ? [
+        "show me unread emails from this week",
+        "show my calendar this week",
+        "show the files I changed recently in Drive",
+        "summarize the thread about internship",
+        `draft an email to ${user.email} saying I will be there tomorrow.`,
+      ]
+    : [
+        "show me unread emails from this week",
+        "show my calendar this week",
+        "show the files I changed recently in Drive",
+        "summarize the thread about internship",
+      ];
+
+  useEffect(() => {
+    let isDisposed = false;
+
+    void refresh();
+
+    void (async () => {
+      try {
+        const payload = await fetchHealth();
+
+        if (!isDisposed) {
+          setHealth(payload);
+          setHealthError(null);
+        }
+      } catch (requestError) {
+        if (!isDisposed) {
+          setHealthError(requestError instanceof Error ? requestError.message : "Unable to reach the backend.");
+        }
+      }
+    })();
+
+    return () => {
+      isDisposed = true;
+    };
+  }, [refresh]);
+
+  useEffect(() => {
+    let isDisposed = false;
+
+    if (status !== "authenticated") {
+      setActiveCalendarEvent(null);
+      setActiveDriveFile(null);
+      setActiveSession(null);
+      setActiveService("gmail");
+      setCalendarAnchorDate(startOfLocalDay(new Date()).toISOString());
+      setCalendarDetailLoading(false);
+      setCalendarError(null);
+      setCalendarEvents([]);
+      setCalendarLoading(false);
+      setCalendarView("agenda");
+      setDriveDetailLoading(false);
+      setDriveError(null);
+      setDriveFiles([]);
+      setDriveFolderTrail([{ id: null, name: "My Drive" }]);
+      setDriveLoading(false);
+      setDriveQuery("");
+      setSessions([]);
+      setSessionsHasMore(false);
+      setSessionsLoadingMore(false);
+      setChatError(null);
+      setConfirmationBusy(null);
+      setConfirmationDraft({ to: "", subject: "", body: "" });
+      setDraft("");
+      setSelectedDriveFileIds([]);
+      setGenericPanel(createEmptyGenericPanelState());
+      return () => {
+        isDisposed = true;
+      };
+    }
+
+    setChatBootstrapping(true);
+
+    void (async () => {
+      try {
+        let sessionList = await fetchSessions(SESSION_PAGE_SIZE, 0);
+        let selectedSession = sessionList[0];
+
+        if (!selectedSession) {
+          selectedSession = await createSession("Inbox review");
+          sessionList = [selectedSession];
+        }
+
+        const detail = await fetchSession(selectedSession.id);
+
+        if (!isDisposed) {
+          setSessions(sessionList);
+          setSessionsHasMore(sessionList.length === SESSION_PAGE_SIZE);
+          setActiveSession(detail);
+          setChatError(null);
+        }
+      } catch (requestError) {
+        if (!isDisposed) {
+          setChatError(requestError instanceof Error ? requestError.message : "Unable to load chat sessions.");
+        }
+      } finally {
+        if (!isDisposed) {
+          setChatBootstrapping(false);
+        }
+      }
+    })();
+
+    return () => {
+      isDisposed = true;
+    };
+  }, [status]);
+
+  useEffect(() => {
+    if (!serviceResizeState) {
+      return undefined;
+    }
+
+    const handleMouseMove = (event: MouseEvent) => {
+      const container = workspaceColumnsRef.current;
+      if (!container) {
+        return;
+      }
+
+      const conversationWidth = conversationsCollapsed ? 68 : 248;
+      const splitterWidth = 12;
+      const minServiceWidth = 500;
+      const minChatWidth = 300;
+      const maxServiceWidth = Math.max(
+        minServiceWidth,
+        container.clientWidth - conversationWidth - splitterWidth - minChatWidth,
+      );
+      const nextWidth = Math.min(
+        maxServiceWidth,
+        Math.max(minServiceWidth, serviceResizeState.startWidth + (serviceResizeState.startX - event.clientX)),
+      );
+      setServicePaneWidth(nextWidth);
+    };
+
+    const handleMouseUp = () => {
+      setServiceResizeState(null);
+    };
+
+    window.addEventListener("mousemove", handleMouseMove);
+    window.addEventListener("mouseup", handleMouseUp);
+    return () => {
+      window.removeEventListener("mousemove", handleMouseMove);
+      window.removeEventListener("mouseup", handleMouseUp);
+    };
+  }, [conversationsCollapsed, serviceResizeState]);
+
+  useEffect(() => {
+    const container = workspaceColumnsRef.current;
+    if (!container) {
+      return;
+    }
+
+    const conversationWidth = conversationsCollapsed ? 68 : 248;
+    const splitterWidth = 12;
+    const minServiceWidth = 500;
+    const minChatWidth = 300;
+    const maxServiceWidth = Math.max(
+      minServiceWidth,
+      container.clientWidth - conversationWidth - splitterWidth - minChatWidth,
+    );
+    if (servicePaneWidth > maxServiceWidth) {
+      setServicePaneWidth(maxServiceWidth);
+    }
+  }, [conversationsCollapsed, servicePaneWidth]);
+
+  useEffect(() => {
+    let isDisposed = false;
+
+    if (status !== "authenticated") {
+      setActiveThread(null);
+      setGmailError(null);
+      setGmailLabelId("INBOX");
+      setGmailPageHistory([]);
+      setGmailCurrentPageToken(null);
+      setGmailLoading(false);
+      setGmailLoadingMore(false);
+      setGmailNextPageToken(null);
+      setGmailThreads([]);
+      setSelectedMessageId(null);
+      setSelectedThreadIds([]);
+      setThreadLoading(false);
+      setThreadMetaExpanded(false);
+      setExpandedMessageIds([]);
+      return () => {
+        isDisposed = true;
+      };
+    }
+
+    if (activeService !== "gmail") {
+      return () => {
+        isDisposed = true;
+      };
+    }
+
+    setActiveThread(null);
+    setGmailThreads([]);
+    setGmailNextPageToken(null);
+    setSelectedMessageId(null);
+    setSelectedThreadIds([]);
+    setThreadMetaExpanded(false);
+    setExpandedMessageIds([]);
+    setGmailLoading(true);
+
+    void (async () => {
+      try {
+        const threadPage = await fetchGmailThreads(GMAIL_PAGE_SIZE, gmailCurrentPageToken, gmailLabelId);
+        const firstThreadId = threadPage.threads[0]?.id;
+        const detail = firstThreadId ? await fetchGmailThread(firstThreadId) : null;
+
+        if (!isDisposed) {
+          setGmailThreads(threadPage.threads);
+          setGmailNextPageToken(threadPage.next_page_token ?? null);
+          setActiveThread(detail);
+          setSelectedMessageId(null);
+          setSelectedThreadIds([]);
+          setThreadMetaExpanded(false);
+          setExpandedMessageIds(detail?.messages.at(-1)?.id ? [detail.messages.at(-1)!.id] : []);
+          setGmailError(null);
+        }
+      } catch (requestError) {
+        if (!isDisposed) {
+          setGmailError(requestError instanceof Error ? requestError.message : "Unable to load Gmail threads.");
+        }
+      } finally {
+        if (!isDisposed) {
+          setGmailLoading(false);
+          setGmailLoadingMore(false);
+        }
+      }
+    })();
+
+    return () => {
+      isDisposed = true;
+    };
+  }, [activeService, gmailCurrentPageToken, gmailLabelId, status]);
+
+  const calendarRange = getCalendarRangeForView(calendarAnchorDate, calendarView);
+
+  useEffect(() => {
+    let isDisposed = false;
+
+    if (status !== "authenticated") {
+      return () => {
+        isDisposed = true;
+      };
+    }
+
+    if (activeService !== "calendar") {
+      return () => {
+        isDisposed = true;
+      };
+    }
+
+    setCalendarLoading(true);
+    setCalendarDetailLoading(true);
+    setActiveCalendarEvent(null);
+
+    void (async () => {
+      try {
+        const payload = await fetchCalendarEvents(calendarRange.start, calendarRange.end);
+        const firstEventId = payload.events[0]?.id;
+        const detail = firstEventId ? await fetchCalendarEvent(firstEventId, payload.calendar_id) : null;
+
+        if (!isDisposed) {
+          setCalendarEvents(payload.events);
+          setActiveCalendarEvent(detail);
+          setCalendarError(null);
+        }
+      } catch (requestError) {
+        if (!isDisposed) {
+          setCalendarError(requestError instanceof Error ? requestError.message : "Unable to load Calendar events.");
+        }
+      } finally {
+        if (!isDisposed) {
+          setCalendarLoading(false);
+          setCalendarDetailLoading(false);
+        }
+      }
+    })();
+
+    return () => {
+      isDisposed = true;
+    };
+  }, [activeService, calendarRange.end, calendarRange.start, status]);
+
+  const currentDriveFolderId = driveFolderTrail[driveFolderTrail.length - 1]?.id ?? null;
+
+  useEffect(() => {
+    let isDisposed = false;
+    const hasDrivePanelAccess = grantedScopes.includes(DRIVE_FULL_SCOPE);
+
+    if (status !== "authenticated") {
+      setActiveDriveFile(null);
+      setDriveDetailLoading(false);
+      setDriveError(null);
+      setDriveFiles([]);
+      setDriveLoading(false);
+      setSelectedDriveFileIds([]);
+      return () => {
+        isDisposed = true;
+      };
+    }
+
+    if (activeService !== "drive") {
+      return () => {
+        isDisposed = true;
+      };
+    }
+
+    if (!hasDrivePanelAccess) {
+      setActiveDriveFile(null);
+      setDriveDetailLoading(false);
+      setDriveError(null);
+      setDriveFiles([]);
+      setDriveLoading(false);
+      setSelectedDriveFileIds([]);
+      return () => {
+        isDisposed = true;
+      };
+    }
+
+    setDriveLoading(true);
+    setDriveDetailLoading(true);
+    setActiveDriveFile(null);
+    setSelectedDriveFileIds([]);
+
+    void (async () => {
+      try {
+        const payload = await fetchDriveFiles(currentDriveFolderId, driveQuery || undefined);
+        const preferredFile = payload.files.find((file) => !file.is_folder) ?? payload.files[0] ?? null;
+        const detail = preferredFile ? await fetchDriveFile(preferredFile.id) : null;
+
+        if (!isDisposed) {
+          setDriveFiles(payload.files);
+          setActiveDriveFile(detail);
+          setDriveError(null);
+        }
+      } catch (requestError) {
+        if (!isDisposed) {
+          setDriveError(requestError instanceof Error ? requestError.message : "Unable to load Drive files.");
+        }
+      } finally {
+        if (!isDisposed) {
+          setDriveLoading(false);
+          setDriveDetailLoading(false);
+        }
+      }
+    })();
+
+    return () => {
+      isDisposed = true;
+    };
+  }, [activeService, currentDriveFolderId, driveQuery, grantedScopes, status]);
+
+  useEffect(() => {
+    let isDisposed = false;
+
+    if (status !== "authenticated") {
+      setGenericPanel(createEmptyGenericPanelState());
+      return () => {
+        isDisposed = true;
+      };
+    }
+
+    if (!activeGenericPanelService) {
+      return () => {
+        isDisposed = true;
+      };
+    }
+
+    const hasGenericPanelAccess = activeGenericPanelService === "tasks"
+      ? grantedScopes.includes(TASKS_SCOPE)
+      : activeGenericPanelService === "people"
+        ? grantedScopes.includes(CONTACTS_SCOPE) || grantedScopes.includes(CONTACTS_READ_SCOPE)
+      : activeGenericPanelService === "classroom"
+        ? grantedScopes.includes(CLASSROOM_COURSES_SCOPE)
+      : activeGenericPanelService === "chat"
+        ? grantedScopes.includes(CHAT_SPACES_SCOPE)
+      : genericPanelNeedsDriveScope(activeGenericPanelService)
+        ? grantedScopes.includes(DRIVE_FULL_SCOPE)
+        : false;
+
+    if (!hasGenericPanelAccess) {
+      setGenericPanel((current) => ({
+        ...createEmptyGenericPanelState(),
+        query: current.query,
+      }));
+      return () => {
+        isDisposed = true;
+      };
+    }
+
+    setGenericPanel((current) => ({
+      ...current,
+      loading: true,
+      detailLoading: true,
+      activeItem: null,
+      error: null,
+      selectedRowIds: [],
+    }));
+
+    void (async () => {
+      try {
+        const [config, listing] = await Promise.all([
+          fetchGenericPanelConfig(activeGenericPanelService),
+          fetchGenericPanelRows(activeGenericPanelService, {
+            collectionId: genericPanel.activeCollectionId,
+            query: genericPanel.query || undefined,
+          }),
+        ]);
+        const activeCollectionId = listing.active_collection_id ?? null;
+        const firstRow = listing.rows[0] ?? null;
+        const detailCollectionId = firstRow
+          ? genericPanelCollectionId(activeGenericPanelService, firstRow) ?? activeCollectionId
+          : null;
+        const detail = firstRow
+          ? await fetchGenericPanelDetail(activeGenericPanelService, firstRow.id, { collectionId: detailCollectionId })
+          : null;
+
+        if (!isDisposed) {
+          setGenericPanel((current) => ({
+            ...current,
+            config,
+            rows: listing.rows,
+            collections: listing.collections,
+            activeCollectionId,
+            activeItem: detail?.item ?? null,
+            loading: false,
+            detailLoading: false,
+            error: null,
+            selectedRowIds: [],
+          }));
+        }
+      } catch (requestError) {
+        if (!isDisposed) {
+          setGenericPanel((current) => ({
+            ...current,
+            loading: false,
+            detailLoading: false,
+            error: requestError instanceof Error ? requestError.message : `Unable to load ${activeGenericPanelService}.`,
+          }));
+        }
+      } finally {
+        if (!isDisposed) {
+          setGenericPanel((current) => ({
+            ...current,
+            loading: false,
+            detailLoading: false,
+          }));
+        }
+      }
+    })();
+
+    return () => {
+      isDisposed = true;
+    };
+  }, [activeGenericPanelService, genericPanel.activeCollectionId, genericPanel.query, grantedScopes, status]);
+
+  const pendingConfirmation = activeSession?.pending_confirmation ?? null;
+  const confirmationEditableFields = pendingConfirmation?.preview.editable_fields ?? [];
+  const isEditableConfirmation = confirmationEditableFields.length > 0;
+  const confirmationSupportsRecipients = confirmationEditableFields.includes("to");
+  const confirmationSupportsSubject = confirmationEditableFields.includes("subject");
+  const confirmationSupportsBody = confirmationEditableFields.includes("body");
+  const confirmationRecipients = splitRecipients(confirmationDraft.to);
+  const confirmationCanSubmit = !isEditableConfirmation || (
+    (!confirmationSupportsRecipients || confirmationRecipients.length > 0) &&
+    (!confirmationSupportsSubject || confirmationDraft.subject.trim().length > 0) &&
+    (!confirmationSupportsBody || confirmationDraft.body.trim().length > 0)
+  );
+
+  useEffect(() => {
+    setConfirmationDraft(buildConfirmationDraft(pendingConfirmation?.preview));
+    setDestructiveConfirmed(false);
+  }, [pendingConfirmation?.id]);
+
+  useEffect(() => {
+    setSessionTitleDraft(activeSession?.session.title ?? "");
+    setSessionRenameOpen(false);
+    setSessionDeleteConfirming(false);
+  }, [activeSession?.session.id, activeSession?.session.title]);
+
+  const query = new URLSearchParams(window.location.search);
+  const banner = query.get("auth_error")
+    ? "Google sign-in could not be completed. Please try again."
+    : query.get("login") === "success"
+      ? "Workspace access is now connected."
+      : "";
+  const authStatusLabel =
+    status === "loading" ? "Checking access" : status === "authenticated" ? "Connected" : "Ready for sign-in";
+  const oauthConfigured = health?.setup.oauth_configured ?? false;
+  const sessionSecretConfigured = health?.setup.session_secret_configured ?? false;
+  const explicitTokenKeyConfigured = health?.setup.explicit_token_key_configured ?? false;
+  const gwsAvailable = health?.gws.available ?? false;
+  const setupCards = [
+    {
+      label: "Identity provider",
+      detail: oauthConfigured
+        ? "Google sign-in is configured and ready for secure browser authentication."
+        : "Google sign-in is not available until the identity configuration is completed.",
+      state: oauthConfigured ? "Connected" : "Required",
+      tone: oauthConfigured ? "ready" : "pending",
+    },
+    {
+      label: "Session security",
+      detail: sessionSecretConfigured
+        ? "Authenticated sessions are protected with a non-default signing secret."
+        : "Session protection still requires a production signing secret.",
+      state: sessionSecretConfigured ? "Protected" : "Required",
+      tone: sessionSecretConfigured ? "ready" : "pending",
+    },
+    {
+      label: "Token protection",
+      detail: explicitTokenKeyConfigured
+        ? "Refresh tokens are encrypted at rest with an explicit AES-256-GCM key."
+        : "Refresh-token encryption is available, but an explicit application key is still recommended.",
+      state: explicitTokenKeyConfigured ? "Encrypted" : "Advisory",
+      tone: explicitTokenKeyConfigured ? "ready" : "advisory",
+    },
+    {
+      label: "Workspace engine",
+      detail: gwsAvailable
+        ? "The gws execution layer is connected and ready for Workspace API operations."
+        : "The gws execution layer is not connected yet.",
+      state: gwsAvailable ? "Connected" : "Pending",
+      tone: gwsAvailable ? "ready" : "pending",
+    },
+  ] as const;
+
+  const syncSessionSummary = (session: ChatSessionSummary) => {
+    setSessions((currentSessions) => {
+      const remaining = currentSessions.filter((item) => item.id !== session.id);
+      return [session, ...remaining];
+    });
+  };
+
+  const applyConfirmationResolution = (response: ResolveConfirmationResponse) => {
+    syncSessionSummary(response.session);
+    setActiveSession((currentSession) => {
+      if (!currentSession || currentSession.session.id !== response.session.id) {
+        return currentSession;
+      }
+
+      return {
+        session: response.session,
+        messages: [...currentSession.messages, response.assistant_message],
+        tool_calls: [...currentSession.tool_calls, ...response.tool_calls],
+        pending_confirmation: response.confirmation.status === "pending" ? response.confirmation : null,
+      };
+    });
+  };
+
+  const renameCurrentSession = async () => {
+    if (!activeSession) {
+      return;
+    }
+
+    const nextTitle = sessionTitleDraft.trim();
+    if (!nextTitle) {
+      return;
+    }
+
+    setSessionActionBusy("rename");
+    try {
+      const updatedSession = await renameSession(activeSession.session.id, nextTitle);
+      syncSessionSummary(updatedSession);
+      setActiveSession((currentSession) => {
+        if (!currentSession || currentSession.session.id !== updatedSession.id) {
+          return currentSession;
+        }
+
+        return {
+          ...currentSession,
+          session: updatedSession,
+        };
+      });
+      setSessionRenameOpen(false);
+      setChatError(null);
+    } catch (requestError) {
+      setChatError(requestError instanceof Error ? requestError.message : "Unable to rename the conversation.");
+    } finally {
+      setSessionActionBusy(null);
+    }
+  };
+
+  const deleteCurrentSession = async () => {
+    if (!activeSession) {
+      return;
+    }
+
+    const deletingSessionId = activeSession.session.id;
+    setSessionActionBusy("delete");
+    try {
+      await deleteSession(deletingSessionId);
+      const remainingSessions = sessions.filter((session) => session.id !== deletingSessionId);
+      setSessions(remainingSessions);
+      setSessionDeleteConfirming(false);
+      setChatError(null);
+
+      if (remainingSessions[0]) {
+        const nextDetail = await fetchSession(remainingSessions[0].id);
+        setActiveSession(nextDetail);
+      } else {
+        const session = await createSession("New conversation");
+        const detail = await fetchSession(session.id);
+        setSessions([session]);
+        setActiveSession(detail);
+      }
+    } catch (requestError) {
+      setChatError(requestError instanceof Error ? requestError.message : "Unable to delete the conversation.");
+    } finally {
+      setSessionActionBusy(null);
+    }
+  };
+
+  const openSession = async (sessionId: string) => {
+    setChatBootstrapping(true);
+    try {
+      const detail = await fetchSession(sessionId);
+      setActiveSession(detail);
+      setChatError(null);
+    } catch (requestError) {
+      setChatError(requestError instanceof Error ? requestError.message : "Unable to open the selected conversation.");
+    } finally {
+      setChatBootstrapping(false);
+    }
+  };
+
+  const startNewSession = async () => {
+    setChatBootstrapping(true);
+    try {
+      const session = await createSession("New conversation");
+      const detail = await fetchSession(session.id);
+      syncSessionSummary(session);
+      setActiveSession(detail);
+      setChatError(null);
+    } catch (requestError) {
+      setChatError(requestError instanceof Error ? requestError.message : "Unable to start a new conversation.");
+    } finally {
+      setChatBootstrapping(false);
+    }
+  };
+
+  const openThread = async (threadId: string) => {
+    setThreadLoading(true);
+    try {
+      const detail = await fetchGmailThread(threadId);
+      setActiveThread(detail);
+      setSelectedMessageId(null);
+      setThreadMetaExpanded(false);
+      setExpandedMessageIds(detail.messages.at(-1)?.id ? [detail.messages.at(-1)!.id] : []);
+      setGmailError(null);
+    } catch (requestError) {
+      setGmailError(requestError instanceof Error ? requestError.message : "Unable to open the selected Gmail thread.");
+    } finally {
+      setThreadLoading(false);
+    }
+  };
+
+  const openCalendarEvent = async (eventId: string, calendarId = "primary") => {
+    setCalendarDetailLoading(true);
+    try {
+      const detail = await fetchCalendarEvent(eventId, calendarId);
+      setActiveCalendarEvent(detail);
+      setCalendarError(null);
+    } catch (requestError) {
+      setCalendarError(requestError instanceof Error ? requestError.message : "Unable to open the selected Calendar event.");
+    } finally {
+      setCalendarDetailLoading(false);
+    }
+  };
+
+  const openDriveFile = async (file: DriveFileSummary) => {
+    if (file.is_folder) {
+      setDriveFolderTrail((currentTrail) => [...currentTrail, { id: file.id, name: file.name }]);
+      setActiveDriveFile(null);
+      setDriveQuery("");
+      setSelectedDriveFileIds([]);
+      return;
+    }
+
+    setDriveDetailLoading(true);
+    try {
+      const detail = await fetchDriveFile(file.id);
+      setActiveDriveFile(detail);
+      setDriveError(null);
+    } catch (requestError) {
+      setDriveError(requestError instanceof Error ? requestError.message : "Unable to open the selected Drive file.");
+    } finally {
+      setDriveDetailLoading(false);
+    }
+  };
+
+  const jumpToDriveFolder = (index: number) => {
+    setDriveFolderTrail((currentTrail) => currentTrail.slice(0, index + 1));
+    setActiveDriveFile(null);
+    setDriveQuery("");
+    setSelectedDriveFileIds([]);
+  };
+
+  const toggleDriveSelection = (fileId: string) => {
+    setSelectedDriveFileIds((currentIds) =>
+      currentIds.includes(fileId) ? currentIds.filter((id) => id !== fileId) : [...currentIds, fileId],
+    );
+  };
+
+  const openGenericPanelItem = async (item: GenericPanelRow) => {
+    if (!activeGenericPanelService) {
+      return;
+    }
+
+    const collectionId = genericPanelCollectionId(activeGenericPanelService, item);
+    if (activeGenericPanelService === "tasks" && !collectionId) {
+      setGenericPanel((current) => ({
+        ...current,
+        error: "This task is missing its task list identifier.",
+      }));
+      return;
+    }
+
+    setGenericPanel((current) => ({
+      ...current,
+      detailLoading: true,
+    }));
+    try {
+      const detail = await fetchGenericPanelDetail(activeGenericPanelService, item.id, { collectionId });
+      setGenericPanel((current) => ({
+        ...current,
+        activeItem: detail.item,
+        error: null,
+      }));
+    } catch (requestError) {
+      setGenericPanel((current) => ({
+        ...current,
+        error: requestError instanceof Error ? requestError.message : `Unable to open the selected ${genericPanelServiceSingular(activeGenericPanelService)}.`,
+      }));
+    } finally {
+      setGenericPanel((current) => ({
+        ...current,
+        detailLoading: false,
+      }));
+    }
+  };
+
+  const toggleGenericPanelSelection = (itemId: string) => {
+    setGenericPanel((current) => ({
+      ...current,
+      selectedRowIds: current.selectedRowIds.includes(itemId)
+        ? current.selectedRowIds.filter((id) => id !== itemId)
+        : [...current.selectedRowIds, itemId],
+    }));
+  };
+
+  const changeGenericPanelCollection = (nextCollectionId: string) => {
+    if (nextCollectionId === genericPanel.activeCollectionId) {
+      return;
+    }
+
+    setGenericPanel((current) => ({
+      ...current,
+      activeCollectionId: nextCollectionId,
+      activeItem: null,
+      selectedRowIds: [],
+    }));
+  };
+
+  const changeGmailMailbox = (labelId: string) => {
+    if (labelId === gmailLabelId) {
+      setGmailMailboxChooserOpen(false);
+      return;
+    }
+
+    setGmailPageHistory([]);
+    setGmailCurrentPageToken(null);
+    setGmailLoadingMore(false);
+    setGmailMailboxChooserOpen(false);
+    setGmailLabelId(labelId);
+  };
+
+  const goToNextGmailPage = () => {
+    if (!gmailNextPageToken || gmailLoadingMore || gmailLoading) {
+      return;
+    }
+
+    setGmailLoadingMore(true);
+    setGmailPageHistory((currentHistory) => [...currentHistory, gmailCurrentPageToken]);
+    setGmailCurrentPageToken(gmailNextPageToken);
+  };
+
+  const goToPreviousGmailPage = () => {
+    if (!gmailPageHistory.length || gmailLoadingMore || gmailLoading) {
+      return;
+    }
+
+    const previousPageToken = gmailPageHistory[gmailPageHistory.length - 1] ?? null;
+    setGmailLoadingMore(true);
+    setGmailPageHistory((currentHistory) => currentHistory.slice(0, -1));
+    setGmailCurrentPageToken(previousPageToken);
+  };
+
+  const toggleThreadSelection = (threadId: string) => {
+    setSelectedMessageId(null);
+    setSelectedThreadIds((currentIds) =>
+      currentIds.includes(threadId) ? currentIds.filter((id) => id !== threadId) : [...currentIds, threadId],
+    );
+  };
+
+  const selectMessageForChat = (messageId: string) => {
+    setSelectedThreadIds([]);
+    setSelectedMessageId((currentMessageId) => (currentMessageId === messageId ? null : messageId));
+  };
+
+  const toggleMessageExpanded = (messageId: string) => {
+    setExpandedMessageIds((currentExpandedIds) =>
+      currentExpandedIds.includes(messageId)
+        ? currentExpandedIds.filter((id) => id !== messageId)
+        : [...currentExpandedIds, messageId],
+    );
+  };
+
+  const buildViewContext = (): ViewContext | null => {
+    if (activeService === "calendar" && activeCalendarEvent) {
+      return {
+        active_service: "calendar",
+        selection: [buildCalendarEventSelectionItem(activeCalendarEvent)],
+      };
+    }
+
+    if (activeService === "drive") {
+      if (selectedDriveFileIds.length > 0) {
+        const selection = selectedDriveFileIds
+          .map((fileId) => {
+            const file = driveFiles.find((candidate) => candidate.id === fileId);
+            if (!file) {
+              return null;
+            }
+            return buildDriveFileSelectionItem(activeDriveFile?.id === fileId ? activeDriveFile : file);
+          })
+          .filter((item): item is Record<string, unknown> => item !== null);
+
+        if (selection.length > 0) {
+          return { active_service: "drive", selection };
+        }
+      }
+
+      if (activeDriveFile) {
+        return {
+          active_service: "drive",
+          selection: [buildDriveFileSelectionItem(activeDriveFile)],
+        };
+      }
+    }
+
+    if (activeGenericPanelService) {
+      if (genericPanel.selectedRowIds.length > 0) {
+        const selection = genericPanel.selectedRowIds
+          .map((itemId) => {
+            if (genericPanel.activeItem?.id === itemId) {
+              return buildGenericPanelSelectionItem(activeGenericPanelService, genericPanel.activeItem);
+            }
+
+            const item = genericPanel.rows.find((candidate) => candidate.id === itemId);
+            return item ? buildGenericPanelSelectionItem(activeGenericPanelService, item) : null;
+          })
+          .filter((item): item is Record<string, unknown> => item !== null);
+
+        if (selection.length > 0) {
+          return { active_service: activeGenericPanelService, selection };
+        }
+      }
+
+      if (genericPanel.activeItem) {
+        return {
+          active_service: activeGenericPanelService,
+          selection: [buildGenericPanelSelectionItem(activeGenericPanelService, genericPanel.activeItem)],
+        };
+      }
+    }
+
+    if (selectedMessageId && activeThread) {
+      const selectedMessage = activeThread.messages.find((message) => message.id === selectedMessageId);
+      if (selectedMessage) {
+        return {
+          active_service: "gmail",
+          selection: [buildMessageSelectionItem(activeThread, selectedMessage)],
+        };
+      }
+    }
+
+    if (selectedThreadIds.length > 0) {
+      const selection = selectedThreadIds
+        .map((threadId) => {
+          const thread = gmailThreads.find((candidate) => candidate.id === threadId);
+          if (!thread) {
+            return null;
+          }
+
+          return buildThreadSelectionItem(thread, activeThread?.id === threadId ? activeThread : undefined);
+        })
+        .filter((item): item is Record<string, unknown> => item !== null);
+
+      if (selection.length > 0) {
+        return { active_service: "gmail", selection };
+      }
+    }
+
+    return null;
+  };
+
+  const contextLabel = activeService === "calendar"
+    ? activeCalendarEvent
+      ? "Using the selected Calendar event as chat context."
+      : null
+    : activeService === "drive"
+      ? selectedDriveFileIds.length > 0
+        ? `Using ${selectedDriveFileIds.length} selected Drive item${selectedDriveFileIds.length === 1 ? "" : "s"} as chat context.`
+        : activeDriveFile
+          ? "Using the open Drive file as chat context."
+          : null
+    : activeGenericPanelService
+      ? genericPanel.selectedRowIds.length > 0
+        ? `Using ${genericPanel.selectedRowIds.length} selected ${genericPanelServiceSingular(activeGenericPanelService)}${genericPanel.selectedRowIds.length === 1 ? "" : "s"} as chat context.`
+        : genericPanel.activeItem
+          ? `Using the open ${genericPanelServiceSingular(activeGenericPanelService)} as chat context.`
+          : null
+    : selectedMessageId
+      ? "Using the selected Gmail message as chat context."
+      : selectedThreadIds.length > 0
+        ? `Using ${selectedThreadIds.length} selected Gmail thread${selectedThreadIds.length === 1 ? "" : "s"} as chat context.`
+        : null;
+  const currentGmailMailbox = GMAIL_MAILBOXES.find((mailbox) => mailbox.labelId === gmailLabelId) ?? GMAIL_MAILBOXES[0];
+  const currentGmailMailboxName = currentGmailMailbox.label;
+  const currentGmailMailboxNameLower = currentGmailMailbox.label.toLowerCase();
+  const gmailPageNumber = gmailPageHistory.length + 1;
+  const currentDriveFolderName = driveFolderTrail[driveFolderTrail.length - 1]?.name ?? "My Drive";
+  const activeServiceLabel = WORKSPACE_SERVICES.find((service) => service.id === activeService)?.label ?? "Workspace";
+  const genericPanelPrimaryColumn = genericPanel.config?.columns.find((column) => column.primary) ?? genericPanel.config?.columns[0] ?? null;
+  const genericPanelStatusColumn = genericPanel.config?.columns.find((column) => column.key === "status") ?? null;
+  const genericPanelSecondaryColumns = genericPanel.config?.columns.filter((column) => column.key !== genericPanelPrimaryColumn?.key) ?? [];
+  const genericPanelCurrentCollectionLabel = genericPanel.collections.find((collection) => collection.id === genericPanel.activeCollectionId)?.label
+    ?? activeServiceLabel;
+  const calendarRangeLabel = formatCalendarRangeLabel(calendarRange.start, calendarRange.end, calendarView);
+  const calendarDayGroups = groupCalendarEventsByDay(calendarEvents);
+  const hasGmailFullAccess = grantedScopes.includes(MAIL_GOOGLE_SCOPE);
+  const hasGmailAccess = hasGmailFullAccess || grantedScopes.includes(GMAIL_MODIFY_SCOPE);
+  const hasCalendarFullAccess = grantedScopes.includes(CALENDAR_SCOPE);
+  const hasCalendarAccess = hasCalendarFullAccess || grantedScopes.includes(CALENDAR_READ_SCOPE);
+  const hasDriveFileAccess = grantedScopes.includes(DRIVE_FILE_SCOPE);
+  const hasDriveFullAccess = grantedScopes.includes(DRIVE_FULL_SCOPE);
+  const hasPeopleAccess = grantedScopes.includes(CONTACTS_SCOPE) || grantedScopes.includes(CONTACTS_READ_SCOPE);
+  const hasClassroomAccess = grantedScopes.includes(CLASSROOM_COURSES_SCOPE);
+  const hasClassroomTeacherAccess = CLASSROOM_TEACHER_SCOPES.every((scope) => grantedScopes.includes(scope));
+  const missingClassroomTeacherScopes = CLASSROOM_TEACHER_SCOPES.filter((scope) => !grantedScopes.includes(scope));
+  const hasChatAccess = grantedScopes.includes(CHAT_SPACES_SCOPE);
+  const hasTasksAccess = grantedScopes.includes(TASKS_SCOPE);
+  const missingRecommendedScopes = recommendedScopes.filter((scope) => !isScopeGranted(scope, grantedScopes));
+  const fullWorkspaceScopeNotice = missingRecommendedScopes.length > 0
+    ? {
+        title: "Full Workspace CLI access is still limited",
+        detail: `This account is missing ${missingRecommendedScopes.length} recommended permission${missingRecommendedScopes.length === 1 ? "" : "s"} for the broader gws CLI surface. Current Gmail, Calendar, or Drive features may still work, but wider Workspace commands can fail until the missing access is granted.`,
+        buttonLabel: "Grant full Workspace CLI access",
+        scopes: missingRecommendedScopes,
+      }
+    : null;
+  const activeServiceScopeNotice = activeService === "gmail"
+    ? !hasGmailAccess
+      ? {
+          tone: "missing",
+          title: "Gmail access is missing",
+          detail: "Grant full Gmail access to browse mailbox threads here and keep the wider gws CLI Gmail command surface available.",
+          buttonLabel: "Grant Gmail access",
+          scopes: [MAIL_GOOGLE_SCOPE],
+        }
+      : !hasGmailFullAccess
+        ? {
+            tone: "advisory",
+            title: "Gmail access is limited",
+            detail: "Basic mailbox actions can still work, but the full gws CLI Gmail surface is more reliable with complete Gmail permission.",
+            buttonLabel: "Grant broader Gmail access",
+            scopes: [MAIL_GOOGLE_SCOPE],
+          }
+        : null
+    : activeService === "calendar"
+      ? !hasCalendarAccess
+        ? {
+            tone: "missing",
+            title: "Calendar access is missing",
+            detail: "Grant full Calendar access to load events in the panel and keep the wider gws CLI scheduling surface available.",
+            buttonLabel: "Grant Calendar access",
+            scopes: [CALENDAR_SCOPE],
+          }
+        : !hasCalendarFullAccess
+          ? {
+              tone: "advisory",
+              title: "Calendar access is limited",
+              detail: "Event browsing can still work, but the full gws CLI Calendar surface is more reliable with complete Calendar permission.",
+              buttonLabel: "Grant broader Calendar access",
+              scopes: [CALENDAR_SCOPE],
+            }
+          : null
+    : activeService === "drive"
+      ? !hasDriveFileAccess && !hasDriveFullAccess
+        ? {
+            tone: "missing",
+            title: "Drive access is missing",
+            detail: "Grant Drive access to browse files in the panel and use share, move, copy, or search actions from chat.",
+            buttonLabel: "Grant Drive access",
+            scopes: [DRIVE_FULL_SCOPE],
+          }
+        : !hasDriveFullAccess
+          ? {
+              tone: "advisory",
+              title: "Drive access is limited",
+              detail: "The current Drive scope can work for narrower file access, but broader share, move, copy, and cross-service Drive actions work more reliably with full Drive permission.",
+              buttonLabel: "Grant broader Drive access",
+              scopes: [DRIVE_FULL_SCOPE],
+            }
+          : null
+      : activeGenericPanelService === "tasks"
+        ? !hasTasksAccess
+          ? {
+              tone: "missing",
+              title: "Tasks access is missing",
+              detail: "Grant Google Tasks access to browse task lists in the panel and use task selections as chat context.",
+              buttonLabel: "Grant Tasks access",
+              scopes: [TASKS_SCOPE],
+            }
+          : null
+        : activeGenericPanelService === "people"
+          ? !hasPeopleAccess
+            ? {
+                tone: "missing",
+                title: "People access is missing",
+                detail: "Grant Contacts access to browse people in the panel and use those selections as chat context.",
+                buttonLabel: "Grant Contacts access",
+                scopes: [CONTACTS_SCOPE],
+              }
+            : null
+        : activeGenericPanelService === "classroom"
+          ? !hasClassroomAccess
+            ? {
+                tone: "missing",
+                title: "Classroom access is missing",
+                detail: "Grant Classroom access to browse courses in the panel and use those selections as chat context.",
+                buttonLabel: "Grant Classroom access",
+                scopes: [CLASSROOM_COURSES_SCOPE],
+              }
+            : null
+        : activeGenericPanelService === "chat"
+          ? !hasChatAccess
+            ? {
+                tone: "missing",
+                title: "Chat access is missing",
+                detail: "Grant Chat spaces access to browse spaces in the panel and use those selections as chat context.",
+                buttonLabel: "Grant Chat access",
+                scopes: [CHAT_SPACES_SCOPE],
+              }
+            : null
+        : activeGenericPanelService && genericPanelNeedsDriveScope(activeGenericPanelService) && !hasDriveFullAccess
+          ? {
+              tone: "missing",
+              title: `${activeServiceLabel} access is missing`,
+              detail: `Grant Drive access to browse ${activeServiceLabel.toLowerCase()} files in the panel and use those selections as chat context.`,
+              buttonLabel: "Grant Drive access",
+              scopes: [DRIVE_FULL_SCOPE],
+            }
+          : null;
+
+  const workspaceColumnsStyle: CSSProperties = {
+    "--conversation-column-width": conversationsCollapsed ? "68px" : "248px",
+    "--service-column-width": `${servicePaneWidth}px`,
+  } as CSSProperties;
+  const serviceGridStyle: CSSProperties = {
+    "--gmail-list-column-width": activeService === "gmail" ? (gmailListCollapsed ? "68px" : "280px") : activeService === "drive" ? "320px" : "320px",
+  } as CSSProperties;
+
+  const requestServiceScopeUpgrade = async (scopes: string[]) => {
+    setScopeUpgradeBusy(true);
+    setChatError(null);
+    try {
+      await startScopeUpgrade(scopes);
+    } catch (requestError) {
+      setChatError(requestError instanceof Error ? requestError.message : "Unable to start the Google access upgrade.");
+      setScopeUpgradeBusy(false);
+    }
+  };
+
+  const sendMessage = async (text: string) => {
+    if (!activeSession || !text.trim() || pendingConfirmation) {
+      return;
+    }
+
+    setChatBusy(true);
+    setChatError(null);
+
+    try {
+      const response = await postSessionMessage(activeSession.session.id, text.trim(), buildViewContext());
+      syncSessionSummary(response.session);
+      setActiveSession((currentSession) => {
+        if (!currentSession || currentSession.session.id !== response.session.id) {
+          return currentSession;
+        }
+
+        return {
+          session: response.session,
+          messages: [...currentSession.messages, response.user_message, response.assistant_message],
+          tool_calls: [...currentSession.tool_calls, ...response.tool_calls],
+          pending_confirmation: response.pending_confirmation ?? currentSession.pending_confirmation ?? null,
+        };
+      });
+      setDraft("");
+    } catch (requestError) {
+      setChatError(requestError instanceof Error ? requestError.message : "Unable to send the message.");
+    } finally {
+      setChatBusy(false);
+    }
+  };
+
+  const pendingConfirmationPanel = pendingConfirmation ? (
+    <aside className="confirmation-drawer inline-confirmation-drawer">
+      <div className="confirmation-header">
+        <div>
+          <p className="eyebrow">Awaiting approval</p>
+          <h3>{pendingConfirmation.preview.summary}</h3>
+        </div>
+        <span className={`confirmation-risk ${pendingConfirmation.risk_class}`}>
+          {pendingConfirmation.risk_class}
+        </span>
+      </div>
+
+      {isEditableConfirmation ? (
+        <div className="confirmation-form-grid">
+          {confirmationSupportsRecipients && (pendingConfirmation.preview.recipient_options?.length ?? 0) > 0 ? (
+            <label className="confirmation-field full-width">
+              <span>Matches</span>
+              <div className="confirmation-option-list">
+                {(pendingConfirmation.preview.recipient_options ?? []).map((option) => (
+                  <button
+                    className={`confirmation-option ${confirmationDraft.to === option.email ? "active" : ""}`}
+                    disabled={Boolean(confirmationBusy)}
+                    key={option.email}
+                    onClick={() =>
+                      setConfirmationDraft((currentDraft) => ({ ...currentDraft, to: option.email }))
+                    }
+                    type="button"
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+            </label>
+          ) : null}
+          {confirmationSupportsRecipients ? (
+            <label className="confirmation-field">
+              <span>To</span>
+              <input
+                className="confirmation-input"
+                disabled={Boolean(confirmationBusy)}
+                onChange={(event) =>
+                  setConfirmationDraft((currentDraft) => ({ ...currentDraft, to: event.target.value }))
+                }
+                placeholder={
+                  (pendingConfirmation.preview.recipient_options?.length ?? 0) > 0
+                    ? "Choose a match above or enter an email"
+                    : undefined
+                }
+                value={confirmationDraft.to}
+              />
+            </label>
+          ) : null}
+          {confirmationSupportsSubject ? (
+            <label className="confirmation-field">
+              <span>Subject</span>
+              <input
+                className="confirmation-input"
+                disabled={Boolean(confirmationBusy)}
+                onChange={(event) =>
+                  setConfirmationDraft((currentDraft) => ({ ...currentDraft, subject: event.target.value }))
+                }
+                value={confirmationDraft.subject}
+              />
+            </label>
+          ) : null}
+          {confirmationSupportsBody ? (
+            <label className="confirmation-field full-width">
+              <span>Body</span>
+              <textarea
+                className="confirmation-textarea"
+                disabled={Boolean(confirmationBusy)}
+                onChange={(event) =>
+                  setConfirmationDraft((currentDraft) => ({ ...currentDraft, body: event.target.value }))
+                }
+                value={confirmationDraft.body}
+              />
+            </label>
+          ) : null}
+        </div>
+      ) : (
+        <p className="muted-copy">Review the command below before deciding whether to execute it.</p>
+      )}
+
+      <details className="raw-command">
+        <summary>Raw command</summary>
+        <pre>{pendingConfirmation.argv.join(" ")}</pre>
+      </details>
+
+      {pendingConfirmation.risk_class === "destructive" ? (
+        <label className="destructive-check">
+          <input
+            checked={destructiveConfirmed}
+            disabled={Boolean(confirmationBusy)}
+            onChange={(event) => setDestructiveConfirmed(event.target.checked)}
+            type="checkbox"
+          />
+          <span>I understand this will move the selected Gmail thread to trash.</span>
+        </label>
+      ) : null}
+
+      <div className="confirmation-actions">
+        <button
+          className="secondary-button"
+          disabled={Boolean(confirmationBusy)}
+          onClick={() => void resolvePendingConfirmation("cancel")}
+          type="button"
+        >
+          {confirmationBusy === "cancel" ? "Cancelling..." : "Cancel"}
+        </button>
+        {(pendingConfirmation.preview.editable_fields?.length ?? 0) > 0 ? (
+          <button
+            className="secondary-button"
+            disabled={Boolean(confirmationBusy) || !confirmationCanSubmit}
+            onClick={() => void resolvePendingConfirmation("edit")}
+            type="button"
+          >
+            {confirmationBusy === "edit" ? "Applying edits..." : "Edit and approve"}
+          </button>
+        ) : null}
+        <button
+          className="primary-button"
+          disabled={
+            Boolean(confirmationBusy) ||
+            !confirmationCanSubmit ||
+            (pendingConfirmation.risk_class === "destructive" && !destructiveConfirmed)
+          }
+          onClick={() => void resolvePendingConfirmation("approve")}
+          type="button"
+        >
+          {confirmationBusy === "approve" ? "Approving..." : "Approve"}
+        </button>
+      </div>
+    </aside>
+  ) : null;
+
+  const resolvePendingConfirmation = async (action: ConfirmationAction) => {
+    if (!pendingConfirmation) {
+      return;
+    }
+
+    setConfirmationBusy(action);
+    setChatError(null);
+    try {
+      if (action === "approve") {
+        const response = isEditableConfirmation
+          ? await editConfirmation(
+            pendingConfirmation.id,
+            editableConfirmationPayload(confirmationDraft, confirmationEditableFields),
+          )
+          : await approveConfirmation(pendingConfirmation.id);
+        applyConfirmationResolution(response);
+      }
+
+      if (action === "edit") {
+        const response = await editConfirmation(
+          pendingConfirmation.id,
+          editableConfirmationPayload(confirmationDraft, confirmationEditableFields),
+        );
+        applyConfirmationResolution(response);
+      }
+
+      if (action === "cancel") {
+        const response = await cancelConfirmation(pendingConfirmation.id);
+        applyConfirmationResolution(response);
+      }
+    } catch (requestError) {
+      setChatError(requestError instanceof Error ? requestError.message : "Unable to resolve the pending confirmation.");
+    } finally {
+      setConfirmationBusy(null);
+    }
+  };
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    await sendMessage(draft);
+  };
+
+  const handleComposerKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) {
+      return;
+    }
+
+    event.preventDefault();
+    if (chatBusy || !draft.trim()) {
+      return;
+    }
+
+    void sendMessage(draft);
+  };
+
+  const loadMoreSessions = async () => {
+    if (status !== "authenticated" || sessionsLoadingMore || !sessionsHasMore) {
+      return;
+    }
+
+    setSessionsLoadingMore(true);
+    try {
+      const nextPage = await fetchSessions(SESSION_PAGE_SIZE, sessions.length);
+      setSessions((currentSessions) => mergeSessionPages(currentSessions, nextPage));
+      setSessionsHasMore(nextPage.length === SESSION_PAGE_SIZE);
+    } catch (requestError) {
+      setChatError(
+        requestError instanceof Error ? requestError.message : "Unable to load older conversations.",
+      );
+    } finally {
+      setSessionsLoadingMore(false);
+    }
+  };
+
+  const handleSessionListScroll = (event: UIEvent<HTMLDivElement>) => {
+    const element = event.currentTarget;
+    if (element.scrollTop + element.clientHeight >= element.scrollHeight - 96) {
+      void loadMoreSessions();
+    }
+  };
+
+  const toolCallsForMessage = (message: StoredMessage): ToolCallRecord[] => {
+    return activeSession?.tool_calls.filter((toolCall) => toolCall.message_id === message.id) ?? [];
+  };
+
+  if (status === "authenticated" && user) {
+    return (
+      <div className="page-shell workspace-page-shell">
+        <div className="page-grid" />
+        <main className="workspace-layout">
+          <section className="workspace-frame">
+            <header className="workspace-topbar">
+              <div className="workspace-brand">
+                <img
+                  alt="Indraprastha Institute of Information Technology Delhi"
+                  className="brand-logo workspace-brand-logo"
+                  src="/iiitd-logo.png"
+                />
+                <div>
+                  <p className="eyebrow">IIIT Delhi Research Platform</p>
+                  <h2>Workspace Chat Companion</h2>
+                </div>
+              </div>
+              <div className="workspace-topbar-actions workspace-identity">
+                {user.picture_url ? (
+                  <img alt={user.name ?? user.email} className="user-avatar workspace-avatar" src={user.picture_url} />
+                ) : (
+                  <div className="user-avatar placeholder workspace-avatar">{(user.name ?? user.email).slice(0, 1)}</div>
+                )}
+                <p className="workspace-email">{user.email}</p>
+                <button className="secondary-button" onClick={() => void signOut()} type="button">
+                  Sign out
+                </button>
+              </div>
+            </header>
+
+            {error ? <div className="error-banner">{error}</div> : null}
+            {healthError ? <div className="error-banner">{healthError}</div> : null}
+            {chatError ? <div className="error-banner">{chatError}</div> : null}
+            {driveError ? <div className="error-banner">{driveError}</div> : null}
+            {gmailError ? <div className="error-banner">{gmailError}</div> : null}
+            {calendarError ? <div className="error-banner">{calendarError}</div> : null}
+            {genericPanel.error ? <div className="error-banner">{genericPanel.error}</div> : null}
+            {!gwsAvailable ? (
+              <div className="info-banner">
+                Workspace identity is connected, but the automation engine is not yet attached.
+              </div>
+            ) : null}
+            {fullWorkspaceScopeNotice ? (
+              <div className="info-banner scope-upgrade-banner advisory">
+                <div className="scope-upgrade-copy">
+                  <strong>{fullWorkspaceScopeNotice.title}</strong>
+                  <p className="panel-copy">{fullWorkspaceScopeNotice.detail}</p>
+                </div>
+                <div className="scope-upgrade-actions">
+                  <button
+                    className="primary-button compact-button"
+                    disabled={scopeUpgradeBusy}
+                    onClick={() => void requestServiceScopeUpgrade(fullWorkspaceScopeNotice.scopes)}
+                    type="button"
+                  >
+                    {scopeUpgradeBusy ? "Redirecting..." : fullWorkspaceScopeNotice.buttonLabel}
+                  </button>
+                </div>
+              </div>
+            ) : null}
+            {activeServiceScopeNotice ? (
+              <div className={`info-banner scope-upgrade-banner ${activeServiceScopeNotice.tone === "advisory" ? "advisory" : "missing"}`}>
+                <div className="scope-upgrade-copy">
+                  <strong>{activeServiceScopeNotice.title}</strong>
+                  <p className="panel-copy">{activeServiceScopeNotice.detail}</p>
+                </div>
+                <div className="scope-upgrade-actions">
+                  <button
+                    className="primary-button compact-button"
+                    disabled={scopeUpgradeBusy}
+                    onClick={() => void requestServiceScopeUpgrade(activeServiceScopeNotice.scopes)}
+                    type="button"
+                  >
+                    {scopeUpgradeBusy ? "Redirecting..." : activeServiceScopeNotice.buttonLabel}
+                  </button>
+                </div>
+              </div>
+            ) : null}
+            {activeGenericPanelService === "classroom" && hasClassroomAccess && !hasClassroomTeacherAccess ? (
+              <div className="info-banner scope-upgrade-banner advisory">
+                <div className="scope-upgrade-copy">
+                  <strong>Teaching a course?</strong>
+                  <p className="panel-copy">
+                    Grant teacher-level Classroom access to view student rosters, grade submissions, and manage student-facing coursework. Student features keep working without this.
+                  </p>
+                </div>
+                <div className="scope-upgrade-actions">
+                  <button
+                    className="primary-button compact-button"
+                    disabled={scopeUpgradeBusy}
+                    onClick={() => void requestServiceScopeUpgrade(missingClassroomTeacherScopes)}
+                    type="button"
+                  >
+                    {scopeUpgradeBusy ? "Redirecting..." : "Grant teacher access"}
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
+            <div className="workspace-columns" ref={workspaceColumnsRef} style={workspaceColumnsStyle}>
+              <aside className={`workspace-conversations panel-surface ${conversationsCollapsed ? "collapsed" : ""}`}>
+                <div className={`conversation-rail-toolbar ${conversationsCollapsed ? "collapsed" : ""}`}>
+                  <button
+                    aria-label={conversationsCollapsed ? "Expand conversations" : "Collapse conversations"}
+                    className="icon-button menu-toggle workspace-menu-toggle"
+                    onClick={() => setConversationsCollapsed((currentValue) => !currentValue)}
+                    type="button"
+                  >
+                    <span />
+                    <span />
+                    <span />
+                  </button>
+                  {!conversationsCollapsed ? (
+                    <button className="secondary-button compact-button" onClick={() => void startNewSession()} type="button">
+                      New
+                    </button>
+                  ) : null}
+                </div>
+
+                {!conversationsCollapsed ? <p className="eyebrow conversation-rail-label">Conversations</p> : null}
+
+                {!conversationsCollapsed ? (
+                  <div className="session-list conversation-rail" onScroll={handleSessionListScroll}>
+                    {sessions.map((session) => (
+                      <button
+                        className={`session-row ${activeSession?.session.id === session.id ? "active" : ""}`}
+                        key={session.id}
+                        onClick={() => void openSession(session.id)}
+                        type="button"
+                      >
+                        <span className="session-row-title">{session.title || "Untitled conversation"}</span>
+                        <span className="session-row-meta">Updated {formatSessionTimestamp(session.updated_at)}</span>
+                      </button>
+                    ))}
+
+                    {sessionsLoadingMore ? <p className="session-list-note">Loading older conversations...</p> : null}
+                    {!sessionsHasMore && sessions.length ? (
+                      <p className="session-list-note">You are looking at the oldest saved conversations available.</p>
+                    ) : null}
+                  </div>
+                ) : null}
+              </aside>
+
+              <section className="workspace-chat-panel panel-surface">
+                <div className="chat-shell workspace-chat-shell">
+                  <div className="chat-toolbar">
+                    <div className="chat-toolbar-title">
+                      {sessionRenameOpen ? (
+                        <input
+                          className="session-title-input"
+                          disabled={sessionActionBusy === "rename"}
+                          onChange={(event) => setSessionTitleDraft(event.target.value)}
+                          value={sessionTitleDraft}
+                        />
+                      ) : (
+                        <h3>{activeSession?.session.title ?? "Conversation"}</h3>
+                      )}
+                    </div>
+                    <div className="chat-toolbar-actions">
+                      {sessionRenameOpen ? (
+                        <>
+                          <button
+                            className="secondary-button compact-button"
+                            disabled={Boolean(sessionActionBusy)}
+                            onClick={() => {
+                              setSessionRenameOpen(false);
+                              setSessionTitleDraft(activeSession?.session.title ?? "");
+                            }}
+                            type="button"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            className="primary-button compact-button"
+                            disabled={sessionActionBusy === "rename" || !sessionTitleDraft.trim()}
+                            onClick={() => void renameCurrentSession()}
+                            type="button"
+                          >
+                            {sessionActionBusy === "rename" ? "Saving..." : "Save"}
+                          </button>
+                        </>
+                      ) : activeSession ? (
+                        <>
+                          <button
+                            className="secondary-button compact-button"
+                            disabled={Boolean(sessionActionBusy)}
+                            onClick={() => setSessionRenameOpen(true)}
+                            type="button"
+                          >
+                            Rename
+                          </button>
+                          {sessionDeleteConfirming ? (
+                            <>
+                              <button
+                                className="secondary-button compact-button"
+                                disabled={Boolean(sessionActionBusy)}
+                                onClick={() => setSessionDeleteConfirming(false)}
+                                type="button"
+                              >
+                                Keep
+                              </button>
+                              <button
+                                className="secondary-button compact-button danger-button"
+                                disabled={sessionActionBusy === "delete"}
+                                onClick={() => void deleteCurrentSession()}
+                                type="button"
+                              >
+                                {sessionActionBusy === "delete" ? "Deleting..." : "Delete"}
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              className="secondary-button compact-button danger-button"
+                              disabled={Boolean(sessionActionBusy)}
+                              onClick={() => setSessionDeleteConfirming(true)}
+                              type="button"
+                            >
+                              Delete
+                            </button>
+                          )}
+                        </>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  <div className="workspace-chat-content">
+                    {contextLabel ? <div className="info-banner chat-context-banner">{contextLabel}</div> : null}
+
+                    {chatBootstrapping && !activeSession ? (
+                      <div className="loading-state">
+                        <div className="loading-line" />
+                        <div className="loading-line short" />
+                        <div className="loading-line" />
+                      </div>
+                    ) : null}
+
+                    {activeSession ? (
+                      <>
+                      <div className="transcript workspace-transcript">
+                        {activeSession.messages.length ? (
+                          <>
+                            {activeSession.messages.map((message, messageIndex) => {
+                              const toolCalls = toolCallsForMessage(message);
+                              const metadata = parseMessageMetadata(message.metadata_json);
+                              const promptOptions = metadata?.prompt_options?.options ?? [];
+                              const isLastAssistant =
+                                message.role === "assistant" &&
+                                messageIndex === activeSession.messages.length - 1;
+                              return (
+                                <article className={`message-card ${message.role === "user" ? "user" : "assistant"}`} key={message.id}>
+                                  <span className="message-role">{message.role === "user" ? "You" : "Assistant"}</span>
+                                  <p className="message-body">{message.content}</p>
+                                  {isLastAssistant && promptOptions.length > 0 && !pendingConfirmation ? (
+                                    <div className="prompt-option-chips">
+                                      {promptOptions.map((option) => (
+                                        <button
+                                          className="prompt-option-chip"
+                                          disabled={chatBusy}
+                                          key={option.value}
+                                          onClick={() => void sendMessage(option.value)}
+                                          type="button"
+                                        >
+                                          {option.label}
+                                        </button>
+                                      ))}
+                                    </div>
+                                  ) : null}
+                                  {toolCalls.length ? (
+                                    <p className="tool-note">Workspace reads executed: {toolCalls.length}</p>
+                                  ) : null}
+                                </article>
+                              );
+                            })}
+                            {pendingConfirmationPanel ? <div className="transcript-confirmation">{pendingConfirmationPanel}</div> : null}
+                          </>
+                        ) : (
+                          <div className="chat-empty">
+                            <h3>Try one of these</h3>
+                            <div className="starter-grid">
+                              {starterPrompts.map((prompt) => (
+                                <button
+                                  className="starter-button"
+                                  key={prompt}
+                                  onClick={() => void sendMessage(prompt)}
+                                  type="button"
+                                >
+                                  {prompt}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      {!pendingConfirmation ? (
+                        <form className="composer-form" onSubmit={handleSubmit}>
+                          <textarea
+                            className="composer-textarea"
+                            disabled={chatBusy}
+                            onChange={(event) => setDraft(event.target.value)}
+                            onKeyDown={handleComposerKeyDown}
+                            placeholder="Ask for Gmail or Calendar reads, or prepare a change that must be approved before execution..."
+                            value={draft}
+                          />
+                          <div className="composer-actions">
+                            <button
+                              className="primary-button"
+                              disabled={chatBusy || !draft.trim()}
+                              type="submit"
+                            >
+                              {chatBusy ? "Working..." : "Send"}
+                            </button>
+                          </div>
+                        </form>
+                      ) : null}
+                      </>
+                    ) : null}
+                  </div>
+                </div>
+              </section>
+
+              <div
+                aria-label="Resize workspace service"
+                className="workspace-splitter"
+                onMouseDown={(event) => {
+                  event.preventDefault();
+                  setServiceResizeState({ startX: event.clientX, startWidth: servicePaneWidth });
+                }}
+                role="separator"
+              />
+
+              <section className="workspace-service panel-surface">
+                <div className="workspace-pane-header service-pane-header">
+                  <div>
+                    <p className="eyebrow">Workspace service</p>
+                    <h3>{activeServiceLabel}</h3>
+                  </div>
+                  <select
+                    className="service-switcher"
+                    onChange={(event) => setActiveService(event.target.value as WorkspaceService)}
+                    value={activeService}
+                  >
+                    {WORKSPACE_SERVICES.map((service) => (
+                      <option key={service.id} value={service.id}>
+                        {service.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="service-grid" style={serviceGridStyle}>
+                  {activeService === "gmail" ? (
+                    <>
+                  <section className={`service-subpanel gmail-panel ${gmailListCollapsed ? "collapsed" : ""}`}>
+                    <div className={`gmail-panel-header-stack ${gmailListCollapsed ? "collapsed" : ""}`}>
+                      <div className={`gmail-panel-toolbar ${gmailListCollapsed ? "collapsed" : ""}`}>
+                        <button
+                          aria-label={gmailListCollapsed ? "Expand Gmail conversation list" : "Collapse Gmail conversation list"}
+                          className="icon-button menu-toggle workspace-menu-toggle"
+                          onClick={() => setGmailListCollapsed((currentValue) => !currentValue)}
+                          type="button"
+                        >
+                          <span />
+                          <span />
+                          <span />
+                        </button>
+                        {!gmailListCollapsed ? (
+                          <>
+                            <div className="gmail-panel-heading">
+                              <p className="eyebrow">Conversation list</p>
+                              <div className="gmail-panel-controls">
+                                <h3>{currentGmailMailboxName}</h3>
+                                <span className="gmail-page-chip">Page {gmailPageNumber}</span>
+                              </div>
+                            </div>
+                            <span className="status-chip">
+                              {selectedThreadIds.length > 0
+                                ? `${selectedThreadIds.length} selected`
+                                : activeThread
+                                  ? "1 open"
+                                  : currentGmailMailboxName}
+                            </span>
+                          </>
+                        ) : null}
+                      </div>
+
+                      {!gmailListCollapsed ? (
+                        <>
+                          <div className="gmail-mailbox-toggle-row">
+                            <span className="gmail-mailbox-current">Mailbox: {currentGmailMailboxName}</span>
+                            <button
+                              aria-expanded={gmailMailboxChooserOpen}
+                              className="gmail-inline-toggle"
+                              disabled={gmailLoading || gmailLoadingMore}
+                              onClick={() => setGmailMailboxChooserOpen((currentValue) => !currentValue)}
+                              type="button"
+                            >
+                              {gmailMailboxChooserOpen ? "Hide folders" : "Choose folder"}
+                            </button>
+                          </div>
+
+                          {gmailMailboxChooserOpen ? (
+                            <div className="gmail-mailbox-bar-shell">
+                              <div className="gmail-mailbox-bar" aria-label="Choose Gmail mailbox">
+                                {GMAIL_MAILBOXES.map((mailbox) => (
+                                  <button
+                                    className={`gmail-mailbox-pill ${mailbox.labelId === gmailLabelId ? "active" : ""}`}
+                                    disabled={gmailLoading || gmailLoadingMore}
+                                    key={`${mailbox.labelId || "all"}-${mailbox.label}`}
+                                    onClick={() => changeGmailMailbox(mailbox.labelId)}
+                                    type="button"
+                                  >
+                                    {mailbox.label}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          ) : null}
+                        </>
+                      ) : null}
+                    </div>
+
+                    {!gmailListCollapsed ? (
+                      <>
+
+                        {gmailLoading && !gmailThreads.length ? (
+                          <div className="loading-state">
+                            <div className="loading-line" />
+                            <div className="loading-line short" />
+                            <div className="loading-line" />
+                          </div>
+                        ) : !gmailThreads.length ? (
+                          <div className="chat-empty workspace-empty-state compact-empty-state">
+                            <h3>No threads in {currentGmailMailboxName}</h3>
+                            <p className="panel-copy">Switch mailboxes here to browse Inbox, Sent, Drafts, and other Gmail folders.</p>
+                          </div>
+                        ) : (
+                          <div className="gmail-thread-list conversation-rail">
+                            {gmailThreads.map((thread) => (
+                              <div
+                                className={`gmail-thread-row ${activeThread?.id === thread.id ? "active" : ""} ${selectedThreadIds.includes(thread.id) ? "selected" : ""}`}
+                                key={thread.id}
+                              >
+                                <input
+                                  checked={selectedThreadIds.includes(thread.id)}
+                                  className="thread-checkbox"
+                                  onChange={() => toggleThreadSelection(thread.id)}
+                                  type="checkbox"
+                                />
+                                <button className="gmail-thread-button" onClick={() => void openThread(thread.id)} type="button">
+                                  <div className="gmail-thread-header-row">
+                                    <span className="gmail-thread-sender">{thread.sender}</span>
+                                    <span className="gmail-thread-date">{formatGmailTimestamp(thread.date, "list")}</span>
+                                  </div>
+                                  <div className="gmail-thread-subject-row">
+                                    <strong>{thread.subject}</strong>
+                                    {thread.unread ? <span className="scope-pill gmail-thread-pill">Unread</span> : null}
+                                  </div>
+                                  <p className="gmail-thread-snippet">{thread.snippet}</p>
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        <div className="gmail-pagination-bar">
+                          <p className="gmail-pagination-copy">
+                            Scroll through up to {GMAIL_PAGE_SIZE} {currentGmailMailboxNameLower} threads on this page.
+                          </p>
+                          <div className="gmail-pagination-actions">
+                            <button
+                              className="secondary-button compact-button gmail-page-button"
+                              disabled={!gmailPageHistory.length || gmailLoadingMore || gmailLoading}
+                              onClick={goToPreviousGmailPage}
+                              type="button"
+                            >
+                              Previous page
+                            </button>
+                            <button
+                              className="secondary-button compact-button gmail-page-button"
+                              disabled={!gmailNextPageToken || gmailLoadingMore || gmailLoading}
+                              onClick={goToNextGmailPage}
+                              type="button"
+                            >
+                              {gmailLoadingMore ? `Loading ${currentGmailMailboxNameLower}...` : "Next page"}
+                            </button>
+                          </div>
+                        </div>
+                      </>
+                    ) : null}
+                  </section>
+
+                  <section className="service-subpanel workspace-reader">
+                    <div className="workspace-pane-header">
+                      <div>
+                        <p className="eyebrow">Email viewer</p>
+                        <h3>{activeThread?.subject ?? "Select a Gmail thread"}</h3>
+                      </div>
+                      <span className="status-chip">
+                        {selectedMessageId
+                          ? "Message in chat"
+                          : expandedMessageIds.length > 0
+                            ? `${expandedMessageIds.length} expanded`
+                            : "Thread focus"}
+                      </span>
+                    </div>
+
+                    {threadLoading && !activeThread ? (
+                      <div className="loading-state">
+                        <div className="loading-line" />
+                        <div className="loading-line short" />
+                        <div className="loading-line" />
+                      </div>
+                    ) : activeThread ? (
+                      <div className="reader-scroll-shell">
+                        <div className="reader-thread-meta">
+                          <div className="reader-thread-summary">
+                            <div className="reader-thread-summary-copy">
+                              <p>{activeThread.message_count} messages</p>
+                              <p>{activeThread.participants.length} participants</p>
+                            </div>
+                            <button className="thread-meta-toggle" onClick={() => setThreadMetaExpanded((currentValue) => !currentValue)} type="button">
+                              <span>{threadMetaExpanded ? "Hide recipients" : "Show recipients"}</span>
+                              <span className={`thread-meta-chevron ${threadMetaExpanded ? "expanded" : ""}`} />
+                            </button>
+                          </div>
+                          {threadMetaExpanded ? (
+                            <div className="reader-thread-participants">
+                              {activeThread.participants.map((participant) => (
+                                <span className="reader-thread-participant" key={participant}>
+                                  {participant}
+                                </span>
+                              ))}
+                            </div>
+                          ) : null}
+                        </div>
+                        <div className="reader-message-list compact-selector-list">
+                          {activeThread.messages.map((message) => (
+                            <div className="reader-message-item" key={message.id}>
+                              <button
+                                className={`reader-message-chip ${expandedMessageIds.includes(message.id) ? "expanded" : ""} ${selectedMessageId === message.id ? "selected" : ""}`}
+                                onClick={() => toggleMessageExpanded(message.id)}
+                                type="button"
+                              >
+                                <div className="reader-message-chip-topline">
+                                  <strong>{message.sender}</strong>
+                                  <span>{formatGmailTimestamp(message.date, "list")}</span>
+                                </div>
+                                <p className="reader-message-chip-subject">{message.subject ?? activeThread.subject}</p>
+                              </button>
+                              {expandedMessageIds.includes(message.id) ? (
+                                <article className="reader-message-focus inline-message-focus">
+                                  <div className="reader-message-header focus-header">
+                                    <div className="reader-focus-copy">
+                                      <strong>{message.sender}</strong>
+                                      <p className="reader-message-subject">{message.subject ?? activeThread.subject}</p>
+                                      <p className="reader-message-routing">
+                                        {message.to ? `To ${message.to}` : activeThread.participants.join(" • ")}
+                                      </p>
+                                    </div>
+                                    <div className="reader-message-actions focus-actions">
+                                      <span>{formatGmailTimestamp(message.date, "detail")}</span>
+                                      {message.html_body && /<img\b/i.test(message.html_body) ? (
+                                        <span className="scope-pill">Images included</span>
+                                      ) : null}
+                                      <button
+                                        className="secondary-button reader-select-button"
+                                        onClick={() => selectMessageForChat(message.id)}
+                                        type="button"
+                                      >
+                                        {selectedMessageId === message.id ? "Message in chat" : "Use in chat"}
+                                      </button>
+                                    </div>
+                                  </div>
+                                  {message.html_body ? (
+                                    <div
+                                      className="reader-message-html"
+                                      dangerouslySetInnerHTML={{ __html: sanitizeEmailHtml(message.html_body) }}
+                                    />
+                                  ) : (
+                                    <p className="reader-message-body">{message.body || message.snippet || "No readable body available."}</p>
+                                  )}
+                                </article>
+                              ) : null}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="chat-empty workspace-empty-state">
+                        <h3>Select a thread</h3>
+                        <p className="panel-copy">
+                          Open a Gmail thread to preview it here with formatting, then ask the assistant to act on the open thread or on checked threads.
+                        </p>
+                      </div>
+                    )}
+                  </section>
+                    </>
+                  ) : activeService === "calendar" ? (
+                    <>
+                      <section className="service-subpanel calendar-panel">
+                        <div className="calendar-panel-header">
+                          <div>
+                            <p className="eyebrow">Calendar view</p>
+                            <div className="calendar-panel-controls">
+                              <h3>{calendarRangeLabel}</h3>
+                              <span className="gmail-page-chip">{calendarView === "agenda" ? "Agenda" : "Week"}</span>
+                            </div>
+                          </div>
+                          <div className="calendar-view-switcher">
+                            <button
+                              className={`calendar-view-pill ${calendarView === "agenda" ? "active" : ""}`}
+                              onClick={() => setCalendarView("agenda")}
+                              type="button"
+                            >
+                              Agenda
+                            </button>
+                            <button
+                              className={`calendar-view-pill ${calendarView === "week" ? "active" : ""}`}
+                              onClick={() => setCalendarView("week")}
+                              type="button"
+                            >
+                              Week
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="calendar-range-actions">
+                          <button
+                            className="secondary-button compact-button gmail-page-button"
+                            onClick={() => setCalendarAnchorDate((currentValue) => shiftCalendarAnchor(currentValue, -7))}
+                            type="button"
+                          >
+                            Previous span
+                          </button>
+                          <button
+                            className="secondary-button compact-button gmail-page-button"
+                            onClick={() => setCalendarAnchorDate((currentValue) => shiftCalendarAnchor(currentValue, 7))}
+                            type="button"
+                          >
+                            Next span
+                          </button>
+                        </div>
+
+                        {calendarLoading && !calendarEvents.length ? (
+                          <div className="loading-state">
+                            <div className="loading-line" />
+                            <div className="loading-line short" />
+                            <div className="loading-line" />
+                          </div>
+                        ) : !calendarEvents.length ? (
+                          <div className="chat-empty workspace-empty-state compact-empty-state">
+                            <h3>No events in range</h3>
+                            <p className="panel-copy">Try the next or previous span, or switch between agenda and week view.</p>
+                          </div>
+                        ) : calendarView === "agenda" ? (
+                          <div className="calendar-event-list conversation-rail">
+                            {calendarEvents.map((event) => (
+                              <button
+                                className={`calendar-event-row ${activeCalendarEvent?.id === event.id ? "active" : ""}`}
+                                key={event.id}
+                                onClick={() => void openCalendarEvent(event.id, event.calendar_id)}
+                                type="button"
+                              >
+                                <div className="calendar-event-row-topline">
+                                  <strong>{event.title}</strong>
+                                  {event.conference_label ? <span className="scope-pill calendar-event-pill">{event.conference_label}</span> : null}
+                                </div>
+                                <p className="calendar-event-time">{formatCalendarEventDate(event.start, event.end, event.is_all_day, "list")}</p>
+                                {event.location ? <p className="calendar-event-meta">{event.location}</p> : null}
+                                <p className="calendar-event-meta">{event.attendee_count ? `${event.attendee_count} attendee${event.attendee_count === 1 ? "" : "s"}` : "No attendees"}</p>
+                              </button>
+                            ))}
+                          </div>
+                        ) : (
+                          <div className="calendar-week-list conversation-rail">
+                            {calendarDayGroups.map((dayGroup) => (
+                              <section className="calendar-day-group" key={dayGroup.key}>
+                                <h4 className="calendar-day-heading">{dayGroup.label}</h4>
+                                <div className="calendar-day-events">
+                                  {dayGroup.events.map((event) => (
+                                    <button
+                                      className={`calendar-event-row compact ${activeCalendarEvent?.id === event.id ? "active" : ""}`}
+                                      key={event.id}
+                                      onClick={() => void openCalendarEvent(event.id, event.calendar_id)}
+                                      type="button"
+                                    >
+                                      <div className="calendar-event-row-topline">
+                                        <strong>{event.title}</strong>
+                                        {event.conference_label ? <span className="scope-pill calendar-event-pill">{event.conference_label}</span> : null}
+                                      </div>
+                                      <p className="calendar-event-time">{formatCalendarEventDate(event.start, event.end, event.is_all_day, "list")}</p>
+                                    </button>
+                                  ))}
+                                </div>
+                              </section>
+                            ))}
+                          </div>
+                        )}
+                      </section>
+
+                      <section className="service-subpanel workspace-reader">
+                        <div className="workspace-pane-header">
+                          <div>
+                            <p className="eyebrow">Event viewer</p>
+                            <h3>{activeCalendarEvent?.title ?? "Select a Calendar event"}</h3>
+                          </div>
+                          <span className="status-chip">
+                            {activeCalendarEvent
+                              ? activeCalendarEvent.attendee_count
+                                ? `${activeCalendarEvent.attendee_count} attendees`
+                                : "Event focus"
+                              : "Calendar focus"}
+                          </span>
+                        </div>
+
+                        {calendarDetailLoading && !activeCalendarEvent ? (
+                          <div className="loading-state">
+                            <div className="loading-line" />
+                            <div className="loading-line short" />
+                            <div className="loading-line" />
+                          </div>
+                        ) : activeCalendarEvent ? (
+                          <div className="reader-scroll-shell">
+                            <div className="calendar-detail-meta">
+                              <p>{formatCalendarEventDate(activeCalendarEvent.start, activeCalendarEvent.end, activeCalendarEvent.is_all_day, "detail")}</p>
+                              {activeCalendarEvent.location ? <p>{activeCalendarEvent.location}</p> : null}
+                              {activeCalendarEvent.status ? <p>Status: {activeCalendarEvent.status}</p> : null}
+                            </div>
+
+                            {(activeCalendarEvent.hangout_link || activeCalendarEvent.html_link) ? (
+                              <div className="calendar-link-row">
+                                {activeCalendarEvent.hangout_link ? (
+                                  <a className="secondary-button calendar-link-button" href={activeCalendarEvent.hangout_link} rel="noreferrer noopener" target="_blank">
+                                    Open {activeCalendarEvent.conference_label ?? "meeting link"}
+                                  </a>
+                                ) : null}
+                                {activeCalendarEvent.html_link ? (
+                                  <a className="secondary-button calendar-link-button" href={activeCalendarEvent.html_link} rel="noreferrer noopener" target="_blank">
+                                    Open in Calendar
+                                  </a>
+                                ) : null}
+                              </div>
+                            ) : null}
+
+                            {activeCalendarEvent.recurrence.length ? (
+                              <section className="calendar-detail-section">
+                                <h4>Recurrence</h4>
+                                <div className="calendar-attendee-list">
+                                  {activeCalendarEvent.recurrence.map((rule) => (
+                                    <p className="calendar-description" key={rule}>{rule}</p>
+                                  ))}
+                                </div>
+                              </section>
+                            ) : null}
+
+                            {activeCalendarEvent.description ? (
+                              <section className="calendar-detail-section">
+                                <h4>Description</h4>
+                                <p className="calendar-description">{activeCalendarEvent.description}</p>
+                              </section>
+                            ) : null}
+
+                            <section className="calendar-detail-section">
+                              <h4>Attendees</h4>
+                              {activeCalendarEvent.attendees.length ? (
+                                <div className="calendar-attendee-list">
+                                  {activeCalendarEvent.attendees.map((attendee) => (
+                                    <div className="calendar-attendee-row" key={`${attendee.email ?? attendee.name ?? "attendee"}-${attendee.response_status ?? "status"}`}>
+                                      <div className="calendar-attendee-copy">
+                                        <strong className="calendar-attendee-name">{attendee.name ?? attendee.email ?? "Unnamed attendee"}</strong>
+                                        {attendee.email ? <span className="calendar-attendee-email">{attendee.email}</span> : null}
+                                      </div>
+                                      {attendee.response_status ? <span className="scope-pill">{attendee.response_status}</span> : null}
+                                    </div>
+                                  ))}
+                                </div>
+                              ) : (
+                                <p className="panel-copy">No attendees are attached to this event.</p>
+                              )}
+                            </section>
+                          </div>
+                        ) : (
+                          <div className="chat-empty workspace-empty-state">
+                            <h3>Select an event</h3>
+                            <p className="panel-copy">
+                              Open a Calendar event to preview its time, attendees, and meeting links here, then ask the assistant about the selected event.
+                            </p>
+                          </div>
+                        )}
+                      </section>
+                    </>
+                  ) : activeService === "drive" ? (
+                    <>
+                      <section className="service-subpanel drive-panel">
+                        <div className="drive-panel-header">
+                          <div>
+                            <p className="eyebrow">Drive browser</p>
+                            <div className="calendar-panel-controls">
+                              <h3>{currentDriveFolderName}</h3>
+                              <span className="gmail-page-chip">{driveQuery ? "Filtered" : "My Drive"}</span>
+                            </div>
+                          </div>
+                          <span className="status-chip">
+                            {selectedDriveFileIds.length > 0
+                              ? `${selectedDriveFileIds.length} selected`
+                              : activeDriveFile
+                                ? activeDriveFile.is_folder
+                                  ? "Folder focus"
+                                  : "1 open"
+                                : currentDriveFolderName}
+                          </span>
+                        </div>
+
+                        <div className="drive-toolbar-row">
+                          <div className="drive-breadcrumbs" aria-label="Drive breadcrumb trail">
+                            {driveFolderTrail.map((folder, index) => (
+                              <button
+                                className={`drive-breadcrumb-button ${index === driveFolderTrail.length - 1 ? "active" : ""}`}
+                                key={`${folder.id ?? "root"}-${index}`}
+                                onClick={() => jumpToDriveFolder(index)}
+                                type="button"
+                              >
+                                {folder.name}
+                              </button>
+                            ))}
+                          </div>
+                          <input
+                            className="drive-search-input"
+                            onChange={(event) => setDriveQuery(event.target.value)}
+                            placeholder={`Search inside ${currentDriveFolderName}`}
+                            value={driveQuery}
+                          />
+                        </div>
+
+                        {driveLoading && !driveFiles.length ? (
+                          <div className="loading-state">
+                            <div className="loading-line" />
+                            <div className="loading-line short" />
+                            <div className="loading-line" />
+                          </div>
+                        ) : !driveFiles.length ? (
+                          <div className="chat-empty workspace-empty-state compact-empty-state">
+                            <h3>No files here</h3>
+                            <p className="panel-copy">Try a different Drive folder or clear the current search.</p>
+                          </div>
+                        ) : (
+                          <div className="drive-file-list conversation-rail">
+                            {driveFiles.map((file) => (
+                              <div
+                                className={`drive-file-row ${activeDriveFile?.id === file.id ? "active" : ""} ${selectedDriveFileIds.includes(file.id) ? "selected" : ""}`}
+                                key={file.id}
+                              >
+                                <input
+                                  checked={selectedDriveFileIds.includes(file.id)}
+                                  className="thread-checkbox"
+                                  onChange={() => toggleDriveSelection(file.id)}
+                                  type="checkbox"
+                                />
+                                <button className="drive-file-button" onClick={() => void openDriveFile(file)} type="button">
+                                  <div className="drive-file-topline">
+                                    <strong>{file.name}</strong>
+                                    <span className="scope-pill drive-file-kind">{driveMimeLabel(file.mime_type, file.is_folder)}</span>
+                                  </div>
+                                  <div className="drive-file-meta">
+                                    <span>{formatDriveTimestamp(file.modified_time)}</span>
+                                    {file.size_bytes ? <span>{formatDriveFileSize(file.size_bytes)}</span> : null}
+                                  </div>
+                                  <p className="drive-file-owner">
+                                    {file.owner_name ?? file.owner_email ?? (file.is_folder ? "Open folder" : "Shared with you")}
+                                  </p>
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </section>
+
+                      <section className="service-subpanel workspace-reader">
+                        <div className="workspace-pane-header">
+                          <div>
+                            <p className="eyebrow">Drive preview</p>
+                            <h3>{activeDriveFile?.name ?? "Select a Drive file"}</h3>
+                          </div>
+                          <span className="status-chip">
+                            {selectedDriveFileIds.length > 0
+                              ? `${selectedDriveFileIds.length} in chat`
+                              : activeDriveFile
+                                ? driveMimeLabel(activeDriveFile.mime_type, activeDriveFile.is_folder)
+                                : "Drive focus"}
+                          </span>
+                        </div>
+
+                        {driveDetailLoading && !activeDriveFile ? (
+                          <div className="loading-state">
+                            <div className="loading-line" />
+                            <div className="loading-line short" />
+                            <div className="loading-line" />
+                          </div>
+                        ) : activeDriveFile ? (
+                          <div className="reader-scroll-shell">
+                            <div className="drive-detail-meta">
+                              <p>{driveMimeLabel(activeDriveFile.mime_type, activeDriveFile.is_folder)}</p>
+                              <p>Modified {formatDriveTimestamp(activeDriveFile.modified_time)}</p>
+                              {activeDriveFile.size_bytes ? <p>{formatDriveFileSize(activeDriveFile.size_bytes)}</p> : null}
+                              {activeDriveFile.owner_name || activeDriveFile.owner_email ? (
+                                <p>Owner: {activeDriveFile.owner_name ?? activeDriveFile.owner_email}</p>
+                              ) : null}
+                            </div>
+
+                            {(activeDriveFile.web_view_link || activeDriveFile.web_content_link || activeDriveFile.export_links["application/pdf"]) ? (
+                              <div className="calendar-link-row">
+                                {activeDriveFile.web_view_link ? (
+                                  <a className="secondary-button calendar-link-button" href={activeDriveFile.web_view_link} rel="noreferrer noopener" target="_blank">
+                                    Open in Drive
+                                  </a>
+                                ) : null}
+                                {activeDriveFile.web_content_link ? (
+                                  <a className="secondary-button calendar-link-button" href={activeDriveFile.web_content_link} rel="noreferrer noopener" target="_blank">
+                                    Download file
+                                  </a>
+                                ) : null}
+                                {activeDriveFile.export_links["application/pdf"] ? (
+                                  <a className="secondary-button calendar-link-button" href={activeDriveFile.export_links["application/pdf"]} rel="noreferrer noopener" target="_blank">
+                                    Export PDF
+                                  </a>
+                                ) : null}
+                              </div>
+                            ) : null}
+
+                            {activeDriveFile.preview_link ? (
+                              <iframe
+                                className="drive-preview-frame"
+                                src={activeDriveFile.preview_link}
+                                title={activeDriveFile.name}
+                              />
+                            ) : activeDriveFile.thumbnail_link ? (
+                              <img alt={activeDriveFile.name} className="drive-preview-image" src={activeDriveFile.thumbnail_link} />
+                            ) : activeDriveFile.is_folder ? (
+                              <div className="chat-empty compact-empty-state">
+                                <h3>Folder selected</h3>
+                                <p className="panel-copy">Use the file list to open this folder and browse its contents.</p>
+                              </div>
+                            ) : null}
+
+                            {activeDriveFile.description ? (
+                              <section className="calendar-detail-section">
+                                <h4>Description</h4>
+                                <p className="calendar-description">{activeDriveFile.description}</p>
+                              </section>
+                            ) : null}
+
+                            {activeDriveFile.owners.length ? (
+                              <section className="calendar-detail-section">
+                                <h4>Owners</h4>
+                                <div className="calendar-attendee-list">
+                                  {activeDriveFile.owners.map((owner) => (
+                                    <div className="calendar-attendee-row" key={`${owner.email ?? owner.display_name ?? "owner"}`}> 
+                                      <div className="calendar-attendee-copy">
+                                        <strong className="calendar-attendee-name">{owner.display_name ?? owner.email ?? "Unknown owner"}</strong>
+                                        {owner.email ? <span className="calendar-attendee-email">{owner.email}</span> : null}
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              </section>
+                            ) : null}
+                          </div>
+                        ) : (
+                          <div className="chat-empty workspace-empty-state">
+                            <h3>Select a file</h3>
+                            <p className="panel-copy">
+                              Open a Drive file to preview it here, or check multiple files and ask the assistant to act on the selection.
+                            </p>
+                          </div>
+                        )}
+                      </section>
+                    </>
+                  ) : activeGenericPanelService ? (
+                    <>
+                      <section className="service-subpanel drive-panel">
+                        <div className="drive-panel-header">
+                          <div>
+                            <p className="eyebrow">{activeServiceLabel} overview</p>
+                            <div className="calendar-panel-controls">
+                              <h3>{genericPanelCurrentCollectionLabel}</h3>
+                              <span className="gmail-page-chip">{activeServiceLabel}</span>
+                            </div>
+                          </div>
+                          <span className="status-chip">
+                            {genericPanel.selectedRowIds.length > 0
+                              ? `${genericPanel.selectedRowIds.length} selected`
+                              : formatGenericPanelValue(genericPanelStatusColumn, genericPanel.activeItem)
+                                ?? `${activeServiceLabel} focus`}
+                          </span>
+                        </div>
+
+                        <div className="drive-toolbar-row">
+                          {genericPanel.collections.length ? (
+                            <select
+                              className="service-switcher"
+                              onChange={(event) => changeGenericPanelCollection(event.target.value)}
+                              value={genericPanel.activeCollectionId ?? ""}
+                            >
+                              {genericPanel.collections.map((collection) => (
+                                <option key={collection.id} value={collection.id}>
+                                  {collection.label}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <div className="drive-breadcrumbs" aria-label={`${activeServiceLabel} collections`}>
+                              <span className="scope-pill">{activeServiceLabel}</span>
+                            </div>
+                          )}
+                          <input
+                            className="drive-search-input"
+                            onChange={(event) => setGenericPanel((current) => ({ ...current, query: event.target.value }))}
+                            placeholder={`Search inside ${genericPanelCurrentCollectionLabel}`}
+                            value={genericPanel.query}
+                          />
+                        </div>
+
+                        {genericPanel.config?.columns.length ? (
+                          <div className="reader-message-list compact-selector-list">
+                            {genericPanel.config.columns.map((column) => (
+                              <span className="scope-pill" key={column.key}>{column.label}</span>
+                            ))}
+                          </div>
+                        ) : null}
+
+                        {genericPanel.loading && !genericPanel.rows.length ? (
+                          <div className="loading-state">
+                            <div className="loading-line" />
+                            <div className="loading-line short" />
+                            <div className="loading-line" />
+                          </div>
+                        ) : !genericPanel.rows.length ? (
+                          <div className="chat-empty workspace-empty-state compact-empty-state">
+                            <h3>No {activeServiceLabel.toLowerCase()} here</h3>
+                            <p className="panel-copy">Try a different collection or clear the current search.</p>
+                          </div>
+                        ) : (
+                          <div className="drive-file-list conversation-rail">
+                            {genericPanel.rows.map((item) => {
+                              const title = formatGenericPanelValue(genericPanelPrimaryColumn, item)
+                                ?? `(untitled ${genericPanelServiceSingular(activeGenericPanelService)})`;
+                              const statusLabel = formatGenericPanelValue(genericPanelStatusColumn, item);
+                              const rowMeta = genericPanelSecondaryColumns
+                                .filter((column) => column.key !== genericPanelStatusColumn?.key)
+                                .map((column) => formatGenericPanelValue(column, item))
+                                .filter((value): value is string => Boolean(value))
+                                .slice(0, 2);
+                              const notePreview = activeGenericPanelService === "tasks"
+                                ? genericPanelString(item, "notes")
+                                : null;
+
+                              return (
+                                <div
+                                  className={`drive-file-row ${genericPanel.activeItem?.id === item.id ? "active" : ""} ${genericPanel.selectedRowIds.includes(item.id) ? "selected" : ""}`}
+                                  key={item.id}
+                                >
+                                  <input
+                                    checked={genericPanel.selectedRowIds.includes(item.id)}
+                                    className="thread-checkbox"
+                                    onChange={() => toggleGenericPanelSelection(item.id)}
+                                    type="checkbox"
+                                  />
+                                  <button className="drive-file-button" onClick={() => void openGenericPanelItem(item)} type="button">
+                                    <div className="drive-file-topline">
+                                      <strong>{title}</strong>
+                                      {statusLabel ? <span className="scope-pill drive-file-kind">{statusLabel}</span> : null}
+                                    </div>
+                                    <div className="drive-file-meta">
+                                      {rowMeta.length
+                                        ? rowMeta.map((value) => <span key={`${item.id}-${value}`}>{value}</span>)
+                                        : <span>{genericPanelCurrentCollectionLabel}</span>}
+                                    </div>
+                                    <p className="drive-file-owner">{notePreview ? truncateText(notePreview, 120) : genericPanelCurrentCollectionLabel}</p>
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </section>
+
+                      <section className="service-subpanel workspace-reader">
+                        <div className="workspace-pane-header">
+                          <div>
+                            <p className="eyebrow">{activeServiceLabel} details</p>
+                            <h3>
+                              {formatGenericPanelValue(genericPanelPrimaryColumn, genericPanel.activeItem)
+                                ?? `Select a ${genericPanelServiceSingular(activeGenericPanelService)}`}
+                            </h3>
+                          </div>
+                          <span className="status-chip">
+                            {genericPanel.selectedRowIds.length > 0
+                              ? `${genericPanel.selectedRowIds.length} in chat`
+                              : formatGenericPanelValue(genericPanelStatusColumn, genericPanel.activeItem) ?? `${activeServiceLabel} focus`}
+                          </span>
+                        </div>
+
+                        {genericPanel.detailLoading && !genericPanel.activeItem ? (
+                          <div className="loading-state">
+                            <div className="loading-line" />
+                            <div className="loading-line short" />
+                            <div className="loading-line" />
+                          </div>
+                        ) : genericPanel.activeItem ? (
+                          genericPanel.config?.detail_renderer === "task" ? (
+                            <div className="reader-scroll-shell">
+                              <div className="drive-detail-meta">
+                                <p>{genericPanelString(genericPanel.activeItem, "tasklist_title") ?? genericPanelCurrentCollectionLabel}</p>
+                                <p>Status: {genericPanelString(genericPanel.activeItem, "status") ?? "needsAction"}</p>
+                                {genericPanelString(genericPanel.activeItem, "due") ? <p>Due {formatGenericPanelDate(genericPanelString(genericPanel.activeItem, "due"))}</p> : null}
+                                {genericPanelString(genericPanel.activeItem, "updated") ? <p>Updated {formatGenericPanelDate(genericPanelString(genericPanel.activeItem, "updated"))}</p> : null}
+                                {genericPanelString(genericPanel.activeItem, "completed") ? <p>Completed {formatGenericPanelDate(genericPanelString(genericPanel.activeItem, "completed"))}</p> : null}
+                              </div>
+
+                              {(genericPanelString(genericPanel.activeItem, "web_view_link") || genericPanelString(genericPanel.activeItem, "assignment_link")) ? (
+                                <div className="calendar-link-row">
+                                  {genericPanelString(genericPanel.activeItem, "web_view_link") ? (
+                                    <a className="secondary-button calendar-link-button" href={genericPanelString(genericPanel.activeItem, "web_view_link") ?? undefined} rel="noreferrer noopener" target="_blank">
+                                      Open in Tasks
+                                    </a>
+                                  ) : null}
+                                  {genericPanelString(genericPanel.activeItem, "assignment_link") ? (
+                                    <a className="secondary-button calendar-link-button" href={genericPanelString(genericPanel.activeItem, "assignment_link") ?? undefined} rel="noreferrer noopener" target="_blank">
+                                      Open assignment
+                                    </a>
+                                  ) : null}
+                                </div>
+                              ) : null}
+
+                              {genericPanelString(genericPanel.activeItem, "notes") ? (
+                                <section className="calendar-detail-section">
+                                  <h4>Notes</h4>
+                                  <p className="calendar-description">{genericPanelString(genericPanel.activeItem, "notes")}</p>
+                                </section>
+                              ) : null}
+
+                              {genericPanelString(genericPanel.activeItem, "assignment_surface") || genericPanelString(genericPanel.activeItem, "drive_file_id") || genericPanelString(genericPanel.activeItem, "space") ? (
+                                <section className="calendar-detail-section">
+                                  <h4>Assignment metadata</h4>
+                                  <div className="calendar-attendee-list">
+                                    {genericPanelString(genericPanel.activeItem, "assignment_surface") ? <p className="calendar-description">Surface: {genericPanelString(genericPanel.activeItem, "assignment_surface")}</p> : null}
+                                    {genericPanelString(genericPanel.activeItem, "drive_file_id") ? <p className="calendar-description">Drive file: {genericPanelString(genericPanel.activeItem, "drive_file_id")}</p> : null}
+                                    {genericPanelString(genericPanel.activeItem, "space") ? <p className="calendar-description">Space: {genericPanelString(genericPanel.activeItem, "space")}</p> : null}
+                                  </div>
+                                </section>
+                              ) : null}
+
+                              <section className="calendar-detail-section">
+                                <h4>State</h4>
+                                <div className="calendar-attendee-list">
+                                  <div className="calendar-attendee-row">
+                                    <div className="calendar-attendee-copy">
+                                      <strong className="calendar-attendee-name">Task identity</strong>
+                                      <span className="calendar-attendee-email">{genericPanel.activeItem.id}</span>
+                                    </div>
+                                    <span className="scope-pill">{genericPanelBoolean(genericPanel.activeItem, "deleted") ? "Deleted" : genericPanelBoolean(genericPanel.activeItem, "hidden") ? "Hidden" : "Active"}</span>
+                                  </div>
+                                </div>
+                              </section>
+                            </div>
+                          ) : genericPanel.config?.detail_renderer === "file" ? (
+                            <div className="reader-scroll-shell">
+                              <div className="drive-detail-meta">
+                                <p>{genericPanelString(genericPanel.activeItem, "mime_label") ?? activeServiceLabel}</p>
+                                {genericPanelString(genericPanel.activeItem, "modified") ? <p>Modified {formatGenericPanelDate(genericPanelString(genericPanel.activeItem, "modified"))}</p> : null}
+                                {genericPanelString(genericPanel.activeItem, "owner") ? <p>Owner: {genericPanelString(genericPanel.activeItem, "owner")}</p> : null}
+                                {genericPanelString(genericPanel.activeItem, "created") ? <p>Created {formatGenericPanelDate(genericPanelString(genericPanel.activeItem, "created"))}</p> : null}
+                              </div>
+
+                              {(genericPanelString(genericPanel.activeItem, "web_view_link") || genericPanelString(genericPanel.activeItem, "export_pdf_link")) ? (
+                                <div className="calendar-link-row">
+                                  {genericPanelString(genericPanel.activeItem, "web_view_link") ? (
+                                    <a className="secondary-button calendar-link-button" href={genericPanelString(genericPanel.activeItem, "web_view_link") ?? undefined} rel="noreferrer noopener" target="_blank">
+                                      Open in {activeServiceLabel}
+                                    </a>
+                                  ) : null}
+                                  {genericPanelString(genericPanel.activeItem, "export_pdf_link") ? (
+                                    <a className="secondary-button calendar-link-button" href={genericPanelString(genericPanel.activeItem, "export_pdf_link") ?? undefined} rel="noreferrer noopener" target="_blank">
+                                      Export PDF
+                                    </a>
+                                  ) : null}
+                                </div>
+                              ) : null}
+
+                              {genericPanelString(genericPanel.activeItem, "preview_link") ? (
+                                <iframe
+                                  className="drive-preview-frame"
+                                  src={genericPanelString(genericPanel.activeItem, "preview_link") ?? undefined}
+                                  title={formatGenericPanelValue(genericPanelPrimaryColumn, genericPanel.activeItem) ?? activeServiceLabel}
+                                />
+                              ) : genericPanelString(genericPanel.activeItem, "thumbnail_link") ? (
+                                <img
+                                  alt={formatGenericPanelValue(genericPanelPrimaryColumn, genericPanel.activeItem) ?? activeServiceLabel}
+                                  className="drive-preview-image"
+                                  src={genericPanelString(genericPanel.activeItem, "thumbnail_link") ?? undefined}
+                                />
+                              ) : null}
+
+                              {genericPanelString(genericPanel.activeItem, "description") ? (
+                                <section className="calendar-detail-section">
+                                  <h4>Description</h4>
+                                  <p className="calendar-description">{genericPanelString(genericPanel.activeItem, "description")}</p>
+                                </section>
+                              ) : null}
+
+                              <section className="calendar-detail-section">
+                                <h4>Metadata</h4>
+                                <div className="calendar-attendee-list">
+                                  {genericPanelString(genericPanel.activeItem, "file_extension") ? <p className="calendar-description">Extension: {genericPanelString(genericPanel.activeItem, "file_extension")}</p> : null}
+                                  {genericPanelString(genericPanel.activeItem, "drive_id") ? <p className="calendar-description">Drive: {genericPanelString(genericPanel.activeItem, "drive_id")}</p> : null}
+                                  {genericPanelBoolean(genericPanel.activeItem, "shared") ? <p className="calendar-description">Shared file</p> : null}
+                                  {genericPanelBoolean(genericPanel.activeItem, "starred") ? <p className="calendar-description">Starred</p> : null}
+                                </div>
+                              </section>
+                            </div>
+                          ) : genericPanel.config?.detail_renderer === "course" ? (
+                            <ClassroomCourseDetail item={genericPanel.activeItem} serviceLabel={activeServiceLabel} />
+                          ) : (
+                            <div className="reader-scroll-shell">
+                              <div className="drive-detail-meta">
+                                {genericPanel.config?.columns.map((column) => {
+                                  const value = formatGenericPanelValue(column, genericPanel.activeItem);
+                                  return value ? <p key={column.key}>{column.label}: {value}</p> : null;
+                                })}
+                              </div>
+                              <section className="calendar-detail-section">
+                                <h4>Raw details</h4>
+                                <pre className="calendar-description">{JSON.stringify(genericPanel.activeItem, null, 2)}</pre>
+                              </section>
+                            </div>
+                          )
+                        ) : (
+                          <div className="chat-empty workspace-empty-state">
+                            <h3>Select a {genericPanelServiceSingular(activeGenericPanelService)}</h3>
+                            <p className="panel-copy">
+                              Open a {genericPanelServiceSingular(activeGenericPanelService)} to review its details here, then ask the assistant to work from that selection.
+                            </p>
+                          </div>
+                        )}
+                      </section>
+                    </>
+                  ) : null}
+                </div>
+              </section>
+            </div>
+          </section>
+        </main>
+      </div>
+    );
+  }
+
+  return (
+    <div className="page-shell">
+      <div className="page-grid" />
+      <main className="main-layout">
+        <section className="hero-panel">
+          <div className="brand-header">
+            <img
+              alt="Indraprastha Institute of Information Technology Delhi"
+              className="brand-logo"
+              src="/iiitd-logo.png"
+            />
+            <div>
+              <p className="eyebrow">IIIT Delhi Research Platform</p>
+              <h1>One workspace. Every action reviewed.</h1>
+            </div>
+          </div>
+          <p className="hero-copy">
+            Workspace Chat Companion brings Google Workspace browsing, selection-aware assistance, and
+            confirmation-gated automation into one focused surface. The experience is designed for research and
+            operational workflows where context needs to stay visible and every change must remain reviewable.
+          </p>
+
+          <div className="setup-strip">
+            <span className={`inline-status ${health?.status === "ok" ? "good" : "pending"}`}>
+              Platform {health?.status === "ok" ? "online" : "checking"}
+            </span>
+            <span className={`inline-status ${oauthConfigured ? "good" : "pending"}`}>
+              Identity {oauthConfigured ? "ready" : "pending"}
+            </span>
+            <span className={`inline-status ${gwsAvailable ? "good" : "pending"}`}>
+              Automation {gwsAvailable ? "ready" : "pending"}
+            </span>
+          </div>
+
+          <div className="milestone-card-grid">
+            <article className="milestone-card">
+              <span>Unified context</span>
+              <strong>Mail, calendar, files, and intent in one place</strong>
+              <p>Selections stay visible while the assistant works across the Google Workspace surface you approve.</p>
+            </article>
+            <article className="milestone-card">
+              <span>Human review</span>
+              <strong>Every change stays behind explicit approval</strong>
+              <p>Drafts, edits, and destructive actions are held for confirmation before anything is executed.</p>
+            </article>
+            <article className="milestone-card">
+              <span>Operational continuity</span>
+              <strong>Secure identity, persistent state, connected tooling</strong>
+              <p>The current build already links authentication, local persistence, and the Workspace execution layer.</p>
+            </article>
+          </div>
+        </section>
+
+        <section className="auth-panel">
+          <div className="panel-header">
+            <p className="eyebrow">Workspace Access</p>
+            <p className="status-chip">{authStatusLabel}</p>
+          </div>
+
+          {banner ? <div className="info-banner">{banner}</div> : null}
+          {error ? <div className="error-banner">{error}</div> : null}
+          {healthError ? <div className="error-banner">{healthError}</div> : null}
+          {chatError ? <div className="error-banner">{chatError}</div> : null}
+
+          {status === "loading" ? (
+            <div className="loading-state">
+              <div className="loading-line" />
+              <div className="loading-line short" />
+              <div className="loading-line" />
+            </div>
+          ) : null}
+
+          {status === "anonymous" ? (
+            <>
+              <h2>Continue with Google</h2>
+              <p className="panel-copy">
+                Connect your Google Workspace account to open the assistant, preserve session continuity across
+                reloads, and prepare the platform for reviewed actions across the services you authorize.
+              </p>
+              <button className="primary-button" disabled={!oauthConfigured} onClick={startGoogleLogin} type="button">
+                {oauthConfigured ? "Continue with Google" : "Sign-in unavailable"}
+              </button>
+              <p className="muted-copy manual-note">
+                {oauthConfigured
+                  ? "Your account remains in control: authentication is tied to Google sign-in, and state-changing actions stay review-gated."
+                  : "Google sign-in is temporarily unavailable while identity configuration completes."}
+              </p>
+            </>
+          ) : null}
+
+          <div className="setup-section">
+            <div className="scopes-header">
+              <h3>Platform status</h3>
+              <p className="muted-copy">
+                {health ? "Core services are online and ready for local operation." : "Checking platform health..."}
+              </p>
+            </div>
+            <div className="setup-grid">
+              {setupCards.map((item) => (
+                <SetupCard
+                  detail={item.detail}
+                  key={item.label}
+                  label={item.label}
+                  state={item.state}
+                  tone={item.tone}
+                />
+              ))}
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  );
+}

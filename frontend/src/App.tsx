@@ -392,3 +392,317 @@ function formatSessionTimestamp(value: string): string {
   });
 }
 
+function formatGmailTimestamp(value: string | null | undefined, mode: "list" | "detail" = "list"): string {
+  if (!value) {
+    return "";
+  }
+
+  const timestamp = new Date(value);
+  if (Number.isNaN(timestamp.getTime())) {
+    return value;
+  }
+
+  return timestamp.toLocaleString([], mode === "list"
+    ? {
+        month: "short",
+        day: "numeric",
+      }
+    : {
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+      });
+}
+
+function truncateText(value: string, limit: number): string {
+  const normalized = value.trim();
+  if (normalized.length <= limit) {
+    return normalized;
+  }
+  return normalized.slice(0, limit - 3).trimEnd() + "...";
+}
+
+function sanitizeEmailUrl(value: string | null, kind: "src" | "href"): string | null {
+  if (!value) {
+    return null;
+  }
+
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  if (trimmed.startsWith("#")) {
+    return trimmed;
+  }
+
+  const normalized = trimmed.startsWith("//") ? `https:${trimmed}` : trimmed;
+  const lowercase = normalized.toLowerCase();
+  const allowedPrefixes = kind === "src"
+    ? ["http://", "https://", "data:"]
+    : ["http://", "https://", "mailto:", "tel:"];
+
+  return allowedPrefixes.some((prefix) => lowercase.startsWith(prefix)) ? normalized : null;
+}
+
+function sanitizeEmailHtml(value: string): string {
+  const sanitized = DOMPurify.sanitize(value, {
+    USE_PROFILES: { html: true },
+    FORBID_TAGS: ["script", "style", "link", "meta", "base", "form", "input", "button", "textarea", "select", "option"],
+  });
+
+  const parser = new DOMParser();
+  const documentRoot = parser.parseFromString(sanitized, "text/html");
+
+  documentRoot.querySelectorAll<HTMLElement>("[src]").forEach((element) => {
+    const sanitizedUrl = sanitizeEmailUrl(element.getAttribute("src"), "src");
+    if (sanitizedUrl) {
+      element.setAttribute("src", sanitizedUrl);
+      return;
+    }
+
+    element.removeAttribute("src");
+  });
+
+  documentRoot.querySelectorAll<HTMLAnchorElement>("a[href]").forEach((element) => {
+    const sanitizedUrl = sanitizeEmailUrl(element.getAttribute("href"), "href");
+    if (sanitizedUrl) {
+      element.setAttribute("href", sanitizedUrl);
+      element.setAttribute("target", "_blank");
+      element.setAttribute("rel", "noreferrer noopener");
+      return;
+    }
+
+    element.removeAttribute("href");
+  });
+
+  documentRoot.querySelectorAll<HTMLImageElement>("img").forEach((element) => {
+    element.removeAttribute("width");
+    element.removeAttribute("height");
+    element.setAttribute("loading", "lazy");
+  });
+
+  return documentRoot.body.innerHTML;
+}
+
+function buildThreadSelectionItem(thread: GmailThreadSummary, detail?: GmailThreadDetail): Record<string, unknown> {
+  return {
+    kind: "gmail.thread",
+    id: thread.id,
+    subject: detail?.subject ?? thread.subject,
+    sender: thread.sender,
+    snippet: detail?.snippet ?? thread.snippet,
+    date: thread.date,
+    message_count: detail?.message_count ?? thread.message_count,
+    participants: detail?.participants ?? thread.participants,
+    messages: detail
+      ? detail.messages.slice(-3).map((message) => ({
+          id: message.id,
+          sender: message.sender,
+          date: message.date,
+          snippet: truncateText(message.snippet, 180),
+          body: truncateText(message.body || message.snippet, 600),
+        }))
+      : undefined,
+  };
+}
+
+function buildMessageSelectionItem(thread: GmailThreadDetail, message: GmailThreadMessage): Record<string, unknown> {
+  return {
+    kind: "gmail.message",
+    id: message.id,
+    thread_id: thread.id,
+    subject: message.subject ?? thread.subject,
+    sender: message.sender,
+    from: message.sender,
+    to: message.to,
+    date: message.date,
+    snippet: truncateText(message.snippet, 220),
+    body: truncateText(message.body || message.snippet, 1200),
+  };
+}
+
+function isIsoDateOnly(value: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value);
+}
+
+function parseCalendarBoundary(value: string | null | undefined, isAllDay: boolean): Date | null {
+  if (!value) {
+    return null;
+  }
+
+  const parsed = new Date(isAllDay && isIsoDateOnly(value) ? `${value}T00:00:00` : value);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+function startOfLocalDay(value: Date): Date {
+  const nextValue = new Date(value);
+  nextValue.setHours(0, 0, 0, 0);
+  return nextValue;
+}
+
+function shiftCalendarAnchor(anchorIso: string, days: number): string {
+  const anchor = new Date(anchorIso);
+  const nextValue = startOfLocalDay(Number.isNaN(anchor.getTime()) ? new Date() : anchor);
+  nextValue.setDate(nextValue.getDate() + days);
+  return nextValue.toISOString();
+}
+
+function getCalendarRangeForView(anchorIso: string, view: CalendarViewMode): { start: string; end: string } {
+  const anchor = new Date(anchorIso);
+  const start = startOfLocalDay(Number.isNaN(anchor.getTime()) ? new Date() : anchor);
+
+  if (view === "week") {
+    const dayOffset = (start.getDay() + 6) % 7;
+    start.setDate(start.getDate() - dayOffset);
+  }
+
+  const end = new Date(start);
+  end.setDate(end.getDate() + 7);
+  return {
+    start: start.toISOString(),
+    end: end.toISOString(),
+  };
+}
+
+function formatCalendarRangeLabel(startIso: string, endIso: string, view: CalendarViewMode): string {
+  const start = new Date(startIso);
+  const end = new Date(endIso);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+    return view === "week" ? "This week" : "Next 7 days";
+  }
+
+  const inclusiveEnd = new Date(end);
+  inclusiveEnd.setDate(inclusiveEnd.getDate() - 1);
+
+  if (view === "week") {
+    return `Week of ${start.toLocaleDateString([], { month: "short", day: "numeric" })}`;
+  }
+
+  if (start.getMonth() === inclusiveEnd.getMonth()) {
+    return `${start.toLocaleDateString([], { month: "short", day: "numeric" })} - ${inclusiveEnd.toLocaleDateString([], { day: "numeric" })}`;
+  }
+
+  return `${start.toLocaleDateString([], { month: "short", day: "numeric" })} - ${inclusiveEnd.toLocaleDateString([], { month: "short", day: "numeric" })}`;
+}
+
+function formatCalendarEventDate(
+  start: string,
+  end: string | null | undefined,
+  isAllDay: boolean,
+  mode: "list" | "detail" = "list",
+): string {
+  const startDate = parseCalendarBoundary(start, isAllDay);
+  if (!startDate) {
+    return "";
+  }
+
+  if (isAllDay) {
+    const rawEndDate = parseCalendarBoundary(end, true);
+    const endDate = rawEndDate ? new Date(rawEndDate) : null;
+    if (endDate) {
+      endDate.setDate(endDate.getDate() - 1);
+    }
+
+    const sameDay = !endDate || startDate.toDateString() === endDate.toDateString();
+    if (sameDay) {
+      return startDate.toLocaleDateString([], {
+        weekday: mode === "detail" ? "long" : "short",
+        month: "short",
+        day: "numeric",
+      });
+    }
+
+    return `${startDate.toLocaleDateString([], { month: "short", day: "numeric" })} - ${endDate?.toLocaleDateString([], { month: "short", day: "numeric" })}`;
+  }
+
+  const startLabel = startDate.toLocaleString([], mode === "detail"
+    ? {
+        weekday: "long",
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+      }
+    : {
+        weekday: "short",
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+      });
+  const endDate = parseCalendarBoundary(end, false);
+  if (!endDate) {
+    return startLabel;
+  }
+
+  return `${startLabel} - ${endDate.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
+}
+
+function formatDriveTimestamp(value: string | null | undefined): string {
+  if (!value) {
+    return "Updated recently";
+  }
+
+  const timestamp = new Date(value);
+  if (Number.isNaN(timestamp.getTime())) {
+    return value;
+  }
+
+  return timestamp.toLocaleString([], {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+function formatDriveFileSize(value: number | null | undefined): string {
+  if (value === null || value === undefined || Number.isNaN(value)) {
+    return "";
+  }
+
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let size = value;
+  let unitIndex = 0;
+  while (size >= 1024 && unitIndex < units.length - 1) {
+    size /= 1024;
+    unitIndex += 1;
+  }
+
+  const rounded = size >= 10 || unitIndex === 0 ? Math.round(size) : Math.round(size * 10) / 10;
+  return `${rounded} ${units[unitIndex]}`;
+}
+
+function driveMimeLabel(mimeType: string, isFolder: boolean): string {
+  if (isFolder) {
+    return "Folder";
+  }
+
+  if (mimeType === "application/vnd.google-apps.document") {
+    return "Google Doc";
+  }
+  if (mimeType === "application/vnd.google-apps.spreadsheet") {
+    return "Google Sheet";
+  }
+  if (mimeType === "application/vnd.google-apps.presentation") {
+    return "Google Slides";
+  }
+  if (mimeType === "application/pdf") {
+    return "PDF";
+  }
+  if (mimeType.startsWith("image/")) {
+    return "Image";
+  }
+  if (mimeType.startsWith("video/")) {
+    return "Video";
+  }
+  if (mimeType.startsWith("audio/")) {
+    return "Audio";
+  }
+
+  const suffix = mimeType.split("/").pop();
+  return suffix ? suffix.replace(/[-+.]/g, " ") : mimeType || "File";
+}
+

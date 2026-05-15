@@ -199,3 +199,143 @@ type ClassroomGradeSummary = {
   max?: number | null;
 };
 
+function formatClassroomTimestamp(value: string | null | undefined): string {
+  if (!value) return "—";
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return value;
+  return parsed.toLocaleString([], { month: "short", day: "numeric", year: "numeric" });
+}
+
+function ClassroomCourseDetail({ item, serviceLabel }: { item: GenericPanelRow; serviceLabel: string }) {
+  const stream = (item.stream as ClassroomStreamPost[] | undefined) ?? [];
+  const coursework = (item.coursework as ClassroomCourseworkItem[] | undefined) ?? [];
+  const materials = (item.materials as ClassroomMaterial[] | undefined) ?? [];
+  const gradeSummary = (item.grade_summary as ClassroomGradeSummary | undefined) ?? {};
+  const courseLink = typeof item.alternate_link === "string" ? item.alternate_link : null;
+  const description = typeof item.description === "string" ? item.description : null;
+  const section = typeof item.section === "string" ? item.section : null;
+  const room = typeof item.room === "string" ? item.room : null;
+  const ownerId = typeof item.owner_id === "string" ? item.owner_id : null;
+  const courseState = typeof item.state === "string" ? item.state : null;
+  const courseName = typeof item.name === "string" ? item.name : serviceLabel;
+
+  return (
+    <div className="reader-scroll-shell">
+      <div className="drive-detail-meta">
+        {section ? <p>Section: {section}</p> : null}
+        {room ? <p>Room: {room}</p> : null}
+        {courseState ? <p>State: {courseState}</p> : null}
+        {ownerId ? <p>Owner ID: {ownerId}</p> : null}
+      </div>
+
+      {courseLink ? (
+        <div className="calendar-link-row">
+          <a className="secondary-button calendar-link-button" href={courseLink} rel="noreferrer noopener" target="_blank">
+            Open {courseName} in Classroom
+          </a>
+        </div>
+      ) : null}
+
+      {description ? (
+        <section className="calendar-detail-section">
+          <h4>About this course</h4>
+          <p className="calendar-description">{description}</p>
+        </section>
+      ) : null}
+
+      {gradeSummary.max != null && gradeSummary.max > 0 ? (
+        <section className="calendar-detail-section">
+          <h4>My grade summary</h4>
+          <p className="calendar-description">
+            <strong>{gradeSummary.earned ?? 0}</strong> / {gradeSummary.max} points across graded assignments
+            {gradeSummary.max > 0
+              ? ` (${Math.round(((gradeSummary.earned ?? 0) / gradeSummary.max) * 1000) / 10}%)`
+              : null}
+          </p>
+        </section>
+      ) : null}
+
+      <section className="calendar-detail-section">
+        <h4>Classwork ({coursework.length})</h4>
+        {coursework.length === 0 ? (
+          <p className="calendar-description">No assignments published yet.</p>
+        ) : (
+          <div className="calendar-attendee-list">
+            {coursework.map((work) => {
+              const submission = work.submission;
+              const graded = submission?.assigned_grade ?? submission?.draft_grade;
+              const stateLabel = submission?.state ?? (work.state ?? "—");
+              return (
+                <div className="calendar-attendee-row" key={work.id ?? work.title ?? Math.random()}>
+                  <div className="calendar-attendee-copy">
+                    <strong className="calendar-attendee-name">
+                      {work.alternate_link ? (
+                        <a href={work.alternate_link} rel="noreferrer noopener" target="_blank">{work.title ?? "Untitled"}</a>
+                      ) : (
+                        work.title ?? "Untitled"
+                      )}
+                    </strong>
+                    <span className="calendar-attendee-email">
+                      {work.work_type ?? "ASSIGNMENT"} · Due {formatClassroomTimestamp(work.due)}
+                      {work.max_points != null ? ` · Max ${work.max_points}` : ""}
+                    </span>
+                  </div>
+                  <span className="scope-pill">
+                    {graded != null ? `${graded}${work.max_points != null ? ` / ${work.max_points}` : ""}` : stateLabel}
+                    {submission?.late ? " · LATE" : ""}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      <section className="calendar-detail-section">
+        <h4>Stream ({stream.length})</h4>
+        {stream.length === 0 ? (
+          <p className="calendar-description">No announcements yet.</p>
+        ) : (
+          <div className="calendar-attendee-list">
+            {stream.map((post) => (
+              <div className="calendar-attendee-row" key={post.id ?? Math.random()}>
+                <div className="calendar-attendee-copy">
+                  <strong className="calendar-attendee-name">{formatClassroomTimestamp(post.creation_time)}</strong>
+                  <span className="calendar-attendee-email">{post.text ?? "(no text)"}</span>
+                </div>
+                {post.alternate_link ? (
+                  <a className="scope-pill" href={post.alternate_link} rel="noreferrer noopener" target="_blank">Open</a>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {materials.length > 0 ? (
+        <section className="calendar-detail-section">
+          <h4>Materials ({materials.length})</h4>
+          <div className="calendar-attendee-list">
+            {materials.map((material) => (
+              <div className="calendar-attendee-row" key={material.id ?? Math.random()}>
+                <div className="calendar-attendee-copy">
+                  <strong className="calendar-attendee-name">
+                    {material.alternate_link ? (
+                      <a href={material.alternate_link} rel="noreferrer noopener" target="_blank">{material.title ?? "Untitled material"}</a>
+                    ) : (
+                      material.title ?? "Untitled material"
+                    )}
+                  </strong>
+                  {material.description ? <span className="calendar-attendee-email">{material.description}</span> : null}
+                </div>
+                {material.state ? <span className="scope-pill">{material.state}</span> : null}
+              </div>
+            ))}
+          </div>
+        </section>
+      ) : null}
+    </div>
+  );
+}
+
+

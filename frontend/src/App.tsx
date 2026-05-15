@@ -339,3 +339,56 @@ function ClassroomCourseDetail({ item, serviceLabel }: { item: GenericPanelRow; 
 }
 
 
+function buildConfirmationDraft(preview: ConfirmationPreview | null | undefined) {
+  return {
+    to: (preview?.to ?? []).join(", "),
+    subject: preview?.subject ?? "",
+    body: preview?.body ?? preview?.body_preview ?? "",
+  };
+}
+
+
+function splitRecipients(value: string): string[] {
+  return value
+    .split(",")
+    .map((recipient) => recipient.trim())
+    .filter(Boolean);
+}
+
+
+function editableConfirmationPayload(
+  draft: { to: string; subject: string; body: string },
+  editableFields: string[],
+) {
+  const payload: { to?: string[]; subject?: string; body?: string } = {};
+
+  if (editableFields.includes("to")) {
+    payload.to = splitRecipients(draft.to);
+  }
+
+  if (editableFields.includes("subject")) {
+    payload.subject = draft.subject;
+  }
+
+  if (editableFields.includes("body")) {
+    payload.body = draft.body;
+  }
+
+  return payload;
+}
+
+
+function formatSessionTimestamp(value: string): string {
+  const timestamp = new Date(value);
+  if (Number.isNaN(timestamp.getTime())) {
+    return "Updated recently";
+  }
+
+  return timestamp.toLocaleString([], {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+

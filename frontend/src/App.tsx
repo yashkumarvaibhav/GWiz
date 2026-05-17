@@ -2661,7 +2661,24 @@ export default function App() {
                                     </div>
                                   ) : null}
                                   {toolCalls.length ? (
-                                    <p className="tool-note">Workspace reads executed: {toolCalls.length}</p>
+                                    (() => {
+                                      const fallbackCount = toolCalls.filter(
+                                        (tc) => tc.metadata?.via_fallback,
+                                      ).length;
+                                      return (
+                                        <p className="tool-note">
+                                          Workspace reads executed: {toolCalls.length}
+                                          {fallbackCount > 0 ? (
+                                            <span
+                                              className="tool-badge tool-badge-fallback"
+                                              title="Some calls bypassed the gws CLI and went straight to Google's REST API because the CLI was unavailable or failed. The data is real, just sourced differently."
+                                            >
+                                              {fallbackCount} via REST fallback
+                                            </span>
+                                          ) : null}
+                                        </p>
+                                      );
+                                    })()
                                   ) : null}
                                 </article>
                               );

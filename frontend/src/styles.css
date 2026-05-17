@@ -1725,6 +1725,23 @@ h3 {
   line-height: 1.62;
 }
 
+.tool-badge {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 0.75em;
+  font-weight: 500;
+  vertical-align: baseline;
+  cursor: help;
+}
+
+.tool-badge-fallback {
+  color: #7a4a00;
+  background: rgba(255, 200, 80, 0.28);
+  border: 1px solid rgba(180, 130, 30, 0.4);
+}
+
 .gws-unavailable-banner {
   border-color: rgba(220, 100, 60, 0.4);
   background: rgba(255, 235, 220, 0.85);

@@ -86,7 +86,8 @@ export type MessageMetadata = {
 
 export type ToolCallMetadata = {
   via_fallback?: boolean;
-  source?: "cli" | "rest_fallback";
+  via_demo?: boolean;
+  source?: "cli" | "rest_fallback" | "demo";
   [key: string]: unknown;
 };
 
@@ -197,6 +198,7 @@ export type HealthResponse = {
   database_path: string;
   gws: GwsStatus;
   setup: SetupStatus;
+  demo_mode?: boolean;
 };
 
 export type GmailThreadSummary = {

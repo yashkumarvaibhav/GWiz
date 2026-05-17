@@ -31,4 +31,5 @@ def health() -> HealthResponse:
             session_secret_configured=session_secret_configured,
             explicit_token_key_configured=bool(settings.app_token_key),
         ),
+        demo_mode=settings.workspace_demo_mode,
     )

@@ -131,6 +131,7 @@ class HealthResponse(BaseModel):
     database_path: str
     gws: GwsStatus
     setup: SetupStatus
+    demo_mode: bool = False
 
 
 class GmailThreadSummary(BaseModel):

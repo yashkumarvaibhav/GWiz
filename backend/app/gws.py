@@ -10,7 +10,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
 
-from app import raw_workspace_client
+from app import demo_data, raw_workspace_client
 from app.config import get_settings
 
 
@@ -74,7 +74,7 @@ def run_gws(argv: list[str], access_token: str | None = None) -> subprocess.Comp
 # Layered execution: CLI primary, REST fallback secondary, loud failure tertiary.
 # ---------------------------------------------------------------------------
 
-ExecutionSource = Literal["cli", "rest_fallback"]
+ExecutionSource = Literal["cli", "rest_fallback", "demo"]
 
 
 @dataclass
@@ -84,7 +84,7 @@ class ExecutionOutcome:
     `source` indicates which layer produced the result so the UI can mark
     fallback-sourced data. `payload` is the parsed JSON (already decoded);
     `raw_stdout` is the CLI's untouched stdout when source=="cli", or "" for
-    REST.
+    REST/demo.
     """
     source: ExecutionSource
     exit_code: int
@@ -96,6 +96,10 @@ class ExecutionOutcome:
     @property
     def via_fallback(self) -> bool:
         return self.source == "rest_fallback"
+
+    @property
+    def via_demo(self) -> bool:
+        return self.source == "demo"
 
     @property
     def ok(self) -> bool:
@@ -157,6 +161,22 @@ def execute_workspace_argv(
     """
     started = time.perf_counter()
     cli_outcome: ExecutionOutcome | None = None
+
+    # Layer 0: demo mode short-circuit. Only triggers when the operator has
+    # explicitly opted in via WORKSPACE_DEMO_MODE=true AND a canned response
+    # exists for this argv. The frontend renders a permanent banner whenever
+    # demo mode is on, so the user never confuses this with real data.
+    if get_settings().workspace_demo_mode:
+        path, _ = raw_workspace_client.split_argv(argv)
+        if demo_data.has_demo_response(path):
+            return ExecutionOutcome(
+                source="demo",
+                exit_code=0,
+                stderr="",
+                duration_ms=int((time.perf_counter() - started) * 1000),
+                payload=demo_data.get_demo_response(path),
+                raw_stdout="",
+            )
 
     if resolve_gws_binary() is not None:
         try:

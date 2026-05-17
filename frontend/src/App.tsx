@@ -1530,6 +1530,7 @@ export default function App() {
   const gwsAvailable = health?.gws.available ?? false;
   const gwsConfiguredPath = health?.gws.configured_path ?? "";
   const gwsVersion = health?.gws.version ?? null;
+  const demoMode = health?.demo_mode ?? false;
   const setupCards = [
     {
       label: "Identity provider",
@@ -2405,6 +2406,14 @@ export default function App() {
               </div>
             </header>
 
+            {demoMode ? (
+              <div className="demo-mode-banner" role="alert">
+                <strong>DEMO MODE</strong>
+                <span>
+                  Workspace data shown for Gmail threads, Calendar events, and Drive files is canned. Disable <code>WORKSPACE_DEMO_MODE</code> in the backend <code>.env</code> to see real data.
+                </span>
+              </div>
+            ) : null}
             {error ? <div className="error-banner">{error}</div> : null}
             {healthError ? <div className="error-banner">{healthError}</div> : null}
             {chatError ? <div className="error-banner">{chatError}</div> : null}

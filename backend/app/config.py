@@ -93,6 +93,12 @@ class Settings(BaseSettings):
     groq_api_key: str = ""
     groq_model: str = "llama-3.3-70b-versatile"
     gws_bin_path: str = "gws"
+    # When true, a small set of Workspace argvs (gmail threads list, calendar
+    # events list, drive files list) return canned data instead of hitting
+    # the CLI or REST. Intended only for demos/screenshots. The frontend
+    # renders a permanent yellow banner whenever this is on, so the user
+    # never confuses demo data for real data.
+    workspace_demo_mode: bool = False
 
     @property
     def cors_origin_list(self) -> list[str]:

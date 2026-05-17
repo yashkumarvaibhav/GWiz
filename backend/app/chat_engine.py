@@ -1251,8 +1251,12 @@ def gws_exec(argv: list[str], user_id: str) -> ToolExecution:
         result_json = {"stderr": outcome.stderr.strip()} if outcome.stderr.strip() else None
 
     metadata: dict[str, Any] | None = None
-    if outcome.via_fallback:
-        metadata = {"via_fallback": True, "source": outcome.source}
+    if outcome.source != "cli":
+        metadata = {
+            "source": outcome.source,
+            "via_fallback": outcome.via_fallback,
+            "via_demo": outcome.via_demo,
+        }
 
     return ToolExecution(
         tool="gws_exec",
@@ -1276,8 +1280,12 @@ def execute_confirmed_mutation(argv: list[str], user_id: str) -> ToolExecution:
         result_json = {"stderr": outcome.stderr.strip()} if outcome.stderr.strip() else None
 
     metadata: dict[str, Any] | None = None
-    if outcome.via_fallback:
-        metadata = {"via_fallback": True, "source": outcome.source}
+    if outcome.source != "cli":
+        metadata = {
+            "source": outcome.source,
+            "via_fallback": outcome.via_fallback,
+            "via_demo": outcome.via_demo,
+        }
 
     return ToolExecution(
         tool="gws_exec",

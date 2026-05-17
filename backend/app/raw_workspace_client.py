@@ -27,7 +27,7 @@ from typing import Any, Callable, Literal
 
 import httpx
 
-ResultSource = Literal["cli", "rest_fallback"]
+ResultSource = Literal["cli", "rest_fallback", "demo"]
 
 
 @dataclass
@@ -40,6 +40,10 @@ class SourcedResult:
     @property
     def via_fallback(self) -> bool:
         return self.source == "rest_fallback"
+
+    @property
+    def via_demo(self) -> bool:
+        return self.source == "demo"
 
     @property
     def ok(self) -> bool:

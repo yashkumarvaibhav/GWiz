@@ -175,6 +175,7 @@ export type GwsStatus = {
   configured_path: string;
   resolved_path?: string | null;
   available: boolean;
+  version?: string | null;
 };
 
 export type SetupStatus = {

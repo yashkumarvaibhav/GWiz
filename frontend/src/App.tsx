@@ -1527,6 +1527,8 @@ export default function App() {
   const sessionSecretConfigured = health?.setup.session_secret_configured ?? false;
   const explicitTokenKeyConfigured = health?.setup.explicit_token_key_configured ?? false;
   const gwsAvailable = health?.gws.available ?? false;
+  const gwsConfiguredPath = health?.gws.configured_path ?? "";
+  const gwsVersion = health?.gws.version ?? null;
   const setupCards = [
     {
       label: "Identity provider",
@@ -2410,8 +2412,22 @@ export default function App() {
             {calendarError ? <div className="error-banner">{calendarError}</div> : null}
             {genericPanel.error ? <div className="error-banner">{genericPanel.error}</div> : null}
             {!gwsAvailable ? (
-              <div className="info-banner">
-                Workspace identity is connected, but the automation engine is not yet attached.
+              <div className="info-banner gws-unavailable-banner">
+                <div className="scope-upgrade-copy">
+                  <strong>Workspace CLI not detected</strong>
+                  <p className="panel-copy">
+                    The backend looked for the <code>gws</code> binary at <code>{gwsConfiguredPath || "(unset)"}</code> and did not find it. Without the CLI, all Workspace tool calls (Gmail, Calendar, Drive, etc.) will fail. Install the gws CLI from <a href="https://github.com/googleworkspace/cli" rel="noreferrer noopener" target="_blank">googleworkspace/cli</a> and restart the backend, or set <code>GWS_BIN_PATH</code> in your <code>.env</code>.
+                  </p>
+                </div>
+                <div className="scope-upgrade-actions">
+                  <button
+                    className="primary-button compact-button"
+                    onClick={() => window.location.reload()}
+                    type="button"
+                  >
+                    Refresh status
+                  </button>
+                </div>
               </div>
             ) : null}
             {fullWorkspaceScopeNotice ? (
@@ -3662,8 +3678,11 @@ export default function App() {
             <span className={`inline-status ${oauthConfigured ? "good" : "pending"}`}>
               Identity {oauthConfigured ? "ready" : "pending"}
             </span>
-            <span className={`inline-status ${gwsAvailable ? "good" : "pending"}`}>
-              Automation {gwsAvailable ? "ready" : "pending"}
+            <span
+              className={`inline-status ${gwsAvailable ? "good" : "pending"}`}
+              title={gwsVersion ? `Detected ${gwsVersion} at ${gwsConfiguredPath}` : `gws not found at ${gwsConfiguredPath || "(unset)"}`}
+            >
+              Automation {gwsAvailable ? (gwsVersion ?? "ready") : "pending"}
             </span>
           </div>
 

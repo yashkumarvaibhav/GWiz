@@ -1725,6 +1725,23 @@ h3 {
   line-height: 1.62;
 }
 
+.gws-unavailable-banner {
+  border-color: rgba(220, 100, 60, 0.4);
+  background: rgba(255, 235, 220, 0.85);
+}
+
+.gws-unavailable-banner code {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.86em;
+  padding: 1px 5px;
+  background: rgba(0, 0, 0, 0.05);
+  border-radius: 4px;
+}
+
+.gws-unavailable-banner a {
+  color: rgb(63, 173, 168);
+}
+
 .markdown-message {
   color: var(--ink-900);
   line-height: 1.62;

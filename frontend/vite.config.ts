@@ -21,6 +21,8 @@ export default defineConfig(({ mode }) => {
         "/sessions": backendOrigin,
         "/confirmations": backendOrigin,
         "/panels": backendOrigin,
+        "/preferences": backendOrigin,
+        "/memory": backendOrigin,
       },
     },
   };

@@ -1776,6 +1776,46 @@ h3 {
   border-radius: 4px;
 }
 
+.dismissible-banner {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding-right: 38px;
+}
+
+.dismissible-banner-content {
+  flex: 1;
+  min-width: 0;
+}
+
+.dismissible-banner-close {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+  border-radius: 6px;
+  opacity: 0.6;
+  transition: opacity 120ms ease, background 120ms ease;
+}
+
+.dismissible-banner-close:hover,
+.dismissible-banner-close:focus-visible {
+  opacity: 1;
+  background: rgba(0, 0, 0, 0.06);
+  outline: none;
+}
+
 .gws-unavailable-banner {
   border-color: rgba(220, 100, 60, 0.4);
   background: rgba(255, 235, 220, 0.85);

@@ -24,6 +24,7 @@ import {
   startScopeUpgrade,
   startGoogleLogin,
 } from "./api";
+import { DismissibleBanner } from "./components/DismissibleBanner";
 import { MarkdownMessage } from "./components/MarkdownMessage";
 import { VoiceDictation } from "./components/VoiceDictation";
 import { useAuthStore } from "./stores/authStore";
@@ -1006,6 +1007,14 @@ export default function App() {
   const [gmailThreads, setGmailThreads] = useState<GmailThreadSummary[]>([]);
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [healthError, setHealthError] = useState<string | null>(null);
+  const [dismissedBanners, setDismissedBanners] = useState<Set<string>>(() => new Set());
+  const dismissBanner = (key: string) =>
+    setDismissedBanners((prev) => {
+      if (prev.has(key)) return prev;
+      const next = new Set(prev);
+      next.add(key);
+      return next;
+    });
   const recommendedScopes = useAuthStore((state) => state.recommendedScopes);
   const refresh = useAuthStore((state) => state.refresh);
   const grantedScopes = useAuthStore((state) => state.scopes);
@@ -2414,15 +2423,49 @@ export default function App() {
                 </span>
               </div>
             ) : null}
-            {error ? <div className="error-banner">{error}</div> : null}
-            {healthError ? <div className="error-banner">{healthError}</div> : null}
-            {chatError ? <div className="error-banner">{chatError}</div> : null}
-            {driveError ? <div className="error-banner">{driveError}</div> : null}
-            {gmailError ? <div className="error-banner">{gmailError}</div> : null}
-            {calendarError ? <div className="error-banner">{calendarError}</div> : null}
-            {genericPanel.error ? <div className="error-banner">{genericPanel.error}</div> : null}
-            {!gwsAvailable ? (
-              <div className="info-banner gws-unavailable-banner">
+            {error ? (
+              <DismissibleBanner className="error-banner" onDismiss={() => useAuthStore.setState({ error: null })}>
+                {error}
+              </DismissibleBanner>
+            ) : null}
+            {healthError ? (
+              <DismissibleBanner className="error-banner" onDismiss={() => setHealthError(null)}>
+                {healthError}
+              </DismissibleBanner>
+            ) : null}
+            {chatError ? (
+              <DismissibleBanner className="error-banner" onDismiss={() => setChatError(null)}>
+                {chatError}
+              </DismissibleBanner>
+            ) : null}
+            {driveError ? (
+              <DismissibleBanner className="error-banner" onDismiss={() => setDriveError(null)}>
+                {driveError}
+              </DismissibleBanner>
+            ) : null}
+            {gmailError ? (
+              <DismissibleBanner className="error-banner" onDismiss={() => setGmailError(null)}>
+                {gmailError}
+              </DismissibleBanner>
+            ) : null}
+            {calendarError ? (
+              <DismissibleBanner className="error-banner" onDismiss={() => setCalendarError(null)}>
+                {calendarError}
+              </DismissibleBanner>
+            ) : null}
+            {genericPanel.error ? (
+              <DismissibleBanner
+                className="error-banner"
+                onDismiss={() => setGenericPanel((current) => ({ ...current, error: null }))}
+              >
+                {genericPanel.error}
+              </DismissibleBanner>
+            ) : null}
+            {!gwsAvailable && !dismissedBanners.has("gws-unavailable") ? (
+              <DismissibleBanner
+                className="info-banner gws-unavailable-banner"
+                onDismiss={() => dismissBanner("gws-unavailable")}
+              >
                 <div className="scope-upgrade-copy">
                   <strong>Workspace CLI not detected</strong>
                   <p className="panel-copy">
@@ -2438,10 +2481,13 @@ export default function App() {
                     Refresh status
                   </button>
                 </div>
-              </div>
+              </DismissibleBanner>
             ) : null}
-            {fullWorkspaceScopeNotice ? (
-              <div className="info-banner scope-upgrade-banner advisory">
+            {fullWorkspaceScopeNotice && !dismissedBanners.has("full-workspace-scope") ? (
+              <DismissibleBanner
+                className="info-banner scope-upgrade-banner advisory"
+                onDismiss={() => dismissBanner("full-workspace-scope")}
+              >
                 <div className="scope-upgrade-copy">
                   <strong>{fullWorkspaceScopeNotice.title}</strong>
                   <p className="panel-copy">{fullWorkspaceScopeNotice.detail}</p>
@@ -2456,10 +2502,13 @@ export default function App() {
                     {scopeUpgradeBusy ? "Redirecting..." : fullWorkspaceScopeNotice.buttonLabel}
                   </button>
                 </div>
-              </div>
+              </DismissibleBanner>
             ) : null}
-            {activeServiceScopeNotice ? (
-              <div className={`info-banner scope-upgrade-banner ${activeServiceScopeNotice.tone === "advisory" ? "advisory" : "missing"}`}>
+            {activeServiceScopeNotice && !dismissedBanners.has(`active-scope:${activeGenericPanelService ?? ""}`) ? (
+              <DismissibleBanner
+                className={`info-banner scope-upgrade-banner ${activeServiceScopeNotice.tone === "advisory" ? "advisory" : "missing"}`}
+                onDismiss={() => dismissBanner(`active-scope:${activeGenericPanelService ?? ""}`)}
+              >
                 <div className="scope-upgrade-copy">
                   <strong>{activeServiceScopeNotice.title}</strong>
                   <p className="panel-copy">{activeServiceScopeNotice.detail}</p>
@@ -2474,10 +2523,13 @@ export default function App() {
                     {scopeUpgradeBusy ? "Redirecting..." : activeServiceScopeNotice.buttonLabel}
                   </button>
                 </div>
-              </div>
+              </DismissibleBanner>
             ) : null}
-            {activeGenericPanelService === "classroom" && hasClassroomAccess && !hasClassroomTeacherAccess ? (
-              <div className="info-banner scope-upgrade-banner advisory">
+            {activeGenericPanelService === "classroom" && hasClassroomAccess && !hasClassroomTeacherAccess && !dismissedBanners.has("classroom-teacher-scope") ? (
+              <DismissibleBanner
+                className="info-banner scope-upgrade-banner advisory"
+                onDismiss={() => dismissBanner("classroom-teacher-scope")}
+              >
                 <div className="scope-upgrade-copy">
                   <strong>Teaching a course?</strong>
                   <p className="panel-copy">
@@ -2494,7 +2546,7 @@ export default function App() {
                     {scopeUpgradeBusy ? "Redirecting..." : "Grant teacher access"}
                   </button>
                 </div>
-              </div>
+              </DismissibleBanner>
             ) : null}
 
             <div className="workspace-columns" ref={workspaceColumnsRef} style={workspaceColumnsStyle}>
@@ -3746,10 +3798,26 @@ export default function App() {
             <p className="status-chip">{authStatusLabel}</p>
           </div>
 
-          {banner ? <div className="info-banner">{banner}</div> : null}
-          {error ? <div className="error-banner">{error}</div> : null}
-          {healthError ? <div className="error-banner">{healthError}</div> : null}
-          {chatError ? <div className="error-banner">{chatError}</div> : null}
+          {banner && !dismissedBanners.has(`auth-info:${banner}`) ? (
+            <DismissibleBanner className="info-banner" onDismiss={() => dismissBanner(`auth-info:${banner}`)}>
+              {banner}
+            </DismissibleBanner>
+          ) : null}
+          {error ? (
+            <DismissibleBanner className="error-banner" onDismiss={() => useAuthStore.setState({ error: null })}>
+              {error}
+            </DismissibleBanner>
+          ) : null}
+          {healthError ? (
+            <DismissibleBanner className="error-banner" onDismiss={() => setHealthError(null)}>
+              {healthError}
+            </DismissibleBanner>
+          ) : null}
+          {chatError ? (
+            <DismissibleBanner className="error-banner" onDismiss={() => setChatError(null)}>
+              {chatError}
+            </DismissibleBanner>
+          ) : null}
 
           {status === "loading" ? (
             <div className="loading-state">

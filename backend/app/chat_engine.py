@@ -20,7 +20,12 @@ from google.genai import types
 
 from app.config import get_settings
 from app.crypto import decrypt_refresh_token
-from app.db import get_user_identity, get_user_token_state, update_user_access_token
+from app.db import (
+    get_user_identity,
+    get_user_token_state,
+    update_user_access_token,
+    upsert_memory_entry,
+)
 from app.gws import ExecutionOutcome, execute_workspace_argv, resolve_gws_binary, run_gws
 from app.google_oauth import refresh_google_access_token
 
@@ -911,6 +916,36 @@ def _function_declarations() -> list[dict[str, Any]]:
                 "required": ["argv"],
             },
         },
+        {
+            "name": "remember",
+            "description": (
+                "Save a durable fact about the user into their personal memory store. "
+                "Use ONLY for facts that will still be true in future conversations — "
+                "their name, course/team names (e.g. 'FCS = Foundations of Computer Security'), "
+                "recurring contacts, timezone, working hours, persistent preferences. "
+                "Do NOT use for transient state ('they're in a meeting right now'), turn-local context, "
+                "or anything the user did not explicitly share. The key should be a short snake_case "
+                "identifier (e.g. 'research_methods_prof'); the value is the fact itself."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "key": {
+                        "type": "string",
+                        "description": "Short snake_case identifier for the fact (1-256 chars).",
+                    },
+                    "value": {
+                        "type": "string",
+                        "description": "The fact to remember (1-4096 chars).",
+                    },
+                    "pinned": {
+                        "type": "boolean",
+                        "description": "If true, this fact is never evicted when the memory store fills up. Reserve for truly load-bearing facts.",
+                    },
+                },
+                "required": ["key", "value"],
+            },
+        },
     ]
 
 
@@ -1061,6 +1096,16 @@ def _dispatch_tool(function_call: types.FunctionCall | LLMFunctionCallRequest, u
             if not isinstance(argv, list) or not all(isinstance(item, str) for item in argv):
                 return _tool_error(tool_name, [], "The argv argument must be a list of strings.")
             return gws_exec(list(argv), user_id)
+
+        if tool_name == "remember":
+            key = _clean_text(str(raw_args.get("key", "")))
+            value = str(raw_args.get("value", ""))
+            pinned = bool(raw_args.get("pinned", False))
+            if not key:
+                return _tool_error(tool_name, [], "Missing required argument: key.")
+            if not value.strip():
+                return _tool_error(tool_name, [], "Missing required argument: value.")
+            return remember_fact(user_id=user_id, key=key, value=value, pinned=pinned)
     except Exception as exc:
         argv = raw_args.get("argv") if isinstance(raw_args.get("argv"), list) else []
         argv_list = [str(item) for item in argv] if argv else []
@@ -1265,6 +1310,45 @@ def gws_exec(argv: list[str], user_id: str) -> ToolExecution:
         exit_code=outcome.exit_code,
         duration_ms=outcome.duration_ms,
         metadata=metadata,
+    )
+
+
+def remember_fact(*, user_id: str, key: str, value: str, pinned: bool = False) -> ToolExecution:
+    """Write a fact into the user's shared memory store on behalf of the LLM.
+
+    Distinct from the /memory PUT route because (a) source='llm', and (b)
+    errors come back as ToolExecution failures the model can read and recover
+    from rather than HTTP 400s.
+    """
+    started = time.perf_counter()
+    argv_repr = [key, value, "pinned=true" if pinned else "pinned=false"]
+    try:
+        row = upsert_memory_entry(
+            user_id=user_id,
+            key=key,
+            value=value,
+            pinned=pinned,
+            source="llm",
+        )
+    except ValueError as exc:
+        return _tool_error("remember", argv_repr, str(exc))
+
+    duration_ms = int((time.perf_counter() - started) * 1000)
+    return ToolExecution(
+        tool="remember",
+        argv=argv_repr,
+        result_json={
+            "ok": True,
+            "stored": {
+                "key": str(row["key"]),
+                "value": str(row["value"]),
+                "pinned": bool(row["pinned"]),
+                "source": str(row["source"]),
+                "updated_at": str(row["updated_at"]),
+            },
+        },
+        exit_code=0,
+        duration_ms=duration_ms,
     )
 
 

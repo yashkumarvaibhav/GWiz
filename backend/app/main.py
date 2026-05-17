@@ -13,6 +13,7 @@ from app.routes.auth import router as auth_router
 from app.routes.confirmations import router as confirmations_router
 from app.routes.health import router as health_router
 from app.routes.panels import router as panels_router
+from app.routes.memory import router as memory_router
 from app.routes.preferences import router as preferences_router
 from app.routes.sessions import router as sessions_router
 
@@ -40,6 +41,7 @@ app.include_router(health_router)
 app.include_router(auth_router)
 app.include_router(confirmations_router)
 app.include_router(panels_router)
+app.include_router(memory_router)
 app.include_router(preferences_router)
 app.include_router(sessions_router)
 

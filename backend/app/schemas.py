@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 
 
 class UserProfile(BaseModel):
@@ -296,3 +296,61 @@ class GenericPanelListResponse(BaseModel):
 class GenericPanelDetailResponse(BaseModel):
     service: str
     item: dict[str, Any]
+
+
+# ---------------------------------------------------------------------------
+# Phase 6 — Preferences + Shared Memory
+# ---------------------------------------------------------------------------
+
+
+ResponseStyle = Literal["concise", "balanced", "detailed"]
+
+
+class UserPreferences(BaseModel):
+    """Per-user typed preferences. Defaults mirror the DB schema so callers
+    that haven't saved anything yet still get a usable record."""
+
+    preferred_meeting_duration_minutes: int = Field(default=30, ge=5, le=480)
+    preferred_hour_start: int = Field(default=9, ge=0, le=23)
+    preferred_hour_end: int = Field(default=18, ge=1, le=24)
+    default_timezone: str = Field(default="UTC", min_length=1, max_length=64)
+    response_style: ResponseStyle = "balanced"
+    updated_at: str | None = None
+
+    @field_validator("preferred_hour_end")
+    @classmethod
+    def _end_after_start(cls, v: int, info) -> int:
+        start = info.data.get("preferred_hour_start")
+        if start is not None and v <= start:
+            raise ValueError("preferred_hour_end must be greater than preferred_hour_start")
+        return v
+
+
+class UpdatePreferencesRequest(BaseModel):
+    preferred_meeting_duration_minutes: int = Field(ge=5, le=480)
+    preferred_hour_start: int = Field(ge=0, le=23)
+    preferred_hour_end: int = Field(ge=1, le=24)
+    default_timezone: str = Field(min_length=1, max_length=64)
+    response_style: ResponseStyle
+
+
+MemorySource = Literal["user", "llm"]
+
+
+class MemoryEntry(BaseModel):
+    key: str
+    value: str
+    pinned: bool = False
+    source: MemorySource = "user"
+    updated_at: str
+
+
+class MemoryListResponse(BaseModel):
+    entries: list[MemoryEntry]
+    total: int
+    cap: int
+
+
+class UpsertMemoryRequest(BaseModel):
+    value: str = Field(min_length=1, max_length=4096)
+    pinned: bool = False

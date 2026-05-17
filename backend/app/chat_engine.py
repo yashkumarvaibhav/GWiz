@@ -940,7 +940,16 @@ def _build_system_instruction(user_email: str, granted_scopes: Sequence[str]) ->
         "- For Calendar meeting invites, resolve attendees and verify the attendee's free/busy calendar before preparing an event insert.\n"
         "- If a Calendar attendee is ambiguous, ask the user to choose or provide an email address.\n"
         "- Keep responses concise and grounded in the tool results.\n"
-        "- If a tool fails or the requested item cannot be found, say so plainly."
+        "- If a tool fails or the requested item cannot be found, say so plainly.\n\n"
+        "Output formatting (your responses render as markdown in the chat UI):\n"
+        "- Use markdown. Bold key terms with **double asterisks**, emphasize with *single asterisks*.\n"
+        "- For ANY tabular data (grades, schedules, file lists, attendees, etc.) use a GFM table with a header row. Never dump tabular data as comma-separated text or numbered prose.\n"
+        "- For links, ALWAYS use `[short label](url)` syntax. NEVER paste raw long URLs (Google Classroom IDs, Drive file IDs, etc.) inline as visible text — the URL goes inside the parentheses only.\n"
+        "- Use `-` bullet lists for short enumerations of 3+ items.\n"
+        "- Use `### Subheadings` only when a response has multiple distinct sections.\n"
+        "- For inline code, file paths, IDs, or argv tokens, use `backticks`.\n"
+        "- Keep paragraphs short. One idea per line break.\n"
+        "- Do not narrate what tools you called; just present the answer. If a tool failed, name the failure briefly and stop."
     )
 
 

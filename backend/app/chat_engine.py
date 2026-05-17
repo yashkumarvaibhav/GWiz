@@ -21,7 +21,7 @@ from google.genai import types
 from app.config import get_settings
 from app.crypto import decrypt_refresh_token
 from app.db import get_user_identity, get_user_token_state, update_user_access_token
-from app.gws import resolve_gws_binary, run_gws
+from app.gws import ExecutionOutcome, execute_workspace_argv, resolve_gws_binary, run_gws
 from app.google_oauth import refresh_google_access_token
 
 
@@ -93,6 +93,7 @@ class ToolExecution:
     result_json: object | None
     exit_code: int
     duration_ms: int
+    metadata: dict[str, Any] | None = None
 
 
 @dataclass
@@ -1008,13 +1009,16 @@ def _tool_payload_for_model(tool_call: ToolExecution) -> dict[str, Any]:
                 "original_length": len(serialized),
             }
 
-    return {
+    payload: dict[str, Any] = {
         "tool": tool_call.tool,
         "argv": tool_call.argv,
         "exit_code": tool_call.exit_code,
         "duration_ms": tool_call.duration_ms,
         "result": result_payload,
     }
+    if tool_call.metadata:
+        payload["metadata"] = tool_call.metadata
+    return payload
 
 
 def _tool_requests_confirmation(tool_call: ToolExecution) -> bool:
@@ -1228,27 +1232,35 @@ def gws_exec(argv: list[str], user_id: str) -> ToolExecution:
         )
 
     access_token = _current_access_token(user_id)
-    started = time.perf_counter()
-    completed = run_gws(argv, access_token)
-    duration_ms = int((time.perf_counter() - started) * 1000)
-    result_json = _parse_json_payload(completed.stdout)
+    outcome = execute_workspace_argv(argv, access_token)
 
-    if completed.returncode != 0 and _is_auth_error(result_json, completed.stderr):
+    if outcome.exit_code != 0 and _is_auth_error(outcome.payload, outcome.stderr):
         refreshed_token = _current_access_token(user_id)
-        retry_started = time.perf_counter()
-        completed = run_gws(argv, refreshed_token)
-        duration_ms += int((time.perf_counter() - retry_started) * 1000)
-        result_json = _parse_json_payload(completed.stdout)
+        retry = execute_workspace_argv(argv, refreshed_token)
+        outcome = ExecutionOutcome(
+            source=retry.source,
+            exit_code=retry.exit_code,
+            stderr=retry.stderr,
+            duration_ms=outcome.duration_ms + retry.duration_ms,
+            payload=retry.payload,
+            raw_stdout=retry.raw_stdout,
+        )
 
+    result_json = outcome.payload
     if result_json is None:
-        result_json = {"stderr": completed.stderr.strip()} if completed.stderr.strip() else None
+        result_json = {"stderr": outcome.stderr.strip()} if outcome.stderr.strip() else None
+
+    metadata: dict[str, Any] | None = None
+    if outcome.via_fallback:
+        metadata = {"via_fallback": True, "source": outcome.source}
 
     return ToolExecution(
         tool="gws_exec",
         argv=argv,
         result_json=result_json,
-        exit_code=completed.returncode,
-        duration_ms=duration_ms,
+        exit_code=outcome.exit_code,
+        duration_ms=outcome.duration_ms,
+        metadata=metadata,
     )
 
 
@@ -1258,19 +1270,22 @@ def execute_confirmed_mutation(argv: list[str], user_id: str) -> ToolExecution:
         return gws_exec(argv, user_id)
 
     access_token = _current_access_token(user_id)
-    started = time.perf_counter()
-    completed = run_gws(argv, access_token)
-    duration_ms = int((time.perf_counter() - started) * 1000)
-    result_json = _parse_json_payload(completed.stdout)
+    outcome = execute_workspace_argv(argv, access_token)
+    result_json = outcome.payload
     if result_json is None:
-        result_json = {"stderr": completed.stderr.strip()} if completed.stderr.strip() else None
+        result_json = {"stderr": outcome.stderr.strip()} if outcome.stderr.strip() else None
+
+    metadata: dict[str, Any] | None = None
+    if outcome.via_fallback:
+        metadata = {"via_fallback": True, "source": outcome.source}
 
     return ToolExecution(
         tool="gws_exec",
         argv=argv,
         result_json=result_json,
-        exit_code=completed.returncode,
-        duration_ms=duration_ms,
+        exit_code=outcome.exit_code,
+        duration_ms=outcome.duration_ms,
+        metadata=metadata,
     )
 
 

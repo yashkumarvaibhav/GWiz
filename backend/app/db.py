@@ -64,6 +64,7 @@ CREATE TABLE IF NOT EXISTS tool_calls (
     result_full_path TEXT,
     exit_code INTEGER,
     duration_ms INTEGER,
+    metadata_json TEXT,
     ts TEXT NOT NULL
 );
 
@@ -124,6 +125,11 @@ def initialize_database() -> None:
         }
         if "metadata_json" not in existing_columns:
             connection.execute("ALTER TABLE messages ADD COLUMN metadata_json TEXT")
+        tool_call_columns = {
+            row[1] for row in connection.execute("PRAGMA table_info(tool_calls)").fetchall()
+        }
+        if "metadata_json" not in tool_call_columns:
+            connection.execute("ALTER TABLE tool_calls ADD COLUMN metadata_json TEXT")
         connection.commit()
 
 
@@ -439,6 +445,7 @@ def create_tool_call(
     exit_code: int,
     duration_ms: int,
     result_full_path: str | None = None,
+    metadata: dict[str, object] | None = None,
 ) -> sqlite3.Row:
     tool_call_id = new_ulid("tool")
     now = utc_now()
@@ -455,9 +462,10 @@ def create_tool_call(
                 result_full_path,
                 exit_code,
                 duration_ms,
+                metadata_json,
                 ts
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 tool_call_id,
@@ -468,13 +476,14 @@ def create_tool_call(
                 result_full_path,
                 exit_code,
                 duration_ms,
+                json.dumps(metadata) if metadata else None,
                 now,
             ),
         )
         connection.commit()
         row = connection.execute(
             """
-            SELECT id, message_id, tool, argv_json, result_json, exit_code, duration_ms, ts
+            SELECT id, message_id, tool, argv_json, result_json, exit_code, duration_ms, metadata_json, ts
             FROM tool_calls
             WHERE id = ?
             """,
@@ -491,7 +500,7 @@ def list_tool_calls(chat_session_id: str) -> list[sqlite3.Row]:
     with connect() as connection:
         rows = connection.execute(
             """
-            SELECT tc.id, tc.message_id, tc.tool, tc.argv_json, tc.result_json, tc.exit_code, tc.duration_ms, tc.ts
+            SELECT tc.id, tc.message_id, tc.tool, tc.argv_json, tc.result_json, tc.exit_code, tc.duration_ms, tc.metadata_json, tc.ts
             FROM tool_calls tc
             JOIN messages m ON m.id = tc.message_id
             WHERE m.chat_session_id = ?

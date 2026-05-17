@@ -58,6 +58,12 @@ def _serialize_message(row) -> StoredMessage:
 
 
 def _serialize_tool_call(row) -> ToolCallRecord:
+    metadata_value = None
+    if "metadata_json" in row.keys() and row["metadata_json"]:
+        try:
+            metadata_value = json.loads(str(row["metadata_json"]))
+        except json.JSONDecodeError:
+            metadata_value = None
     return ToolCallRecord(
         id=str(row["id"]),
         message_id=str(row["message_id"]),
@@ -66,6 +72,7 @@ def _serialize_tool_call(row) -> ToolCallRecord:
         result_json=json.loads(str(row["result_json"])) if row["result_json"] else None,
         exit_code=int(row["exit_code"]),
         duration_ms=int(row["duration_ms"]),
+        metadata=metadata_value,
         ts=str(row["ts"]),
     )
 
@@ -215,6 +222,7 @@ def post_message(
             result_json=tool_call.result_json,
             exit_code=tool_call.exit_code,
             duration_ms=tool_call.duration_ms,
+            metadata=tool_call.metadata,
         )
         persisted_tool_calls.append(_serialize_tool_call(tool_call_row))
 

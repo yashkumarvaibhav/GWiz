@@ -84,6 +84,7 @@ def approve_confirmation(
         result_json=execution.result_json,
         exit_code=execution.exit_code,
         duration_ms=execution.duration_ms,
+        metadata=execution.metadata,
     )
     tool_calls: list[ToolCallRecord] = [_serialize_tool_call(tool_call_row)]
 
@@ -133,6 +134,7 @@ def edit_confirmation(
         result_json=execution.result_json,
         exit_code=execution.exit_code,
         duration_ms=execution.duration_ms,
+        metadata=execution.metadata,
     )
     tool_calls: list[ToolCallRecord] = [_serialize_tool_call(tool_call_row)]
 

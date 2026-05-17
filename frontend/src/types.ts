@@ -84,6 +84,12 @@ export type MessageMetadata = {
   };
 };
 
+export type ToolCallMetadata = {
+  via_fallback?: boolean;
+  source?: "cli" | "rest_fallback";
+  [key: string]: unknown;
+};
+
 export type ToolCallRecord = {
   id: string;
   message_id: string;
@@ -92,6 +98,7 @@ export type ToolCallRecord = {
   result_json?: unknown;
   exit_code: number;
   duration_ms: number;
+  metadata?: ToolCallMetadata | null;
   ts: string;
 };
 

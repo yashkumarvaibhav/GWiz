@@ -58,6 +58,7 @@ class ToolCallRecord(BaseModel):
     result_json: Any | None = None
     exit_code: int
     duration_ms: int
+    metadata: dict[str, Any] | None = None
     ts: str
 
 

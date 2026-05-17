@@ -97,11 +97,39 @@ CREATE TABLE IF NOT EXISTS help_cache (
     fetched_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS user_preferences (
+    user_id TEXT PRIMARY KEY REFERENCES users(id),
+    preferred_meeting_duration_minutes INTEGER NOT NULL DEFAULT 30,
+    preferred_hour_start INTEGER NOT NULL DEFAULT 9,
+    preferred_hour_end INTEGER NOT NULL DEFAULT 18,
+    default_timezone TEXT NOT NULL DEFAULT 'UTC',
+    response_style TEXT NOT NULL DEFAULT 'balanced',
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS shared_memory (
+    user_id TEXT NOT NULL REFERENCES users(id),
+    key TEXT NOT NULL,
+    value TEXT NOT NULL,
+    pinned INTEGER NOT NULL DEFAULT 0,
+    source TEXT NOT NULL DEFAULT 'user',
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, key)
+);
+
 CREATE INDEX IF NOT EXISTS idx_web_sessions_user_id ON web_sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_chat_sessions_user_id ON chat_sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_messages_chat_session_id ON messages(chat_session_id);
 CREATE INDEX IF NOT EXISTS idx_confirmations_session_id ON confirmations(chat_session_id);
+CREATE INDEX IF NOT EXISTS idx_shared_memory_user ON shared_memory(user_id, pinned DESC, updated_at DESC);
 """
+
+
+# Per-user caps for shared memory. Values past these limits trigger eviction
+# of the oldest unpinned entry on the next upsert.
+MEMORY_MAX_ENTRIES_PER_USER = 100
+MEMORY_MAX_KEY_CHARS = 256
+MEMORY_MAX_VALUE_CHARS = 4096
 
 
 def utc_now() -> str:
@@ -728,3 +756,224 @@ def create_execution(
         raise ValueError("Execution was not created")
 
     return row
+
+
+# ---------------------------------------------------------------------------
+# User preferences (Phase 6) — typed, user-set state injected into the system
+# prompt at every turn. Defaults come from the schema CREATE TABLE so reading
+# always returns a usable record even before the user has touched Settings.
+# ---------------------------------------------------------------------------
+
+
+def get_user_preferences(user_id: str) -> sqlite3.Row | None:
+    with connect() as connection:
+        return connection.execute(
+            """
+            SELECT user_id,
+                   preferred_meeting_duration_minutes,
+                   preferred_hour_start,
+                   preferred_hour_end,
+                   default_timezone,
+                   response_style,
+                   updated_at
+            FROM user_preferences
+            WHERE user_id = ?
+            """,
+            (user_id,),
+        ).fetchone()
+
+
+def upsert_user_preferences(
+    *,
+    user_id: str,
+    preferred_meeting_duration_minutes: int,
+    preferred_hour_start: int,
+    preferred_hour_end: int,
+    default_timezone: str,
+    response_style: str,
+) -> sqlite3.Row:
+    now = utc_now()
+    with connect() as connection:
+        connection.execute(
+            """
+            INSERT INTO user_preferences (
+                user_id,
+                preferred_meeting_duration_minutes,
+                preferred_hour_start,
+                preferred_hour_end,
+                default_timezone,
+                response_style,
+                updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+                preferred_meeting_duration_minutes = excluded.preferred_meeting_duration_minutes,
+                preferred_hour_start = excluded.preferred_hour_start,
+                preferred_hour_end = excluded.preferred_hour_end,
+                default_timezone = excluded.default_timezone,
+                response_style = excluded.response_style,
+                updated_at = excluded.updated_at
+            """,
+            (
+                user_id,
+                preferred_meeting_duration_minutes,
+                preferred_hour_start,
+                preferred_hour_end,
+                default_timezone,
+                response_style,
+                now,
+            ),
+        )
+        connection.commit()
+        row = connection.execute(
+            """
+            SELECT user_id,
+                   preferred_meeting_duration_minutes,
+                   preferred_hour_start,
+                   preferred_hour_end,
+                   default_timezone,
+                   response_style,
+                   updated_at
+            FROM user_preferences
+            WHERE user_id = ?
+            """,
+            (user_id,),
+        ).fetchone()
+
+    if row is None:
+        raise ValueError("User preferences upsert did not return a row")
+    return row
+
+
+# ---------------------------------------------------------------------------
+# Shared memory (Phase 6) — free-form key/value the user OR the LLM (via the
+# `remember` tool) can write. Per-user; never crosses user boundaries.
+# ---------------------------------------------------------------------------
+
+
+def list_memory_entries(user_id: str) -> list[sqlite3.Row]:
+    with connect() as connection:
+        return list(connection.execute(
+            """
+            SELECT user_id, key, value, pinned, source, updated_at
+            FROM shared_memory
+            WHERE user_id = ?
+            ORDER BY pinned DESC, updated_at DESC
+            """,
+            (user_id,),
+        ).fetchall())
+
+
+def get_memory_entry(user_id: str, key: str) -> sqlite3.Row | None:
+    with connect() as connection:
+        return connection.execute(
+            """
+            SELECT user_id, key, value, pinned, source, updated_at
+            FROM shared_memory
+            WHERE user_id = ? AND key = ?
+            """,
+            (user_id, key),
+        ).fetchone()
+
+
+def count_memory_entries(user_id: str) -> int:
+    with connect() as connection:
+        row = connection.execute(
+            "SELECT COUNT(*) AS n FROM shared_memory WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+    return int(row["n"]) if row else 0
+
+
+def upsert_memory_entry(
+    *,
+    user_id: str,
+    key: str,
+    value: str,
+    pinned: bool = False,
+    source: str = "user",
+) -> sqlite3.Row:
+    """Insert or update a memory entry. If the user is over the cap and this
+    is a new key, the oldest unpinned entry is evicted to make room.
+
+    Validation lives here so both the HTTP route and the chat-engine tool
+    enforce the same limits without duplicating logic.
+    """
+    if not key or not key.strip():
+        raise ValueError("memory key cannot be empty")
+    if len(key) > MEMORY_MAX_KEY_CHARS:
+        raise ValueError(f"memory key exceeds {MEMORY_MAX_KEY_CHARS} characters")
+    if len(value) > MEMORY_MAX_VALUE_CHARS:
+        raise ValueError(f"memory value exceeds {MEMORY_MAX_VALUE_CHARS} characters")
+    if source not in ("user", "llm"):
+        raise ValueError(f"memory source must be 'user' or 'llm' (got {source!r})")
+
+    now = utc_now()
+    with connect() as connection:
+        existing = connection.execute(
+            "SELECT 1 FROM shared_memory WHERE user_id = ? AND key = ?",
+            (user_id, key),
+        ).fetchone()
+        if existing is None:
+            total = connection.execute(
+                "SELECT COUNT(*) AS n FROM shared_memory WHERE user_id = ?",
+                (user_id,),
+            ).fetchone()
+            if total and int(total["n"]) >= MEMORY_MAX_ENTRIES_PER_USER:
+                # Evict oldest unpinned entry to make room. If everything is
+                # pinned the user has explicitly chosen to keep all entries —
+                # refuse the new write rather than break their pin contract.
+                victim = connection.execute(
+                    """
+                    SELECT key FROM shared_memory
+                    WHERE user_id = ? AND pinned = 0
+                    ORDER BY updated_at ASC
+                    LIMIT 1
+                    """,
+                    (user_id,),
+                ).fetchone()
+                if victim is None:
+                    raise ValueError(
+                        f"memory is full ({MEMORY_MAX_ENTRIES_PER_USER} entries) and all "
+                        "entries are pinned — unpin or delete some before adding more"
+                    )
+                connection.execute(
+                    "DELETE FROM shared_memory WHERE user_id = ? AND key = ?",
+                    (user_id, victim["key"]),
+                )
+
+        connection.execute(
+            """
+            INSERT INTO shared_memory (user_id, key, value, pinned, source, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(user_id, key) DO UPDATE SET
+                value = excluded.value,
+                pinned = excluded.pinned,
+                source = excluded.source,
+                updated_at = excluded.updated_at
+            """,
+            (user_id, key, value, 1 if pinned else 0, source, now),
+        )
+        connection.commit()
+        row = connection.execute(
+            """
+            SELECT user_id, key, value, pinned, source, updated_at
+            FROM shared_memory
+            WHERE user_id = ? AND key = ?
+            """,
+            (user_id, key),
+        ).fetchone()
+
+    if row is None:
+        raise ValueError("memory upsert did not return a row")
+    return row
+
+
+def delete_memory_entry(user_id: str, key: str) -> bool:
+    with connect() as connection:
+        cursor = connection.execute(
+            "DELETE FROM shared_memory WHERE user_id = ? AND key = ?",
+            (user_id, key),
+        )
+        connection.commit()
+    return cursor.rowcount > 0

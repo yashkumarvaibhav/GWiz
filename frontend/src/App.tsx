@@ -25,6 +25,7 @@ import {
   startGoogleLogin,
 } from "./api";
 import { MarkdownMessage } from "./components/MarkdownMessage";
+import { VoiceDictation } from "./components/VoiceDictation";
 import { useAuthStore } from "./stores/authStore";
 import type {
   CalendarEventDetail,
@@ -2697,6 +2698,14 @@ export default function App() {
                             value={draft}
                           />
                           <div className="composer-actions">
+                            <VoiceDictation
+                              disabled={chatBusy}
+                              onError={(message) => setChatError(message)}
+                              onTranscript={(text, isFinal) => {
+                                if (!isFinal) return;
+                                setDraft((current) => (current ? `${current.trimEnd()} ${text}` : text));
+                              }}
+                            />
                             <button
                               className="primary-button"
                               disabled={chatBusy || !draft.trim()}

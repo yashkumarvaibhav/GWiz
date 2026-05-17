@@ -1742,6 +1742,38 @@ h3 {
   color: rgb(63, 173, 168);
 }
 
+.mic-button {
+  appearance: none;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.92);
+  color: var(--ink-900);
+  border-radius: 999px;
+  width: 36px;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1rem;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.mic-button:hover:not(:disabled) {
+  border-color: rgb(63, 173, 168);
+  background: rgba(63, 173, 168, 0.08);
+}
+
+.mic-button.recording {
+  background: rgba(220, 60, 60, 0.12);
+  border-color: rgba(220, 60, 60, 0.45);
+  color: rgb(180, 40, 40);
+}
+
+.mic-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
 .markdown-message {
   color: var(--ink-900);
   line-height: 1.62;

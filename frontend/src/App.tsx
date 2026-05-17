@@ -24,6 +24,7 @@ import {
   startScopeUpgrade,
   startGoogleLogin,
 } from "./api";
+import { MarkdownMessage } from "./components/MarkdownMessage";
 import { useAuthStore } from "./stores/authStore";
 import type {
   CalendarEventDetail,
@@ -2622,7 +2623,11 @@ export default function App() {
                               return (
                                 <article className={`message-card ${message.role === "user" ? "user" : "assistant"}`} key={message.id}>
                                   <span className="message-role">{message.role === "user" ? "You" : "Assistant"}</span>
-                                  <p className="message-body">{message.content}</p>
+                                  {message.role === "assistant" ? (
+                                    <MarkdownMessage content={message.content} />
+                                  ) : (
+                                    <p className="message-body">{message.content}</p>
+                                  )}
                                   {isLastAssistant && promptOptions.length > 0 && !pendingConfirmation ? (
                                     <div className="prompt-option-chips">
                                       {promptOptions.map((option) => (

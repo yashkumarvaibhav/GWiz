@@ -3,7 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter
 
 from app.config import get_settings
-from app.gws import is_gws_available, resolve_gws_binary
+from app.gws import gws_version, is_gws_available, resolve_gws_binary
 from app.schemas import GwsStatus, HealthResponse, SetupStatus
 
 
@@ -24,6 +24,7 @@ def health() -> HealthResponse:
             configured_path=settings.gws_bin_path,
             resolved_path=resolve_gws_binary(),
             available=is_gws_available(),
+            version=gws_version(),
         ),
         setup=SetupStatus(
             oauth_configured=oauth_configured,

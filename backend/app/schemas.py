@@ -115,6 +115,7 @@ class GwsStatus(BaseModel):
     configured_path: str
     resolved_path: str | None = None
     available: bool
+    version: str | None = None
 
 
 class SetupStatus(BaseModel):

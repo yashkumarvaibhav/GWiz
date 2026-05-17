@@ -295,3 +295,46 @@ register(("calendar", "events", "get"), _calendar_events_get)
 register(("calendar", "events", "insert"), _calendar_events_insert)
 register(("calendar", "freebusy", "query"), _calendar_freebusy_query)
 register(("calendar", "calendarList", "list"), _calendar_list)
+
+
+# ---------------------------------------------------------------------------
+# Drive handlers
+# https://developers.google.com/drive/api/v3/reference
+# ---------------------------------------------------------------------------
+
+_DRIVE_BASE = "https://www.googleapis.com/drive/v3"
+
+# A reasonable default field set for list/get when caller doesn't specify.
+# Without this Drive returns a minimal projection that's useless for chat
+# display (id, name only). The full list matches what panels.py already
+# requests for Drive panel rows.
+_DRIVE_FILE_FIELDS = (
+    "id,name,mimeType,modifiedTime,size,iconLink,thumbnailLink,webViewLink,"
+    "webContentLink,parents,owners(displayName,emailAddress),trashed,starred,shared"
+)
+
+
+def _drive_files_list(_path, params, token) -> SourcedResult:
+    params.setdefault("fields", f"files({_DRIVE_FILE_FIELDS}),nextPageToken")
+    return _http_get(f"{_DRIVE_BASE}/files", token=token, params=params)
+
+
+def _drive_files_get(_path, params, token) -> SourcedResult:
+    file_id = params.pop("fileId", None) or params.pop("id", None)
+    if not file_id:
+        return _missing_param("fileId", "drive.files.get")
+    if params.get("alt") == "media":
+        # Binary download — REST fallback can't surface that as JSON.
+        # Caller (the LLM) should ask for metadata only, or fall back to
+        # the CLI which streams the bytes to disk.
+        return SourcedResult(
+            source="rest_fallback",
+            payload=None,
+            error="REST fallback does not support binary file downloads (alt=media); use the CLI or omit alt",
+        )
+    params.setdefault("fields", _DRIVE_FILE_FIELDS)
+    return _http_get(f"{_DRIVE_BASE}/files/{file_id}", token=token, params=params)
+
+
+register(("drive", "files", "list"), _drive_files_list)
+register(("drive", "files", "get"), _drive_files_get)

@@ -26,6 +26,7 @@ import {
 } from "./api";
 import { DismissibleBanner } from "./components/DismissibleBanner";
 import { MarkdownMessage } from "./components/MarkdownMessage";
+import { SettingsPanel } from "./components/SettingsPanel";
 import { VoiceDictation } from "./components/VoiceDictation";
 import { useAuthStore } from "./stores/authStore";
 import type {
@@ -1007,6 +1008,7 @@ export default function App() {
   const [gmailThreads, setGmailThreads] = useState<GmailThreadSummary[]>([]);
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [healthError, setHealthError] = useState<string | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [dismissedBanners, setDismissedBanners] = useState<Set<string>>(() => new Set());
   const dismissBanner = (key: string) =>
     setDismissedBanners((prev) => {
@@ -2409,11 +2411,20 @@ export default function App() {
                   <div className="user-avatar placeholder workspace-avatar">{(user.name ?? user.email).slice(0, 1)}</div>
                 )}
                 <p className="workspace-email">{user.email}</p>
+                <button
+                  aria-label="Open settings"
+                  className="secondary-button"
+                  onClick={() => setSettingsOpen(true)}
+                  type="button"
+                >
+                  Settings
+                </button>
                 <button className="secondary-button" onClick={() => void signOut()} type="button">
                   Sign out
                 </button>
               </div>
             </header>
+            <SettingsPanel open={settingsOpen} onClose={() => setSettingsOpen(false)} />
 
             {demoMode ? (
               <div className="demo-mode-banner" role="alert">

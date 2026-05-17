@@ -12,11 +12,16 @@ import type {
   GmailThreadDetail,
   GmailThreadListResponse,
   HealthResponse,
+  MemoryEntry,
+  MemoryListResponse,
   PostMessageResponse,
   ResolveConfirmationResponse,
   ScopeUpgradeResponse,
   SessionDetailResponse,
+  UpdatePreferencesRequest,
   UpdateSessionRequest,
+  UpsertMemoryRequest,
+  UserPreferences,
   ViewContext,
 } from "./types";
 
@@ -309,6 +314,40 @@ export async function startScopeUpgrade(scopes: string[]): Promise<void> {
 
 export function startGoogleLogin(): void {
   window.location.assign("/auth/google/login");
+}
+
+export async function fetchPreferences(): Promise<UserPreferences> {
+  return requestJson<UserPreferences>("/preferences");
+}
+
+export async function updatePreferences(payload: UpdatePreferencesRequest): Promise<UserPreferences> {
+  return requestJson<UserPreferences>("/preferences", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchMemory(): Promise<MemoryListResponse> {
+  return requestJson<MemoryListResponse>("/memory");
+}
+
+export async function upsertMemory(key: string, payload: UpsertMemoryRequest): Promise<MemoryEntry> {
+  return requestJson<MemoryEntry>(`/memory/${encodeURIComponent(key)}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteMemory(key: string): Promise<void> {
+  const response = await fetch(`/memory/${encodeURIComponent(key)}`, {
+    method: "DELETE",
+    credentials: "include",
+  });
+  if (!response.ok && response.status !== 204) {
+    throw new RequestError(`Request failed with status ${response.status}`, response.status);
+  }
 }
 
 export { RequestError };

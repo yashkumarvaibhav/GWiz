@@ -201,6 +201,46 @@ export type HealthResponse = {
   demo_mode?: boolean;
 };
 
+export type ResponseStyle = "concise" | "balanced" | "detailed";
+
+export type UserPreferences = {
+  preferred_meeting_duration_minutes: number;
+  preferred_hour_start: number;
+  preferred_hour_end: number;
+  default_timezone: string;
+  response_style: ResponseStyle;
+  updated_at?: string | null;
+};
+
+export type UpdatePreferencesRequest = {
+  preferred_meeting_duration_minutes: number;
+  preferred_hour_start: number;
+  preferred_hour_end: number;
+  default_timezone: string;
+  response_style: ResponseStyle;
+};
+
+export type MemorySource = "user" | "llm";
+
+export type MemoryEntry = {
+  key: string;
+  value: string;
+  pinned: boolean;
+  source: MemorySource;
+  updated_at: string;
+};
+
+export type MemoryListResponse = {
+  entries: MemoryEntry[];
+  total: number;
+  cap: number;
+};
+
+export type UpsertMemoryRequest = {
+  value: string;
+  pinned: boolean;
+};
+
 export type GmailThreadSummary = {
   id: string;
   subject: string;

@@ -235,3 +235,63 @@ register(("gmail", "users", "messages", "get"), _gmail_messages_get)
 register(("gmail", "users", "messages", "send"), _gmail_messages_send)
 register(("gmail", "users", "threads", "list"), _gmail_threads_list)
 register(("gmail", "users", "threads", "get"), _gmail_threads_get)
+
+
+# ---------------------------------------------------------------------------
+# Calendar handlers
+# https://developers.google.com/calendar/api/v3/reference
+# ---------------------------------------------------------------------------
+
+_CALENDAR_BASE = "https://www.googleapis.com/calendar/v3"
+
+
+def _calendar_id(params: dict[str, Any]) -> str:
+    return str(params.pop("calendarId", "primary"))
+
+
+def _calendar_events_list(_path, params, token) -> SourcedResult:
+    cal_id = _calendar_id(params)
+    return _http_get(f"{_CALENDAR_BASE}/calendars/{cal_id}/events", token=token, params=params)
+
+
+def _calendar_events_get(_path, params, token) -> SourcedResult:
+    cal_id = _calendar_id(params)
+    event_id = params.pop("eventId", None) or params.pop("id", None)
+    if not event_id:
+        return _missing_param("eventId", "calendar.events.get")
+    return _http_get(f"{_CALENDAR_BASE}/calendars/{cal_id}/events/{event_id}", token=token, params=params)
+
+
+def _calendar_events_insert(_path, params, token) -> SourcedResult:
+    cal_id = _calendar_id(params)
+    # `sendUpdates` is a query param; everything else is body.
+    query: dict[str, Any] = {}
+    for key in ("sendUpdates", "conferenceDataVersion", "supportsAttachments"):
+        if key in params:
+            query[key] = params.pop(key)
+    if not params:
+        return _missing_param("event body (start/end/summary)", "calendar.events.insert")
+    url = f"{_CALENDAR_BASE}/calendars/{cal_id}/events"
+    # httpx.post doesn't expose `params=` alongside `json=` in our helper, so
+    # encode them into the URL ourselves.
+    if query:
+        qs = "&".join(f"{k}={v}" for k, v in query.items())
+        url = f"{url}?{qs}"
+    return _http_post(url, token=token, json_body=params)
+
+
+def _calendar_freebusy_query(_path, params, token) -> SourcedResult:
+    if not params:
+        return _missing_param("timeMin/timeMax/items", "calendar.freebusy.query")
+    return _http_post(f"{_CALENDAR_BASE}/freeBusy", token=token, json_body=params)
+
+
+def _calendar_list(_path, params, token) -> SourcedResult:
+    return _http_get(f"{_CALENDAR_BASE}/users/me/calendarList", token=token, params=params)
+
+
+register(("calendar", "events", "list"), _calendar_events_list)
+register(("calendar", "events", "get"), _calendar_events_get)
+register(("calendar", "events", "insert"), _calendar_events_insert)
+register(("calendar", "freebusy", "query"), _calendar_freebusy_query)
+register(("calendar", "calendarList", "list"), _calendar_list)

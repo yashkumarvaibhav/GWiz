@@ -6,7 +6,7 @@ import os
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from app.config import get_settings
+from backend.config import get_settings
 
 
 def _decode_base64_key(value: str) -> bytes:

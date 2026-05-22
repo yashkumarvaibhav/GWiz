@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from app.routes import panels
+from backend.routes import panels
 
 
 def test_person_row_flattens_contact_fields() -> None:

@@ -7,15 +7,15 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 
-from app.config import get_settings
-from app.db import initialize_database
-from app.routes.auth import router as auth_router
-from app.routes.confirmations import router as confirmations_router
-from app.routes.health import router as health_router
-from app.routes.panels import router as panels_router
-from app.routes.memory import router as memory_router
-from app.routes.preferences import router as preferences_router
-from app.routes.sessions import router as sessions_router
+from backend.config import get_settings
+from backend.db import initialize_database
+from backend.routes.auth import router as auth_router
+from backend.routes.confirmations import router as confirmations_router
+from backend.routes.health import router as health_router
+from backend.routes.panels import router as panels_router
+from backend.routes.memory import router as memory_router
+from backend.routes.preferences import router as preferences_router
+from backend.routes.sessions import router as sessions_router
 
 
 settings = get_settings()

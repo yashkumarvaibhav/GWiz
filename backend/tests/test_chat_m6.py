@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from app.routes import panels
+from backend.routes import panels
 
 
 def test_chat_space_row_flattens_space_fields() -> None:

@@ -4,11 +4,11 @@ import json
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from app.chat_engine import build_confirmation_argv, confirmation_cancel_message, confirmation_resolution_message, execute_confirmed_mutation
-from app.db import append_message, create_execution, create_tool_call, get_chat_session, get_confirmation, update_confirmation
-from app.dependencies import CurrentUser, get_current_user
-from app.routes.sessions import _serialize_confirmation, _serialize_message, _serialize_session, _serialize_tool_call
-from app.schemas import EditConfirmationRequest, ResolveConfirmationResponse, ToolCallRecord
+from backend.chat_engine import build_confirmation_argv, confirmation_cancel_message, confirmation_resolution_message, execute_confirmed_mutation
+from backend.db import append_message, create_execution, create_tool_call, get_chat_session, get_confirmation, update_confirmation
+from backend.dependencies import CurrentUser, get_current_user
+from backend.routes.sessions import _serialize_confirmation, _serialize_message, _serialize_session, _serialize_tool_call
+from backend.schemas import EditConfirmationRequest, ResolveConfirmationResponse, ToolCallRecord
 
 
 router = APIRouter(prefix="/confirmations", tags=["confirmations"])

@@ -7,12 +7,12 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import RedirectResponse
 
-from app.config import get_settings
-from app.db import create_web_session, delete_web_session, upsert_user_with_tokens
-from app.dependencies import CurrentUser, get_current_user
-from app.google_oauth import build_google_auth_url, exchange_code_for_tokens, fetch_google_userinfo
-from app.schemas import AuthMeResponse, ScopeUpgradeRequest, ScopeUpgradeResponse, UserProfile
-from app.session import sign_session_id, unsign_session_id
+from backend.config import get_settings
+from backend.db import create_web_session, delete_web_session, upsert_user_with_tokens
+from backend.dependencies import CurrentUser, get_current_user
+from backend.google_oauth import build_google_auth_url, exchange_code_for_tokens, fetch_google_userinfo
+from backend.schemas import AuthMeResponse, ScopeUpgradeRequest, ScopeUpgradeResponse, UserProfile
+from backend.session import sign_session_id, unsign_session_id
 
 
 router = APIRouter(prefix="/auth", tags=["auth"])

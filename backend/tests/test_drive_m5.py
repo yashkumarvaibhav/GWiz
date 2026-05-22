@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from app.routes import panels
+from backend.routes import panels
 
 
 def test_drive_file_summary_marks_folder_and_owner() -> None:

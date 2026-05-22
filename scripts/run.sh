@@ -46,8 +46,8 @@ cleanup() {
 
 trap cleanup EXIT
 
-cd "$ROOT_DIR/backend"
-"$UVICORN_BIN" app.main:app --reload --host "$BACKEND_HOST" --port "$BACKEND_PORT" &
+cd "$ROOT_DIR"
+"$UVICORN_BIN" backend.main:app --reload --host "$BACKEND_HOST" --port "$BACKEND_PORT" &
 BACKEND_PID=$!
 
 cd "$ROOT_DIR/frontend"

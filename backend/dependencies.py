@@ -3,9 +3,9 @@ from __future__ import annotations
 from pydantic import BaseModel, Field
 from fastapi import HTTPException, Request, status
 
-from app.config import get_settings
-from app.db import get_session_user
-from app.session import unsign_session_id
+from backend.config import get_settings
+from backend.db import get_session_user
+from backend.session import unsign_session_id
 
 
 class CurrentUser(BaseModel):

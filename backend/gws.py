@@ -10,8 +10,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
 
-from app import demo_data, raw_workspace_client
-from app.config import get_settings
+from backend import demo_data, raw_workspace_client
+from backend.config import get_settings
 
 
 def resolve_gws_binary() -> str | None:

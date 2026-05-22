@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from app.routes import panels
+from backend.routes import panels
 
 
 def test_generic_drive_row_flattens_drive_summary_fields() -> None:

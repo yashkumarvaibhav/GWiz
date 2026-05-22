@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from app import chat_engine as ce
+from backend import chat_engine as ce
 
 
 def _tool(result_json: object, *, argv: list[str] | None = None, exit_code: int = 0) -> ce.ToolExecution:

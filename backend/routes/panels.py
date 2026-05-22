@@ -9,9 +9,9 @@ from typing import Any, Mapping
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
-from app.chat_engine import gws_exec
-from app.dependencies import CurrentUser, get_current_user
-from app.schemas import (
+from backend.chat_engine import gws_exec
+from backend.dependencies import CurrentUser, get_current_user
+from backend.schemas import (
     CalendarEventAttendee,
     CalendarEventDetail,
     CalendarEventListResponse,

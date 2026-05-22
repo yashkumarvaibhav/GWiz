@@ -20,6 +20,7 @@ from backend.api.system import router as system_router
 from backend.api.telemetry import router as telemetry_router
 from backend.api.evaluation import router as evaluation_router
 from backend.api.agent import router as agent_router
+from backend.api.parse_plan import router as parse_plan_router
 
 
 settings = get_settings()
@@ -27,6 +28,7 @@ frontend_dist = Path(__file__).resolve().parent / "static"
 reserved_prefixes = {
     "auth", "confirmations", "health", "panels", "preferences", "memory",
     "sessions", "system", "telemetry", "evaluation", "agent",
+    "parse", "plan", "documents",
 }
 
 
@@ -55,6 +57,7 @@ app.include_router(system_router)
 app.include_router(telemetry_router)
 app.include_router(evaluation_router)
 app.include_router(agent_router)
+app.include_router(parse_plan_router)
 
 
 @app.get("/", response_model=None)

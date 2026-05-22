@@ -1,0 +1,338 @@
+"""Characterisation tests pinning down chat_engine behaviour before the phase 4b split.
+
+These tests deliberately import from `backend.chat_engine` — the current monolithic
+location. After phase 4b moves these helpers into core/, llm/, and services/
+modules, the imports in this file get rewritten and the assertions must still
+pass. That is how we know the split preserved behaviour.
+
+Scope: pure helpers and dataclasses. Network / DB / subprocess paths are out of
+scope — those are exercised by test_chat_m6.py and test_memory_p6.py already.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from backend.chat_engine import (
+    DESTRUCTIVE_VERBS,
+    MUTATION_VERBS,
+    READ_ONLY_VERBS,
+    LLMFunctionCallRequest,
+    LLMResponse,
+    ToolExecution,
+    TurnResult,
+    _apply_signature_and_attribution,
+    _argv_operation,
+    _argv_risk_class,
+    _calendar_zoneinfo,
+    _display_name_from_email,
+    _estimate_tokens,
+    _format_calendar_event_window,
+    _function_declarations,
+    _parse_view_context,
+    _plain_text_signature,
+    _read_only_argv,
+    _reply_subject,
+    _shorten_for_prompt,
+    _strip_footer_components,
+    _strip_html_email,
+)
+
+
+# -- Public symbol surface -----------------------------------------------------
+
+
+def test_public_api_surface_importable():
+    """The functions/classes that backend/api/ modules import from chat_engine
+    must remain importable. The split must preserve these names at the same
+    public path (re-exports if necessary)."""
+    from backend.chat_engine import (
+        TurnResult,
+        build_confirmation_argv,
+        confirmation_cancel_message,
+        confirmation_resolution_message,
+        execute_confirmed_mutation,
+        gws_exec,
+        handle_chat_turn,
+        remember_fact,
+    )
+
+    assert callable(handle_chat_turn)
+    assert callable(gws_exec)
+    assert callable(remember_fact)
+    assert callable(execute_confirmed_mutation)
+    assert callable(build_confirmation_argv)
+    assert callable(confirmation_cancel_message)
+    assert callable(confirmation_resolution_message)
+    assert TurnResult.__dataclass_fields__  # is a dataclass
+
+
+def test_dataclasses_shape_unchanged():
+    """TurnResult / ToolExecution / LLMResponse fields are part of the contract."""
+    turn = TurnResult(assistant_content="hi", tool_calls=[])
+    assert turn.assistant_content == "hi"
+    assert turn.tool_calls == []
+    assert turn.pending_confirmation is None
+    assert turn.metadata is None
+
+    response = LLMResponse()
+    assert response.text == ""
+    assert response.function_calls == []
+
+    call = LLMFunctionCallRequest(id="x", name="gws_exec")
+    assert call.args == {}
+
+
+# -- Verb-set classification ---------------------------------------------------
+
+
+def test_verb_sets_are_disjoint():
+    assert READ_ONLY_VERBS.isdisjoint(MUTATION_VERBS)
+    assert READ_ONLY_VERBS.isdisjoint(DESTRUCTIVE_VERBS)
+    assert MUTATION_VERBS.isdisjoint(DESTRUCTIVE_VERBS)
+
+
+@pytest.mark.parametrize(
+    "argv, expected_verb",
+    [
+        (["gmail", "messages", "list"], "list"),
+        (["calendar", "events", "get", "--id", "x"], "get"),
+        (["drive", "files", "download"], "download"),
+        (["gmail", "messages", "send"], "send"),
+        (["calendar", "events", "create"], "create"),
+        (["drive", "files", "delete"], "delete"),
+        (["calendar", "events", "cancel"], "cancel"),
+        (["nothing", "useful", "here"], None),
+    ],
+)
+def test_argv_operation_extracts_verb(argv, expected_verb):
+    assert _argv_operation(argv) == expected_verb
+
+
+def test_argv_operation_handles_camelcase_fragments():
+    # Verb embedded in mixed-case token like "listMessages"
+    assert _argv_operation(["gmail", "listMessages"]) == "list"
+
+
+def test_argv_operation_strips_leading_plus():
+    assert _argv_operation(["gmail", "+send"]) == "send"
+
+
+def test_argv_operation_stops_at_flag():
+    assert _argv_operation(["--get", "thing"]) is None
+
+
+@pytest.mark.parametrize(
+    "argv, expected",
+    [
+        (["gmail", "list"], "read_only"),
+        (["calendar", "get"], "read_only"),
+        (["gmail", "send"], "mutation"),
+        (["calendar", "create"], "mutation"),
+        (["gmail", "delete"], "destructive"),
+        (["calendar", "cancel"], "destructive"),
+        (["whatever"], "mutation"),  # unknown defaults to mutation (safe side)
+    ],
+)
+def test_argv_risk_class(argv, expected):
+    assert _argv_risk_class(argv) == expected
+
+
+@pytest.mark.parametrize(
+    "argv, expected",
+    [
+        (["gmail", "list"], True),
+        (["gmail", "send"], False),
+        (["whatever"], False),
+    ],
+)
+def test_read_only_argv(argv, expected):
+    assert _read_only_argv(argv) is expected
+
+
+# -- Function declarations schema ----------------------------------------------
+
+
+def test_function_declarations_has_known_tools():
+    declarations = _function_declarations()
+    names = {decl["name"] for decl in declarations}
+    # The LLM must always see these tool names. Adding new ones is fine,
+    # but removing one is a contract break.
+    assert "gws_exec" in names
+    assert "gws_help" in names
+    assert "gws_schema" in names
+    assert "remember" in names
+
+
+def test_function_declarations_have_schema_shape():
+    declarations = _function_declarations()
+    for decl in declarations:
+        assert "name" in decl
+        assert "description" in decl
+        assert "parameters" in decl
+        params = decl["parameters"]
+        assert params.get("type") == "object"
+        assert "properties" in params
+
+
+# -- Token estimation ----------------------------------------------------------
+
+
+def test_estimate_tokens_returns_positive_int_for_real_text():
+    n = _estimate_tokens("hello world this is a longer string that should produce some tokens")
+    assert isinstance(n, int)
+    assert n > 0
+
+
+def test_estimate_tokens_empty_string_is_zero_or_one():
+    # Implementation detail allowed to be 0 OR a small constant for empty —
+    # just pin that it's small and non-negative.
+    n = _estimate_tokens("")
+    assert isinstance(n, int)
+    assert 0 <= n <= 2
+
+
+def test_estimate_tokens_monotonic_with_length():
+    short = _estimate_tokens("hello")
+    long = _estimate_tokens("hello " * 200)
+    assert long > short
+
+
+# -- View context parsing ------------------------------------------------------
+
+
+def test_parse_view_context_handles_none_and_empty():
+    assert _parse_view_context(None) is None
+    assert _parse_view_context("") is None
+
+
+def test_parse_view_context_handles_dict():
+    parsed = _parse_view_context({"active_service": "gmail", "selection": []})
+    assert parsed == {"active_service": "gmail", "selection": []}
+
+
+def test_parse_view_context_handles_json_string():
+    parsed = _parse_view_context('{"active_service": "calendar"}')
+    assert parsed == {"active_service": "calendar"}
+
+
+def test_parse_view_context_handles_malformed_json():
+    assert _parse_view_context("{not json") is None
+
+
+# -- Email helpers -------------------------------------------------------------
+
+
+def test_display_name_from_email():
+    assert _display_name_from_email("john.doe@example.com") == "John Doe"
+    assert _display_name_from_email("jane_smith@example.com") == "Jane Smith"
+    assert _display_name_from_email("singleword@example.com") == "Singleword"
+    assert _display_name_from_email("") == "The account owner"
+
+
+def test_plain_text_signature_strips_html_and_normalises_whitespace():
+    sig_html = "<p>Cheers,</p><br>John<br/>Engineer"
+    plain = _plain_text_signature(sig_html)
+    # Order of lines and content preserved; HTML stripped
+    assert "Cheers," in plain
+    assert "John" in plain
+    assert "Engineer" in plain
+    assert "<" not in plain
+    assert ">" not in plain
+
+
+def test_plain_text_signature_empty_input():
+    assert _plain_text_signature("") == ""
+    assert _plain_text_signature("   ") == ""
+
+
+def test_apply_signature_and_attribution_adds_both():
+    body = "Hello there."
+    out = _apply_signature_and_attribution(body, "Cheers,\nJane", "Sent via Workspace Chat")
+    assert "Hello there." in out
+    assert "Cheers,\nJane" in out
+    assert "Sent via Workspace Chat" in out
+    # Signature divider added
+    assert "--" in out
+
+
+def test_apply_signature_skips_when_already_present():
+    body = "Hello there.\n\n--\nCheers,\nJane"
+    out = _apply_signature_and_attribution(body, "Cheers,\nJane", "")
+    assert out.count("Cheers,\nJane") == 1
+
+
+def test_strip_footer_components_removes_both():
+    sig = "Cheers,\nJane"
+    attribution = "Sent via Workspace Chat"
+    body = f"Hello there.\n\n--\n{sig}\n\n{attribution}"
+    stripped = _strip_footer_components(body, sig, attribution)
+    assert "Hello there." in stripped
+    assert sig not in stripped
+    assert attribution not in stripped
+
+
+def test_strip_html_email_extracts_text_only():
+    html = "<p>Hello <b>world</b></p><br>second line"
+    out = _strip_html_email(html)
+    assert "Hello" in out
+    assert "world" in out
+    assert "second line" in out
+    assert "<" not in out
+    assert ">" not in out
+
+
+def test_reply_subject_adds_re_prefix_when_missing():
+    assert _reply_subject("Project update") == "Re: Project update"
+
+
+def test_reply_subject_preserves_existing_re_prefix():
+    assert _reply_subject("Re: Project update") == "Re: Project update"
+    # Case-insensitive
+    assert _reply_subject("RE: Project update") == "RE: Project update"
+
+
+# -- Calendar helpers ----------------------------------------------------------
+
+
+def test_calendar_zoneinfo_returns_zoneinfo_for_valid_zone():
+    from zoneinfo import ZoneInfo
+
+    zi = _calendar_zoneinfo("Asia/Kolkata")
+    assert isinstance(zi, ZoneInfo)
+
+
+def test_calendar_zoneinfo_handles_invalid_zone_gracefully():
+    # Implementation falls back to a sensible default rather than raising.
+    from zoneinfo import ZoneInfo
+
+    zi = _calendar_zoneinfo("Not/A/Real/Zone")
+    assert isinstance(zi, ZoneInfo)
+
+
+def test_format_calendar_event_window_all_day():
+    out = _format_calendar_event_window("2026-05-22", "2026-05-23", True)
+    assert isinstance(out, str)
+    assert out  # non-empty
+
+
+def test_format_calendar_event_window_timed():
+    out = _format_calendar_event_window(
+        "2026-05-22T10:00:00+05:30", "2026-05-22T11:00:00+05:30", False
+    )
+    assert isinstance(out, str)
+    assert out
+
+
+# -- Prompt-shortening helper --------------------------------------------------
+
+
+def test_shorten_for_prompt_below_limit_returns_unchanged():
+    assert _shorten_for_prompt("hello", limit=180) == "hello"
+
+
+def test_shorten_for_prompt_truncates_with_ellipsis():
+    long = "x" * 500
+    out = _shorten_for_prompt(long, limit=20)
+    assert len(out) == 20
+    assert out.endswith("...")

@@ -31,51 +31,37 @@ from backend.persistence.db import (
 from backend.services.gws import ExecutionOutcome, execute_workspace_argv, resolve_gws_binary, run_gws
 from backend.services.google_oauth import refresh_google_access_token
 
+# Verb sets + risk classification moved to backend.core.confirmation_flow in
+# phase 4b; re-imported here to keep the previously-public symbol names.
+from backend.core.confirmation_flow import (
+    DESTRUCTIVE_VERBS,
+    MUTATION_VERBS,
+    READ_ONLY_VERBS,
+    argv_operation as _argv_operation,
+    argv_risk_class as _argv_risk_class,
+    read_only_argv as _read_only_argv,
+)
 
-READ_ONLY_VERBS = {
-    "aggregate",
-    "describe",
-    "download",
-    "get",
-    "list",
-    "preview",
-    "query",
-    "search",
-    "show",
-    "stat",
-    "watch",
-}
-MUTATION_VERBS = {
-    "add",
-    "append",
-    "copy",
-    "create",
-    "disable",
-    "draft",
-    "enable",
-    "insert",
-    "label",
-    "modify",
-    "move",
-    "patch",
-    "post",
-    "reply",
-    "schedule",
-    "send",
-    "share",
-    "update",
-}
-DESTRUCTIVE_VERBS = {
-    "cancel",
-    "delete",
-    "destroy",
-    "expunge",
-    "purge",
-    "remove",
-    "revoke",
-    "suspend",
-    "trash",
-}
+# LLM provider abstractions moved to backend.llm.providers in phase 4b.
+from backend.llm.providers import (
+    GeminiProvider,
+    LLMFunctionCallRequest,
+    LLMProvider,
+    LLMResponse,
+    OpenAICompatibleProvider,
+    ProviderChain,
+    candidate_content as _candidate_content,
+    get_llm_provider,
+    parse_json_payload as _parse_json_payload,
+    response_function_calls as _response_function_calls,
+    response_parts as _response_parts,
+    response_text as _response_text,
+)
+
+# Text helpers moved to backend.utils.text in phase 4b.
+from backend.utils.text import clean_text as _clean_text, shorten_for_prompt as _shorten_for_prompt
+
+
 MAX_LLM_HISTORY_MESSAGES = 12
 MAX_LLM_TOOL_STEPS = 8
 MAX_TOOL_RESULT_CHARS = 12000
@@ -111,19 +97,6 @@ class TurnResult:
     metadata: dict[str, Any] | None = None
 
 
-@dataclass
-class LLMFunctionCallRequest:
-    id: str
-    name: str
-    args: dict[str, Any] = field(default_factory=dict)
-
-
-@dataclass
-class LLMResponse:
-    text: str = ""
-    function_calls: list[LLMFunctionCallRequest] = field(default_factory=list)
-
-
 @dataclass(frozen=True)
 class MeetingInviteIntent:
     recipient: str
@@ -148,294 +121,10 @@ class CalendarInvitePreparation:
     assistant_content: str
 
 
-class LLMProvider(Protocol):
-    def generate_content(
-        self,
-        *,
-        contents: list[types.Content],
-        system_instruction: str,
-        function_declarations: list[dict[str, Any]],
-    ) -> LLMResponse: ...
-
-
-class GeminiProvider:
-    def __init__(self, *, api_key: str, model: str) -> None:
-        self._client = genai.Client(api_key=api_key)
-        self._model = model
-
-    def generate_content(
-        self,
-        *,
-        contents: list[types.Content],
-        system_instruction: str,
-        function_declarations: list[dict[str, Any]],
-    ) -> LLMResponse:
-        config_kwargs: dict[str, Any] = {
-            "system_instruction": system_instruction,
-            "max_output_tokens": 1024,
-        }
-        if function_declarations:
-            config_kwargs["tools"] = [types.Tool(function_declarations=function_declarations)]
-            config_kwargs["tool_config"] = types.ToolConfig(
-                function_calling_config=types.FunctionCallingConfig(mode="VALIDATED")
-            )
-
-        config = types.GenerateContentConfig(**config_kwargs)
-        raw_response = self._client.models.generate_content(
-            model=self._model,
-            contents=contents,
-            config=config,
-        )
-
-        parts = _response_parts(raw_response)
-        function_calls = [
-            LLMFunctionCallRequest(
-                id=str(function_call.id or f"call-{index}"),
-                name=str(function_call.name or ""),
-                args=function_call.args if isinstance(function_call.args, dict) else {},
-            )
-            for index, function_call in enumerate(_response_function_calls(parts), start=1)
-        ]
-        return LLMResponse(text=_response_text(parts), function_calls=function_calls)
-
-
-def _contents_to_openai_messages(system_instruction: str, contents: Sequence[types.Content]) -> list[dict[str, Any]]:
-    messages: list[dict[str, Any]] = [{"role": "system", "content": system_instruction}]
-
-    for content in contents:
-        role = "assistant" if str(getattr(content, "role", "user") or "user") == "model" else "user"
-        text_fragments: list[str] = []
-        tool_calls: list[dict[str, Any]] = []
-        tool_messages: list[dict[str, Any]] = []
-
-        for index, part in enumerate(getattr(content, "parts", []) or [], start=1):
-            text_value = getattr(part, "text", None)
-            if text_value:
-                text_fragments.append(str(text_value))
-                continue
-
-            function_call = getattr(part, "function_call", None)
-            if function_call is not None:
-                tool_calls.append(
-                    {
-                        "id": str(function_call.id or f"call-{index}"),
-                        "type": "function",
-                        "function": {
-                            "name": str(function_call.name or ""),
-                            "arguments": json.dumps(function_call.args or {}, ensure_ascii=False),
-                        },
-                    }
-                )
-                continue
-
-            function_response = getattr(part, "function_response", None)
-            if function_response is not None:
-                tool_messages.append(
-                    {
-                        "role": "tool",
-                        "tool_call_id": str(function_response.id or f"tool-{index}"),
-                        "content": json.dumps(function_response.response or {}, ensure_ascii=False),
-                    }
-                )
-
-        if tool_calls:
-            messages.append(
-                {
-                    "role": "assistant",
-                    "content": "\n\n".join(text_fragments) if text_fragments else None,
-                    "tool_calls": tool_calls,
-                }
-            )
-        elif text_fragments:
-            messages.append({"role": role, "content": "\n\n".join(text_fragments)})
-
-        messages.extend(tool_messages)
-
-    return messages
-
-
-def _openai_message_text(content: Any) -> str:
-    if isinstance(content, str):
-        return content
-
-    if isinstance(content, list):
-        fragments = [
-            str(item.get("text") or "")
-            for item in content
-            if isinstance(item, dict) and item.get("type") == "text"
-        ]
-        return "\n\n".join(fragment for fragment in fragments if fragment)
-
-    return ""
-
-
-class OpenAICompatibleProvider:
-    def __init__(
-        self,
-        *,
-        name: str,
-        api_key: str,
-        model: str,
-        base_url: str,
-        extra_headers: Mapping[str, str] | None = None,
-    ) -> None:
-        self._name = name
-        self._api_key = api_key
-        self._model = model
-        self._base_url = base_url.rstrip("/")
-        self._extra_headers = dict(extra_headers or {})
-
-    def generate_content(
-        self,
-        *,
-        contents: list[types.Content],
-        system_instruction: str,
-        function_declarations: list[dict[str, Any]],
-    ) -> LLMResponse:
-        payload: dict[str, Any] = {
-            "model": self._model,
-            "messages": _contents_to_openai_messages(system_instruction, contents),
-            "max_tokens": 1024,
-        }
-        if function_declarations:
-            payload["tools"] = [{"type": "function", "function": declaration} for declaration in function_declarations]
-            payload["tool_choice"] = "auto"
-
-        response = httpx.post(
-            f"{self._base_url}/chat/completions",
-            headers={
-                "Authorization": f"Bearer {self._api_key}",
-                "Content-Type": "application/json",
-                **self._extra_headers,
-            },
-            json=payload,
-            timeout=45.0,
-        )
-        response.raise_for_status()
-
-        data = response.json()
-        choices = data.get("choices") or []
-        if not choices:
-            raise RuntimeError(f"{self._name} returned no choices.")
-
-        message = choices[0].get("message") or {}
-        tool_calls_payload = message.get("tool_calls") or []
-        function_calls: list[LLMFunctionCallRequest] = []
-        for index, tool_call in enumerate(tool_calls_payload, start=1):
-            if not isinstance(tool_call, dict):
-                continue
-            function_payload = tool_call.get("function") or {}
-            raw_arguments = function_payload.get("arguments") or "{}"
-            try:
-                parsed_arguments = json.loads(raw_arguments) if isinstance(raw_arguments, str) else raw_arguments
-            except json.JSONDecodeError:
-                parsed_arguments = {}
-            function_calls.append(
-                LLMFunctionCallRequest(
-                    id=str(tool_call.get("id") or f"call-{index}"),
-                    name=str(function_payload.get("name") or ""),
-                    args=parsed_arguments if isinstance(parsed_arguments, dict) else {},
-                )
-            )
-
-        return LLMResponse(text=_openai_message_text(message.get("content")), function_calls=function_calls)
-
-
-class ProviderChain:
-    def __init__(self, providers: Sequence[LLMProvider]) -> None:
-        self._providers = list(providers)
-
-    def generate_content(
-        self,
-        *,
-        contents: list[types.Content],
-        system_instruction: str,
-        function_declarations: list[dict[str, Any]],
-    ) -> LLMResponse:
-        last_error: Exception | None = None
-        for provider in self._providers:
-            try:
-                return provider.generate_content(
-                    contents=contents,
-                    system_instruction=system_instruction,
-                    function_declarations=function_declarations,
-                )
-            except Exception as exc:
-                last_error = exc
-
-        if last_error is not None:
-            raise last_error
-        raise RuntimeError("No LLM providers are configured.")
-
-
-@lru_cache(maxsize=1)
-def get_llm_provider() -> LLMProvider | None:
-    settings = get_settings()
-    providers: list[LLMProvider] = []
-
-    if settings.gemini_api_key:
-        providers.append(GeminiProvider(api_key=settings.gemini_api_key, model=settings.gemini_model))
-
-    if settings.openrouter_api_key:
-        providers.append(
-            OpenAICompatibleProvider(
-                name="OpenRouter",
-                api_key=settings.openrouter_api_key,
-                model=settings.openrouter_model,
-                base_url="https://openrouter.ai/api/v1",
-                extra_headers={
-                    "HTTP-Referer": settings.frontend_base_url or settings.app_base_url,
-                    "X-Title": settings.app_name,
-                },
-            )
-        )
-
-    if settings.groq_api_key:
-        providers.append(
-            OpenAICompatibleProvider(
-                name="Groq",
-                api_key=settings.groq_api_key,
-                model=settings.groq_model,
-                base_url="https://api.groq.com/openai/v1",
-            )
-        )
-
-    if not providers:
-        return None
-
-    return ProviderChain(providers) if len(providers) > 1 else providers[0]
-
-
-def _parse_json_payload(raw_text: str) -> object | None:
-    cleaned = raw_text.strip()
-    if not cleaned:
-        return None
-
-    fence_match = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", cleaned, flags=re.DOTALL | re.IGNORECASE)
-    if fence_match:
-        cleaned = fence_match.group(1).strip()
-
-    try:
-        return json.loads(cleaned)
-    except json.JSONDecodeError:
-        return {"raw": cleaned}
-
-
-def _clean_text(value: str | None) -> str:
-    if not value:
-        return ""
-
-    cleaned = html.unescape(value)
-    cleaned = re.sub(r"[\u200b-\u200f\ufeff\u034f]+", " ", cleaned)
-    cleaned = re.sub(r"\s+", " ", cleaned)
-    return cleaned.strip()
-
-
-def _shorten_for_prompt(value: str, limit: int = 180) -> str:
-    cleaned = _clean_text(value)
-    if len(cleaned) <= limit:
-        return cleaned
-    return cleaned[: limit - 3].rstrip() + "..."
+# LLMProvider Protocol, GeminiProvider, OpenAICompatibleProvider, ProviderChain,
+# get_llm_provider, response-parsing helpers, _parse_json_payload, _clean_text,
+# and _shorten_for_prompt have moved to backend.llm.providers and backend.utils.text
+# (phase 4b). They are re-imported above to preserve previously-public names.
 
 
 def _format_view_context(raw_context: Any) -> str:
@@ -763,41 +452,8 @@ def _header_map(message: dict) -> dict[str, str]:
     return mapped
 
 
-def _read_only_argv(argv: list[str]) -> bool:
-    verb = _argv_operation(argv)
-    return verb in READ_ONLY_VERBS if verb is not None else False
-
-
-def _argv_operation(argv: Sequence[str]) -> str | None:
-    known_verbs = READ_ONLY_VERBS | MUTATION_VERBS | DESTRUCTIVE_VERBS
-    for token in argv:
-        if token.startswith("-"):
-            break
-
-        normalized = token.lower().lstrip("+")
-        if normalized in known_verbs:
-            return normalized
-
-        for fragment in re.findall(r"[A-Z]+(?=[A-Z][a-z]|$)|[A-Z]?[a-z]+", token.lstrip("+")):
-            fragment_normalized = fragment.lower()
-            if fragment_normalized in known_verbs:
-                return fragment_normalized
-
-    return None
-
-
-def _argv_risk_class(argv: list[str]) -> str:
-    verb = _argv_operation(argv)
-    if verb is None:
-        return "mutation"
-
-    if verb in READ_ONLY_VERBS:
-        return "read_only"
-    if verb in DESTRUCTIVE_VERBS:
-        return "destructive"
-    if verb in MUTATION_VERBS:
-        return "mutation"
-    return "mutation"
+# _read_only_argv, _argv_operation, _argv_risk_class moved to
+# backend.core.confirmation_flow (phase 4b); re-imported at module top.
 
 
 def _current_access_token(user_id: str) -> str:
@@ -1083,27 +739,8 @@ def _history_to_contents(conversation_history: Sequence[Mapping[str, Any]]) -> l
     return contents
 
 
-def _candidate_content(response: Any) -> types.Content | None:
-    candidates = getattr(response, "candidates", None) or []
-    if not candidates:
-        return None
-    return getattr(candidates[0], "content", None)
-
-
-def _response_parts(response: Any) -> list[types.Part]:
-    content = _candidate_content(response)
-    if content is None or not getattr(content, "parts", None):
-        return []
-    return list(content.parts)
-
-
-def _response_text(parts: Sequence[types.Part]) -> str:
-    fragments = [_clean_text(part.text) for part in parts if getattr(part, "text", None)]
-    return "\n\n".join(fragment for fragment in fragments if fragment)
-
-
-def _response_function_calls(parts: Sequence[types.Part]) -> list[types.FunctionCall]:
-    return [part.function_call for part in parts if getattr(part, "function_call", None)]
+# _candidate_content, _response_parts, _response_text, _response_function_calls
+# moved to backend.llm.providers (phase 4b); re-imported at module top.
 
 
 def _truncate_text(value: str, limit: int = MAX_TOOL_RESULT_CHARS) -> str:

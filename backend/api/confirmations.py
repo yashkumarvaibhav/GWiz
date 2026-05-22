@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from backend.chat_engine import build_confirmation_argv, confirmation_cancel_message, confirmation_resolution_message, execute_confirmed_mutation
 from backend.db import append_message, create_execution, create_tool_call, get_chat_session, get_confirmation, update_confirmation
 from backend.dependencies import CurrentUser, get_current_user
-from backend.routes.sessions import _serialize_confirmation, _serialize_message, _serialize_session, _serialize_tool_call
+from backend.api.sessions import _serialize_confirmation, _serialize_message, _serialize_session, _serialize_tool_call
 from backend.schemas import EditConfirmationRequest, ResolveConfirmationResponse, ToolCallRecord
 
 

@@ -9,13 +9,13 @@ from fastapi.responses import FileResponse, JSONResponse
 
 from backend.config import get_settings
 from backend.db import initialize_database
-from backend.routes.auth import router as auth_router
-from backend.routes.confirmations import router as confirmations_router
-from backend.routes.health import router as health_router
-from backend.routes.panels import router as panels_router
-from backend.routes.memory import router as memory_router
-from backend.routes.preferences import router as preferences_router
-from backend.routes.sessions import router as sessions_router
+from backend.api.auth import router as auth_router
+from backend.api.confirmations import router as confirmations_router
+from backend.api.health import router as health_router
+from backend.api.panels import router as panels_router
+from backend.api.memory import router as memory_router
+from backend.api.preferences import router as preferences_router
+from backend.api.sessions import router as sessions_router
 
 
 settings = get_settings()

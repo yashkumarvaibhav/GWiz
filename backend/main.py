@@ -16,11 +16,12 @@ from backend.api.panels import router as panels_router
 from backend.api.memory import router as memory_router
 from backend.api.preferences import router as preferences_router
 from backend.api.sessions import router as sessions_router
+from backend.api.system import router as system_router
 
 
 settings = get_settings()
 frontend_dist = Path(__file__).resolve().parent / "static"
-reserved_prefixes = {"auth", "confirmations", "health", "panels", "preferences", "memory", "sessions"}
+reserved_prefixes = {"auth", "confirmations", "health", "panels", "preferences", "memory", "sessions", "system"}
 
 
 @asynccontextmanager
@@ -44,6 +45,7 @@ app.include_router(panels_router)
 app.include_router(memory_router)
 app.include_router(preferences_router)
 app.include_router(sessions_router)
+app.include_router(system_router)
 
 
 @app.get("/", response_model=None)

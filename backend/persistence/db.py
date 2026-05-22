@@ -5,9 +5,9 @@ import sqlite3
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from backend.config import get_settings
-from backend.crypto import encrypt_refresh_token
-from backend.ids import new_ulid
+from backend.config.config import get_settings
+from backend.persistence.crypto import encrypt_refresh_token
+from backend.persistence.ids import new_ulid
 
 
 SCHEMA_SQL = """

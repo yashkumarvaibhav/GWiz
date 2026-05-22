@@ -18,9 +18,9 @@ import httpx
 from google import genai
 from google.genai import types
 
-from backend.config import get_settings
-from backend.crypto import decrypt_refresh_token
-from backend.db import (
+from backend.config.config import get_settings
+from backend.persistence.crypto import decrypt_refresh_token
+from backend.persistence.db import (
     get_user_identity,
     get_user_preferences,
     get_user_token_state,
@@ -28,8 +28,8 @@ from backend.db import (
     update_user_access_token,
     upsert_memory_entry,
 )
-from backend.gws import ExecutionOutcome, execute_workspace_argv, resolve_gws_binary, run_gws
-from backend.google_oauth import refresh_google_access_token
+from backend.services.gws import ExecutionOutcome, execute_workspace_argv, resolve_gws_binary, run_gws
+from backend.services.google_oauth import refresh_google_access_token
 
 
 READ_ONLY_VERBS = {

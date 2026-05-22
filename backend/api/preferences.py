@@ -2,9 +2,9 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends
 
-from backend.db import get_user_preferences, upsert_user_preferences
+from backend.persistence.db import get_user_preferences, upsert_user_preferences
 from backend.dependencies import CurrentUser, get_current_user
-from backend.schemas import UpdatePreferencesRequest, UserPreferences
+from backend.models.schemas import UpdatePreferencesRequest, UserPreferences
 
 
 router = APIRouter(prefix="/preferences", tags=["preferences"])

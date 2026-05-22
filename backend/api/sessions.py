@@ -6,9 +6,9 @@ import re
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from backend.chat_engine import TurnResult, handle_chat_turn
-from backend.db import append_message, create_chat_session, create_confirmation, create_tool_call, delete_chat_session, get_chat_session, get_pending_confirmation, list_chat_sessions, list_messages, list_tool_calls, update_chat_session_title
+from backend.persistence.db import append_message, create_chat_session, create_confirmation, create_tool_call, delete_chat_session, get_chat_session, get_pending_confirmation, list_chat_sessions, list_messages, list_tool_calls, update_chat_session_title
 from backend.dependencies import CurrentUser, get_current_user
-from backend.schemas import ChatSessionSummary, ConfirmationRecord, CreateSessionRequest, PostMessageRequest, PostMessageResponse, SessionDetailResponse, StoredMessage, ToolCallRecord, UpdateSessionRequest
+from backend.models.schemas import ChatSessionSummary, ConfirmationRecord, CreateSessionRequest, PostMessageRequest, PostMessageResponse, SessionDetailResponse, StoredMessage, ToolCallRecord, UpdateSessionRequest
 
 
 router = APIRouter(prefix="/sessions", tags=["sessions"])

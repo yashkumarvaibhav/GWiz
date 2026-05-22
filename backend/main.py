@@ -7,8 +7,8 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 
-from backend.config import get_settings
-from backend.db import initialize_database
+from backend.config.config import get_settings
+from backend.persistence.db import initialize_database
 from backend.api.auth import router as auth_router
 from backend.api.confirmations import router as confirmations_router
 from backend.api.health import router as health_router

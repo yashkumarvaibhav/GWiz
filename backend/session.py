@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from itsdangerous import BadSignature, URLSafeSerializer
 
-from backend.config import get_settings
+from backend.config.config import get_settings
 
 
 def get_session_serializer() -> URLSafeSerializer:

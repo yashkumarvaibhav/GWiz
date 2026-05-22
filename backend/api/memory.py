@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from backend.db import (
+from backend.persistence.db import (
     MEMORY_MAX_ENTRIES_PER_USER,
     MEMORY_MAX_KEY_CHARS,
     delete_memory_entry,
@@ -11,7 +11,7 @@ from backend.db import (
     upsert_memory_entry,
 )
 from backend.dependencies import CurrentUser, get_current_user
-from backend.schemas import MemoryEntry, MemoryListResponse, UpsertMemoryRequest
+from backend.models.schemas import MemoryEntry, MemoryListResponse, UpsertMemoryRequest
 
 
 router = APIRouter(prefix="/memory", tags=["memory"])

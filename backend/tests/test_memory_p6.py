@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from backend.chat_engine import _build_system_instruction, _estimate_tokens, _render_memory_snapshot, remember_fact
-from backend.db import (
+from backend.persistence.db import (
     MEMORY_MAX_ENTRIES_PER_USER,
     MEMORY_MAX_KEY_CHARS,
     MEMORY_MAX_VALUE_CHARS,

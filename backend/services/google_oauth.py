@@ -4,7 +4,7 @@ from urllib.parse import urlencode
 
 import httpx
 
-from backend.config import get_settings
+from backend.config.config import get_settings
 
 
 GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"

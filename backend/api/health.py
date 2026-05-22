@@ -2,9 +2,9 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from backend.config import get_settings
-from backend.gws import gws_version, is_gws_available, resolve_gws_binary
-from backend.schemas import GwsStatus, HealthResponse, SetupStatus
+from backend.config.config import get_settings
+from backend.services.gws import gws_version, is_gws_available, resolve_gws_binary
+from backend.models.schemas import GwsStatus, HealthResponse, SetupStatus
 
 
 router = APIRouter(tags=["health"])

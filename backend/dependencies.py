@@ -3,8 +3,8 @@ from __future__ import annotations
 from pydantic import BaseModel, Field
 from fastapi import HTTPException, Request, status
 
-from backend.config import get_settings
-from backend.db import get_session_user
+from backend.config.config import get_settings
+from backend.persistence.db import get_session_user
 from backend.session import unsign_session_id
 
 

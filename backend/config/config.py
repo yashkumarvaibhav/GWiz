@@ -4,6 +4,19 @@ from functools import lru_cache
 from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import Field
+
+# Load project .env early into os.environ so BaseSettings picks it up reliably
+try:
+    from dotenv import load_dotenv
+
+    # parent.parent = backend/config -> backend -> project root
+    _PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+    load_dotenv(_PROJECT_ROOT / ".env")
+except Exception:
+    # If python-dotenv is not available or loading fails, continue; pydantic
+    # may still read env_file based on SettingsConfigDict.
+    pass
 
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
@@ -81,8 +94,8 @@ class Settings(BaseSettings):
     database_path: Path = ROOT_DIR / "data" / "workspace-chat.db"
     session_cookie_name: str = "workspace_chat_session"
     oauth_state_cookie_name: str = "workspace_chat_oauth_state"
-    google_client_id: str = ""
-    google_client_secret: str = ""
+    google_client_id: str = Field("", env="GOOGLE_OAUTH_CLIENT_ID")
+    google_client_secret: str = Field("", env="GOOGLE_OAUTH_CLIENT_SECRET")
     google_oauth_scopes: str = DEFAULT_SCOPES
     app_token_key: str = ""
     app_session_secret: str = "change-this-session-secret"

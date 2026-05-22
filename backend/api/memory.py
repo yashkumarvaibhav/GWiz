@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 
 from backend.persistence.db import (
     MEMORY_MAX_ENTRIES_PER_USER,
@@ -68,8 +68,9 @@ def upsert_memory(
 def delete_memory(
     key: str,
     current_user: CurrentUser = Depends(get_current_user),
-) -> None:
+) -> Response:
     existing = get_memory_entry(current_user.id, key)
     if existing is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="memory key not found")
     delete_memory_entry(current_user.id, key)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -2,17 +2,39 @@ from __future__ import annotations
 
 import json
 import re
+import threading
+from weakref import WeakValueDictionary
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from backend.chat_engine import TurnResult, handle_chat_turn
 from backend.observability.langsmith_helpers import redact_for_trace, turn_span
+from backend.config.config import get_settings as _get_settings_for_planner
 from backend.persistence.db import append_message, create_chat_session, create_confirmation, create_tool_call, delete_chat_session, get_chat_session, get_pending_confirmation, list_chat_sessions, list_messages, list_tool_calls, update_chat_session_title
 from backend.dependencies import CurrentUser, get_current_user
 from backend.models.schemas import ChatSessionSummary, ConfirmationRecord, CreateSessionRequest, PostMessageRequest, PostMessageResponse, SessionDetailResponse, StoredMessage, ToolCallRecord, UpdateSessionRequest
 
 
 router = APIRouter(prefix="/sessions", tags=["sessions"])
+
+
+# Phase 7 M2.4 (PHASE-07.20): per-session re-entrant lock so concurrent
+# POSTs to the same session serialize cleanly. RLock because a planner
+# step that calls back through code holding the same lock should not
+# self-deadlock. WeakValueDictionary so locks are GC'd when no thread
+# holds them — no manual cleanup. _session_locks_creation_lock protects
+# the dict's own first-insert race.
+_session_locks: WeakValueDictionary[str, threading.RLock] = WeakValueDictionary()
+_session_locks_creation_lock = threading.Lock()
+
+
+def _get_session_lock(session_id: str) -> threading.RLock:
+    with _session_locks_creation_lock:
+        lock = _session_locks.get(session_id)
+        if lock is None:
+            lock = threading.RLock()
+            _session_locks[session_id] = lock
+        return lock
 
 
 def _derive_session_title(text: str) -> str:
@@ -167,14 +189,21 @@ def post_message(
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
 
-    # Phase 7 M0.3: outer span wraps the whole turn critical section (persist
-    # user → load history → handle_chat_turn → persist assistant → post-turn
-    # work). When the per-session RLock lands in M2.3, its scope mirrors this
-    # span's scope. See PHASE_7_PLAN_V3.md §H.3.
-    with turn_span(
+    # Phase 7 M2.4 (PHASE-07.24): outer per-session RLock wraps the whole
+    # turn critical section so concurrent POSTs to the same session
+    # serialize. Acquire BEFORE persisting the user message so the
+    # second request sees the first's full transcript when it loads
+    # history. The turn_span sits inside this lock; planner spans (when
+    # CHAT_PLANNER_MODE=on) nest under it via langsmith contextvar
+    # tracking.
+    settings = _get_settings_for_planner()
+    planner_mode = settings.chat_planner_mode.lower()
+    span_tags = ["planner" if planner_mode == "on" else "simple_loop"]
+
+    with _get_session_lock(session_id), turn_span(
         session_id=session_id,
         user_id=current_user.id,
-        tags=["simple_loop"],  # planner adds the "planner" tag in M2
+        tags=span_tags,
     ) as _span:
         view_context_json = payload.view_context.model_dump_json(exclude_none=True) if payload.view_context else None
         user_message = append_message(
@@ -193,13 +222,29 @@ def post_message(
             if updated_row is not None:
                 row = updated_row
 
-        turn_result: TurnResult = handle_chat_turn(
-            user_id=current_user.id,
-            user_email=current_user.email,
-            granted_scopes=current_user.scopes,
-            user_message=payload.text,
-            conversation_history=conversation_history,
-        )
+        if planner_mode == "on":
+            # Lazy import — planner module reaches into the LangGraph
+            # SqliteSaver, which is set up at app lifespan start. Avoids
+            # import-cycle risk and keeps the simple-loop path
+            # zero-dependency on agents/.
+            from backend.agents.planner import process_turn
+            turn_result = process_turn(
+                user_id=current_user.id,
+                user_email=current_user.email,
+                granted_scopes=list(current_user.scopes),
+                session_id=session_id,
+                user_message_id=user_message["id"],
+                prompt=payload.text,
+                conversation_history=[dict(m) for m in conversation_history],
+            )
+        else:
+            turn_result = handle_chat_turn(
+                user_id=current_user.id,
+                user_email=current_user.email,
+                granted_scopes=current_user.scopes,
+                user_message=payload.text,
+                conversation_history=conversation_history,
+            )
         assistant_metadata_json = (
             json.dumps(turn_result.metadata, ensure_ascii=False)
             if turn_result.metadata

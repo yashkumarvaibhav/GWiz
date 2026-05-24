@@ -131,6 +131,12 @@ class Settings(BaseSettings):
     # are gated by this flag. When false (default), those four routes
     # return HTTP 410. /agent/transcribe is always enabled (PHASE-07.21).
     workspace_agent_legacy_enabled: bool = False
+    # Phase 7 planner mode. 'off' (default) → existing simple loop only.
+    # 'on' → planner.process_turn is invoked; with M2's always-bypass stub
+    # this is wire-compatible with 'off' (every prompt bypasses to the
+    # simple loop) but planner spans appear in LangSmith. M3 lands real
+    # planning behavior behind this same flag.
+    chat_planner_mode: str = "off"
 
     @property
     def cors_origin_list(self) -> list[str]:

@@ -49,10 +49,18 @@ Graph topology (matches the v3 diagram):
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from typing import Any, Literal, TypedDict
 
+from google.genai import types
 from langgraph.graph import END, START, StateGraph
+from pydantic import BaseModel, Field
+
+from backend.llm.providers import LLMProvider, get_llm_provider
+
+
+logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -60,6 +68,106 @@ from langgraph.graph import END, START, StateGraph
 # ---------------------------------------------------------------------------
 
 STATE_SCHEMA_VERSION = 1
+
+
+# ---------------------------------------------------------------------------
+# Provider injection point (test-overridable)
+# ---------------------------------------------------------------------------
+
+
+def _get_planner_provider() -> LLMProvider | None:
+    """Return the LLM provider the planner nodes should use.
+
+    Wraps get_llm_provider() in a module-level indirection so tests can
+    monkeypatch this single function to inject a RecordedProvider for
+    deterministic golden-prompt replay.
+    """
+    return get_llm_provider()
+
+
+# ---------------------------------------------------------------------------
+# Structured-output schemas (Pydantic — used by ProviderChain.generate_structured)
+# ---------------------------------------------------------------------------
+
+
+class DecomposeIntent(BaseModel):
+    """One inferred user intent from decompose (explicit OR implicit)."""
+    intent_id: str = Field(description="short stable id like 'i1', 'i2'")
+    intent_type: str = Field(
+        description=(
+            "snake_case category. Examples: list_emails, schedule_meeting, "
+            "summarize_doc, find_files, send_email, set_reminder, "
+            "answer_question, multi_service_search, long_horizon_plan, "
+            "trivial_query, conversational_filler. Free text is allowed but "
+            "stick to lowercase snake_case."
+        )
+    )
+    confidence: float = Field(ge=0.0, le=1.0)
+    description: str = Field(description="short paraphrase of the intent")
+
+
+class DecomposeAmbiguity(BaseModel):
+    """A flagged ambiguity that should trigger a clarify interrupt."""
+    ambiguity_id: str = Field(description="short stable id like 'a1', 'a2'")
+    summary: str = Field(description="what is unclear; one sentence")
+    danger: bool = Field(
+        default=False,
+        description=(
+            "True ONLY when the prompt is destructive AND under-specified "
+            "(e.g. 'delete all my emails' without a filter). The planner "
+            "will use a confirm_danger clarification kind for these."
+        ),
+    )
+
+
+class DecomposeOutput(BaseModel):
+    """Structured output schema for decompose_classify."""
+    bypass: bool = Field(
+        description=(
+            "True if the prompt is trivial enough that the existing simple "
+            "loop should handle it WITHOUT planner overhead. Set to True ONLY "
+            "for single-step lookups (e.g. 'show my unread emails'), pure "
+            "conversational filler ('lol', 'thanks'), and timezone/calc/"
+            "factoid questions that don't touch Workspace. Set to False when "
+            "the prompt has multiple sub-tasks, requires synthesis across "
+            "services, needs disambiguation, or is destructive."
+        )
+    )
+    confidence: float = Field(ge=0.0, le=1.0)
+    reason: str = Field(description="one-sentence rationale for the bypass decision")
+    intent_inventory: list[DecomposeIntent] = Field(
+        default_factory=list,
+        description="explicit and IMPLICIT intents inferred from the prompt",
+    )
+    ambiguities: list[DecomposeAmbiguity] = Field(
+        default_factory=list,
+        description="things that should be clarified before planning",
+    )
+
+
+DECOMPOSE_SYSTEM_PROMPT = """\
+You are the decomposition stage of a Google Workspace assistant's planner. \
+Your job is to read the user's most recent prompt and produce a structured \
+analysis: explicit and implicit intents, ambiguities that should be clarified, \
+and whether the prompt is trivial enough that the assistant's existing simple \
+tool-calling loop can handle it without further planning (bypass=True).
+
+PRINCIPLES:
+- Bias toward inferring IMPLICIT intent. If the user says "what about Priya?" \
+  after listing calendar events, the implicit intent is probably "find Priya's \
+  upcoming event".
+- Flag ambiguities WHEN IN DOUBT. It is better to ask than to guess wrong.
+- A prompt that is destructive AND under-specified (e.g. "delete all my emails") \
+  must produce a danger=true ambiguity, NOT a plan.
+- bypass=True is for: single-step lookups, conversational filler, factoid \
+  questions that don't touch Workspace, timezone/math.
+- bypass=False is for: multi-step plans, multi-service synthesis, \
+  disambiguation needs, anything requiring user clarification, anything \
+  destructive.
+"""
+
+
+# ---------------------------------------------------------------------------
 
 
 @dataclass
@@ -152,20 +260,67 @@ class PlannerState(TypedDict, total=False):
 
 
 def decompose_classify(state: PlannerState) -> dict[str, Any]:
-    """M2.2 stub: always returns bypass=True.
+    """Decompose the prompt: intent inventory + ambiguities + bypass decision.
 
-    M3.1 replaces with a real Gemini structured-output call producing
-    intent inventory + ambiguities + bypass decision.
+    Phase 7 M3.3. Calls ProviderChain.generate_structured with DecomposeOutput
+    as the schema. On total provider failure (transport or repeated validation),
+    bubbles the typed exception up so planner.process_turn classifies it
+    and falls back to the simple loop with telemetry. PHASE_7_PLAN_V3 §I.
+
+    Safe-default behavior if no provider is configured: bypass=True so the
+    simple loop handles the prompt without disruption.
     """
+    provider = _get_planner_provider()
+    if provider is None:
+        # No LLM configured — gracefully bypass. The simple loop has its own
+        # handle_read_only_turn fallback for this case.
+        logger.info("decompose_classify: no provider; defaulting to bypass=True")
+        return {
+            "state_schema_version": STATE_SCHEMA_VERSION,
+            "bypass_decision": BypassDecision(
+                bypass=True,
+                confidence=1.0,
+                reason="no LLM provider configured; routing to simple loop",
+            ),
+            "intent_inventory": [],
+            "ambiguities": [],
+        }
+
+    prompt = state.get("prompt", "")
+    contents = [types.Content(role="user", parts=[types.Part(text=prompt)])]
+
+    # Raises PlannerStructuredOutputError or ProviderUnavailableError on
+    # failure; planner.process_turn catches both and falls back. We do NOT
+    # catch here so the failure flows up via the typed exception path.
+    structured: DecomposeOutput = provider.generate_structured(  # type: ignore[assignment]
+        schema=DecomposeOutput,
+        system_instruction=DECOMPOSE_SYSTEM_PROMPT,
+        contents=contents,
+    )
+
+    intent_inventory = [
+        IntentItem(
+            intent_id=item.intent_id,
+            intent_type=item.intent_type,
+            confidence=item.confidence,
+            description=item.description,
+        )
+        for item in structured.intent_inventory
+    ]
+    ambiguities = [
+        Ambiguity(ambiguity_id=item.ambiguity_id, summary=item.summary)
+        for item in structured.ambiguities
+    ]
+
     return {
         "state_schema_version": STATE_SCHEMA_VERSION,
         "bypass_decision": BypassDecision(
-            bypass=True,
-            confidence=1.0,
-            reason="M2.2 stub — real decompose lands in M3.1",
+            bypass=structured.bypass,
+            confidence=structured.confidence,
+            reason=structured.reason,
         ),
-        "intent_inventory": [],
-        "ambiguities": [],
+        "intent_inventory": intent_inventory,
+        "ambiguities": ambiguities,
     }
 
 

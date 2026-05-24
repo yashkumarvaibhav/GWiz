@@ -50,8 +50,20 @@ def test_graph_compiles_with_checkpointer() -> None:
     assert graph is not None
 
 
-def test_invocation_goes_through_bypass_path_and_ends() -> None:
-    """The whole point of M2.2: bypass=True hardcoded, graph short-circuits."""
+def test_invocation_goes_through_bypass_path_and_ends(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The graph short-circuits to END when bypass=True.
+
+    Originally written for the M2.2 stub. After M3.3 the real
+    decompose_classify can call Gemini; force the safe-default path
+    (no provider configured → bypass=True) so this test stays
+    deterministic and doesn't make a network call when GEMINI_API_KEY
+    happens to be set in the test env.
+    """
+    import backend.agents.planner_graph as planner_graph_module
+    monkeypatch.setattr(planner_graph_module, "_get_planner_provider", lambda: None)
+
     graph = build_planner_graph()
     state: PlannerState = {
         "user_id": "u1",
@@ -65,7 +77,7 @@ def test_invocation_goes_through_bypass_path_and_ends() -> None:
     assert decision is not None
     assert decision.bypass is True
     assert decision.confidence == 1.0
-    assert "M2.2 stub" in decision.reason
+    assert "no LLM provider" in decision.reason
     assert result.get("state_schema_version") == STATE_SCHEMA_VERSION
 
 

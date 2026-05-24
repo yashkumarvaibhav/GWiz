@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from google.genai import types
+from pydantic import BaseModel
 
 from backend.llm.providers import (
     LLMFunctionCallRequest,
@@ -73,6 +74,60 @@ class RecordedProvider:
         self._entries: list[dict[str, Any]] = self._load_tape()
 
     # ----- public LLMProvider surface -----
+
+    def generate_structured(
+        self,
+        *,
+        schema: type[BaseModel],
+        system_instruction: str,
+        contents: list[types.Content],
+    ) -> BaseModel:
+        """Phase 7 M3.3: replay generate_structured calls from the tape.
+
+        Tape entries for structured calls have:
+          request: {kind: "structured", schema_name, system_instruction, contents}
+          response: {kind: "structured", payload: <dict matching schema>}
+
+        Replay returns schema.model_validate(payload). Record mode delegates
+        to the wrapped provider and writes both request and response.
+        """
+        normalized = _normalize_structured_request(
+            schema=schema,
+            system_instruction=system_instruction,
+            contents=contents,
+        )
+        request_hash = _hash_request(normalized)
+
+        if self._mode == "replay":
+            for entry in self._entries:
+                if entry["request_hash"] == request_hash:
+                    payload = entry["response"].get("payload", {})
+                    return schema.model_validate(payload)
+            prompt_preview = (
+                contents[0].parts[0].text if contents and contents[0].parts else "<empty>"
+            )
+            raise TapeMissError(
+                f"No recorded structured response for request_hash={request_hash} "
+                f"in {self._tape_path.name}. schema={schema.__name__}, "
+                f"prompt={prompt_preview!r}"
+            )
+
+        assert self._wrapped is not None
+        response = self._wrapped.generate_structured(
+            schema=schema,
+            system_instruction=system_instruction,
+            contents=contents,
+        )
+        if any(e["request_hash"] == request_hash for e in self._entries):
+            return response
+        self._entries.append({
+            "request_hash": request_hash,
+            "request": normalized,
+            "response": {"kind": "structured", "payload": response.model_dump(mode="json")},
+            "recorded_at": datetime.now(UTC).isoformat(),
+        })
+        self._save_tape()
+        return response
 
     def generate_content(
         self,
@@ -155,9 +210,25 @@ def _normalize_request(
     function_declarations: list[dict[str, Any]],
 ) -> dict[str, Any]:
     return {
+        "kind": "content",
         "system_instruction": system_instruction,
         "contents": [_normalize_content(c) for c in contents],
         "function_declarations": function_declarations,
+    }
+
+
+def _normalize_structured_request(
+    *,
+    schema: type[BaseModel],
+    system_instruction: str,
+    contents: list[types.Content],
+) -> dict[str, Any]:
+    return {
+        "kind": "structured",
+        "schema_name": schema.__name__,
+        "schema_fields": sorted(schema.model_fields.keys()),
+        "system_instruction": system_instruction,
+        "contents": [_normalize_content(c) for c in contents],
     }
 
 

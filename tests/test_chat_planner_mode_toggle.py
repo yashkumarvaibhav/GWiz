@@ -48,6 +48,12 @@ def temp_db_and_saver(monkeypatch: pytest.MonkeyPatch):
     reset_saver()
     setup_saver()
     planner_module._reset_for_tests()
+    # Default planner provider to None for these tests — otherwise the M3.3
+    # decompose_classify node would hit a real Gemini API call when
+    # GEMINI_API_KEY is configured in .env. The None-provider safe default
+    # always returns bypass=True, which is what these tests expect.
+    import backend.agents.planner_graph as planner_graph_module
+    monkeypatch.setattr(planner_graph_module, "_get_planner_provider", lambda: None)
     yield settings
     planner_module._reset_for_tests()
     reset_saver()

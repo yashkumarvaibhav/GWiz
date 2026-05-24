@@ -1,0 +1,37 @@
+[
+  {
+    "request_hash": "PLACEHOLDER_WILL_BE_RECOMPUTED_AT_TEST_TIME",
+    "request": {
+      "system_instruction": "You can call gws_exec to run Google Workspace commands.",
+      "contents": [
+        {
+          "role": "user",
+          "parts": [{"text": "Show my unread emails."}]
+        }
+      ],
+      "function_declarations": [
+        {
+          "name": "gws_exec",
+          "description": "Execute a gws CLI command.",
+          "parameters": {
+            "type": "object",
+            "properties": {"argv": {"type": "array", "items": {"type": "string"}}},
+            "required": ["argv"]
+          }
+        }
+      ]
+    },
+    "response": {
+      "text": "",
+      "function_calls": [
+        {
+          "id": "call_1",
+          "name": "gws_exec",
+          "args": {"argv": ["gmail", "users", "messages", "list", "--query", "is:unread"]}
+        }
+      ]
+    },
+    "recorded_at": "2026-05-24T10:00:00+00:00",
+    "_note": "Example tape demonstrating a function-call response. Used by test_recorded_provider.py."
+  }
+]

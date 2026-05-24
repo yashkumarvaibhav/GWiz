@@ -1,0 +1,21 @@
+[
+  {
+    "request_hash": "PLACEHOLDER_WILL_BE_RECOMPUTED_AT_TEST_TIME",
+    "request": {
+      "system_instruction": "You are a helpful assistant.",
+      "contents": [
+        {
+          "role": "user",
+          "parts": [{"text": "What time is it in Tokyo?"}]
+        }
+      ],
+      "function_declarations": []
+    },
+    "response": {
+      "text": "I don't have real-time clock access. Tokyo (JST) is UTC+9, so divide your current UTC time by adding 9 hours.",
+      "function_calls": []
+    },
+    "recorded_at": "2026-05-24T10:00:00+00:00",
+    "_note": "Example tape demonstrating text-only response. Used by test_recorded_provider.py."
+  }
+]

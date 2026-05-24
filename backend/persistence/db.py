@@ -155,6 +155,103 @@ MEMORY_MAX_KEY_CHARS = 256
 MEMORY_MAX_VALUE_CHARS = 4096
 
 
+def get_or_create_confirmation_for_planner_step(
+    *,
+    nonce: str,
+    planner_run_id: str,
+    thread_id: str,
+    step_id: str,
+    chat_session_id: str,
+    user_id: str,
+    argv: list[str],
+    preview: dict[str, Any],
+    risk_class: str,
+    created_from_node: str,
+) -> dict[str, Any]:
+    """Idempotent helper for planner nodes that create confirmations.
+
+    Phase 7 M3.4. DECISIONS_LOG PHASE-07.18. The sparse partial unique index
+    on confirmations.planner_confirmation_nonce enforces uniqueness at the
+    DB level: a second call with the same nonce returns the EXISTING row
+    instead of creating a duplicate. This is the load-bearing safety
+    property for LangGraph node replay — when a graph resumes from an
+    interrupt, the interrupted node restarts from the beginning, so any
+    confirmation creation before interrupt() runs again. Without this
+    helper a replay would create a duplicate row, potentially leading to
+    a duplicate mutation if the user approves the wrong one.
+    """
+    payload_metadata = {
+        "planner_run_id": planner_run_id,
+        "planner_thread_id": thread_id,
+        "step_id": step_id,
+        "created_from_node": created_from_node,
+    }
+    with connect() as connection:
+        # Check first — by the nonce — to avoid unnecessary INSERT failures
+        # in the common replay path.
+        existing = connection.execute(
+            "SELECT * FROM confirmations WHERE planner_confirmation_nonce = ?",
+            (nonce,),
+        ).fetchone()
+        if existing is not None:
+            return dict(existing)
+
+        confirmation_id = new_ulid("conf_")
+        try:
+            connection.execute(
+                """
+                INSERT INTO confirmations (
+                    id, chat_session_id, user_id, argv_json, preview_json,
+                    risk_class, status, created_at,
+                    metadata_json, planner_confirmation_nonce
+                )
+                VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)
+                """,
+                (
+                    confirmation_id, chat_session_id, user_id,
+                    json.dumps(argv, ensure_ascii=False),
+                    json.dumps(preview, ensure_ascii=False),
+                    risk_class,
+                    utc_now(),
+                    json.dumps(payload_metadata, ensure_ascii=False),
+                    nonce,
+                ),
+            )
+            connection.commit()
+        except sqlite3.IntegrityError:
+            # Concurrent insert raced us; the unique index caught it.
+            # Re-fetch the row that won.
+            pass
+        fetched = connection.execute(
+            "SELECT * FROM confirmations WHERE planner_confirmation_nonce = ?",
+            (nonce,),
+        ).fetchone()
+    assert fetched is not None  # we either inserted or someone else did
+    return dict(fetched)
+
+
+def compute_confirmation_nonce(
+    *,
+    planner_run_id: str,
+    step_id: str,
+    preview: dict[str, Any],
+) -> str:
+    """Stable hash for idempotent confirmation creation.
+
+    Same (run_id, step_id, preview) → same nonce → same row, even across
+    LangGraph node replays.
+    """
+    import hashlib
+    preview_canonical = json.dumps(preview, sort_keys=True, ensure_ascii=True)
+    h = hashlib.sha256()
+    h.update(planner_run_id.encode("utf-8"))
+    h.update(b"\x00")
+    h.update(step_id.encode("utf-8"))
+    h.update(b"\x00")
+    h.update(preview_canonical.encode("utf-8"))
+    return h.hexdigest()
+
+
 def utc_now() -> str:
     return datetime.now(UTC).isoformat()
 

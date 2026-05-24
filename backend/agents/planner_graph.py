@@ -168,6 +168,97 @@ PRINCIPLES:
 
 
 # ---------------------------------------------------------------------------
+# Plan schema + system prompt
+# ---------------------------------------------------------------------------
+
+
+class PlanStepOutput(BaseModel):
+    """One step in the planner's ordered plan."""
+    step_id: str = Field(description="short stable id like 's1', 's2'")
+    description: str = Field(description="what this step accomplishes; one sentence")
+    sub_prompt: str = Field(
+        description=(
+            "the natural-language prompt that will be sent to the simple loop "
+            "(handle_chat_turn) to execute this step. Should read like a "
+            "self-contained user request — e.g. 'list my unread Gmail messages "
+            "from the last 7 days'."
+        )
+    )
+
+
+class PlanOutput(BaseModel):
+    steps: list[PlanStepOutput] = Field(
+        description=(
+            "ordered list of plan steps. Each step is executed by delegating "
+            "to the existing simple tool-calling loop with sub_prompt as the "
+            "user message. Aim for 2-8 steps; rarely more than 10."
+        )
+    )
+
+
+PLAN_SYSTEM_PROMPT = """\
+You are the planning stage of a Google Workspace assistant. You are given the \
+user's prompt and a list of inferred intents. Produce an ORDERED list of plan \
+steps that, when executed in sequence by a downstream tool-calling loop, will \
+accomplish the user's goal.
+
+EACH STEP MUST:
+- Have a clear, atomic action (one service + one verb when possible).
+- Have a self-contained sub_prompt that the downstream loop can act on \
+  without seeing the original user prompt.
+- Be ordered so later steps can use earlier results.
+
+KEEP THE PLAN SHORT. 2-5 steps is typical. 6-8 acceptable. >10 is wrong — \
+the user wants progress, not exhaustive coverage.
+
+If a step would be destructive (gmail.send, calendar.delete, drive.delete), \
+the downstream loop will gate it through the confirmations table — you don't \
+need to worry about that here.
+"""
+
+
+# ---------------------------------------------------------------------------
+# check_progress schema + system prompt
+# ---------------------------------------------------------------------------
+
+
+class ProgressDecisionOutput(BaseModel):
+    """Routing decision after one execute_step iteration."""
+    next_action: Literal["continue", "replan", "synthesize"] = Field(
+        description=(
+            "'continue' if there are more plan steps to run, "
+            "'synthesize' if enough info has been gathered to answer the user, "
+            "'replan' if the plan is stuck or wrong and needs revision."
+        )
+    )
+    reason: str = Field(description="one-sentence rationale")
+
+
+PROGRESS_SYSTEM_PROMPT = """\
+You are the progress-check stage of a Google Workspace assistant's planner. \
+Given the original user prompt, the plan, and the results so far, decide \
+what to do next.
+
+- 'continue' if there are more plan steps to run AND the results so far don't \
+  yet answer the user's question.
+- 'synthesize' if the user's question can already be answered with the \
+  information collected so far, OR if all plan steps have been executed.
+- 'replan' if a step failed badly OR the results revealed the plan was \
+  wrong, AND a revised plan would help.
+
+Avoid 'replan' unless really stuck — it doubles cost. Default to 'continue' \
+when in doubt and there are more steps to run; default to 'synthesize' when \
+there are no more steps.
+"""
+
+
+# Max EXECUTE_STEP iterations per turn. Hard cap; check_progress should
+# normally drive completion before this fires. If hit, the planner forces
+# synthesize with partial results.
+MAX_PLANNER_STEPS = 8
+
+
+# ---------------------------------------------------------------------------
 
 
 @dataclass
@@ -248,6 +339,10 @@ class PlannerState(TypedDict, total=False):
     # Interrupt tracking
     pending_clarification_id: str | None
     pending_confirmation_id: str | None
+
+    # check_progress routing decision (read by _progress_route)
+    _progress_decision: str | None
+    _progress_reason: str | None
 
     # Output
     final_response: str | None
@@ -333,33 +428,223 @@ def clarify(state: PlannerState) -> dict[str, Any]:
 
 
 def plan(state: PlannerState) -> dict[str, Any]:
-    """M3.2 lands the real plan generation."""
-    raise NotImplementedError(
-        "plan node reached at M2.2 — should be unreachable until M3.1 "
-        "starts producing bypass=False decisions. M3.2 implements planning."
+    """Generate the ordered plan steps via structured output.
+
+    Phase 7 M3.4. Consumes the intent_inventory from decompose; produces
+    a list of PlanSteps. On structured-output failure, raises so
+    process_turn falls back to the simple loop.
+    """
+    provider = _get_planner_provider()
+    if provider is None:
+        # No provider — should not happen because decompose would have set
+        # bypass=True. But guard anyway: empty plan signals check_progress
+        # to synthesize immediately with whatever (nothing) is there.
+        return {"plan": [], "current_step_index": 0, "step_results": [], "scratchpad": {}}
+
+    prompt = state.get("prompt", "")
+    intent_summary = "\n".join(
+        f"- [{item.intent_id}] {item.intent_type} (conf={item.confidence:.2f}): {item.description}"
+        for item in (state.get("intent_inventory") or [])
+    ) or "(no inventory)"
+    plan_user_text = (
+        f"USER PROMPT:\n{prompt}\n\n"
+        f"INFERRED INTENTS:\n{intent_summary}\n\n"
+        "Produce the ordered plan."
     )
+    contents = [types.Content(role="user", parts=[types.Part(text=plan_user_text)])]
+    structured: PlanOutput = provider.generate_structured(  # type: ignore[assignment]
+        schema=PlanOutput,
+        system_instruction=PLAN_SYSTEM_PROMPT,
+        contents=contents,
+    )
+
+    plan_steps = [
+        PlanStep(
+            step_id=step.step_id,
+            description=step.description,
+            sub_prompt=step.sub_prompt,
+        )
+        for step in structured.steps
+    ]
+    return {
+        "plan": plan_steps,
+        "current_step_index": 0,
+        "step_results": [],
+        "scratchpad": {},
+    }
 
 
 def execute_step(state: PlannerState) -> dict[str, Any]:
-    """M3.3 wires sub-turn delegation through _run_existing_turn_path."""
-    raise NotImplementedError(
-        "execute_step reached at M2.2 — see PHASE_7_PLAN_V3 §G. "
-        "M3.3 wires delegation to _run_existing_turn_path."
+    """Execute one plan step by delegating to the simple loop.
+
+    Phase 7 M3.4. PHASE_7_PLAN_V3 §G + §C.
+
+    If the sub-turn produces a pending_confirmation, we:
+      1. Compute a stable nonce = sha256(planner_run_id, step_id, preview).
+      2. Idempotently get-or-create a confirmation row tagged with planner
+         metadata. The DB-level partial unique index makes this safe even
+         under LangGraph node replay.
+      3. Update the planner_run row to interrupted_confirm.
+      4. interrupt() with a ConfirmationRequest payload. M4.2 wires the
+         resume endpoint.
+
+    Otherwise: capture the StepResult and increment current_step_index.
+    """
+    from langgraph.types import interrupt
+    from backend.chat_engine import _run_existing_turn_path
+    from backend.persistence.db import (
+        compute_confirmation_nonce,
+        get_or_create_confirmation_for_planner_step,
     )
+    from backend.persistence.planner_runs import update_status as _update_planner_run_status
+
+    plan_steps: list[PlanStep] = state.get("plan") or []
+    index = state.get("current_step_index", 0)
+    if index >= len(plan_steps):
+        # Defensive: check_progress should not have routed here. Return no-op.
+        return {}
+    step = plan_steps[index]
+    user_id = state["user_id"]
+    session_id = state["session_id"]
+    parent_user_message_id = state["user_message_id"]
+    planner_run_id = parent_user_message_id  # PHASE-07.15: run_id == user_message_id
+
+    turn_result = _run_existing_turn_path(
+        user_id=user_id,
+        user_email="",  # planner sub-turns don't need this for tool dispatch
+        granted_scopes=[],  # ditto
+        user_message=step.sub_prompt,
+        conversation_history=[],  # M3.4 keeps sub-turns context-light; M3.5 extends
+        parent_user_message_id=parent_user_message_id,
+    )
+
+    if turn_result.pending_confirmation is not None:
+        pending = turn_result.pending_confirmation
+        argv = list(pending.get("argv") or [])
+        preview = dict(pending.get("preview") or {})
+        risk_class = str(pending.get("risk_class") or "mutation")
+        nonce = compute_confirmation_nonce(
+            planner_run_id=planner_run_id,
+            step_id=step.step_id,
+            preview=preview,
+        )
+        thread_id = f"{session_id}:{parent_user_message_id}"
+        confirmation = get_or_create_confirmation_for_planner_step(
+            nonce=nonce,
+            planner_run_id=planner_run_id,
+            thread_id=thread_id,
+            step_id=step.step_id,
+            chat_session_id=session_id,
+            user_id=user_id,
+            argv=argv,
+            preview=preview,
+            risk_class=risk_class,
+            created_from_node="execute_step",
+        )
+        try:
+            _update_planner_run_status(
+                run_id=planner_run_id,
+                next_status="interrupted_confirm",
+                pending_kind="confirm",
+                pending_confirmation_id=confirmation["id"],
+            )
+        except (ValueError, LookupError, RuntimeError):
+            # Status transition may already have happened on replay; ignore.
+            pass
+        # interrupt() is control flow — it raises GraphInterrupt, caller
+        # handles via Command(resume=...). Payload must be JSON-serializable.
+        execution_result = interrupt({
+            "kind": "confirmation_request",
+            "confirmation_id": confirmation["id"],
+            "preview": preview,
+            "argv": argv,
+            "risk_class": risk_class,
+            "step_id": step.step_id,
+        })
+        # On resume (M4.2 plumbs this): execution_result is an ExecutionResult dict.
+        # M3.4 captures what we'd do with it but doesn't yet (no resume endpoint).
+        step_result = StepResult(
+            step_id=step.step_id,
+            final_text=turn_result.assistant_content,
+            tool_calls_summary=[f"confirmed:{c.tool}" for c in turn_result.tool_calls],
+            pending_confirmation_id=confirmation["id"],
+        )
+        return {
+            "step_results": [*(state.get("step_results") or []), step_result],
+            "current_step_index": index + 1,
+        }
+
+    step_result = StepResult(
+        step_id=step.step_id,
+        final_text=turn_result.assistant_content,
+        tool_calls_summary=[c.tool for c in turn_result.tool_calls],
+    )
+    return {
+        "step_results": [*(state.get("step_results") or []), step_result],
+        "current_step_index": index + 1,
+    }
 
 
 def check_progress(state: PlannerState) -> dict[str, Any]:
-    """M3.4 lands the real re-plan / synthesize / continue decision."""
-    raise NotImplementedError(
-        "check_progress reached at M2.2 — M3.4 implements progress checks."
+    """Decide next action: continue, replan, or synthesize.
+
+    Phase 7 M3.4. Uses structured output for the routing decision. If
+    we've already hit MAX_PLANNER_STEPS, force synthesize regardless.
+    """
+    plan_steps: list[PlanStep] = state.get("plan") or []
+    index = state.get("current_step_index", 0)
+    step_results: list[StepResult] = state.get("step_results") or []
+
+    # Hard cap: prevent infinite re-plan loops or runaway step counts.
+    if index >= MAX_PLANNER_STEPS:
+        return {"_progress_decision": "synthesize", "_progress_reason": "max steps reached"}
+    # Trivial case: no more steps in the plan → synthesize.
+    if index >= len(plan_steps):
+        return {"_progress_decision": "synthesize", "_progress_reason": "all plan steps complete"}
+
+    provider = _get_planner_provider()
+    if provider is None:
+        # Safe default: continue executing what's planned.
+        return {"_progress_decision": "continue", "_progress_reason": "no provider; default continue"}
+
+    prompt = state.get("prompt", "")
+    steps_summary = "\n".join(
+        f"- [{i}/{len(plan_steps)}] {step.step_id}: {step.description}"
+        for i, step in enumerate(plan_steps, start=1)
     )
+    results_summary = "\n".join(
+        f"- {sr.step_id}: {(sr.final_text or '')[:200]}"
+        for sr in step_results
+    ) or "(none yet)"
+    user_text = (
+        f"USER PROMPT:\n{prompt}\n\n"
+        f"PLAN:\n{steps_summary}\n\n"
+        f"RESULTS SO FAR ({len(step_results)}/{len(plan_steps)} steps done):\n{results_summary}\n\n"
+        "Decide next action."
+    )
+    contents = [types.Content(role="user", parts=[types.Part(text=user_text)])]
+    decision: ProgressDecisionOutput = provider.generate_structured(  # type: ignore[assignment]
+        schema=ProgressDecisionOutput,
+        system_instruction=PROGRESS_SYSTEM_PROMPT,
+        contents=contents,
+    )
+    return {"_progress_decision": decision.next_action, "_progress_reason": decision.reason}
 
 
 def synthesize(state: PlannerState) -> dict[str, Any]:
-    """M3.5 lands the final-response generation."""
-    raise NotImplementedError(
-        "synthesize reached at M2.2 — M3.5 implements final synthesis."
-    )
+    """Minimal synthesize stub. M3.5 replaces with LLM-backed narrative.
+
+    Concatenates step results as a placeholder final response so the
+    graph can complete end-to-end in M3.4 without hitting an unimplemented
+    node. The text is intentionally bland — M3.5 will replace with
+    proper synthesis.
+    """
+    step_results: list[StepResult] = state.get("step_results") or []
+    if not step_results:
+        return {"final_response": "I wasn't able to complete any planning steps."}
+    fragments = [sr.final_text.strip() for sr in step_results if sr.final_text]
+    final = "\n\n".join(fragments) if fragments else "Plan completed without textual output."
+    return {"final_response": final}
 
 
 # ---------------------------------------------------------------------------
@@ -383,8 +668,18 @@ def _clarification_route(state: PlannerState) -> Literal["clarify", "plan"]:
 
 
 def _progress_route(state: PlannerState) -> Literal["execute_step", "plan", "synthesize"]:
-    """M3.4 fills in the real decision based on step results vs plan length."""
-    raise NotImplementedError("progress routing implemented in M3.4")
+    """Phase 7 M3.4: route to the next node based on check_progress's decision.
+
+    check_progress writes _progress_decision into state; this function reads
+    it and returns the corresponding node name. Safe default: synthesize
+    (terminate gracefully) if the decision is missing.
+    """
+    decision = state.get("_progress_decision")
+    if decision == "continue":
+        return "execute_step"
+    if decision == "replan":
+        return "plan"
+    return "synthesize"
 
 
 # ---------------------------------------------------------------------------
@@ -434,12 +729,18 @@ def build_planner_graph(checkpointer: Any | None = None) -> Any:
     builder.add_edge("clarify", END)
     builder.add_edge("plan", "execute_step")
 
-    # execute_step → check_progress (real conditional comes in M3.4).
-    # For M2.2, execute_step is unreachable, but the graph must compile.
-    # We add a placeholder edge to synthesize that M3.3+ will replace
-    # with an explicit conditional. For now, since execute_step raises
-    # NotImplementedError, any run that reaches it dies loudly.
-    builder.add_edge("execute_step", "synthesize")
+    # M3.4: execute_step → check_progress, then conditional on the decision.
+    builder.add_node("check_progress", check_progress)
+    builder.add_edge("execute_step", "check_progress")
+    builder.add_conditional_edges(
+        "check_progress",
+        _progress_route,
+        {
+            "execute_step": "execute_step",
+            "plan": "plan",
+            "synthesize": "synthesize",
+        },
+    )
     builder.add_edge("synthesize", END)
 
     return builder.compile(checkpointer=checkpointer)

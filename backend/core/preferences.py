@@ -11,6 +11,16 @@ This adapter:
   callers ask for it.
 - Preserves the extra fields in the DB by reading the current row, mutating
   only what partner gave us, and writing back.
+
+PHASE 7 STATUS (M0.7, DECISIONS_LOG PHASE-07.12.2, PHASE-07.21):
+This PreferencesStore adapter is LEGACY — used only by the four
+AgentController-backed /agent/* routes when those routes are explicitly
+enabled via WORKSPACE_AGENT_LEGACY_ENABLED=true. It maps every caller
+to the same synthetic AGENT_DEFAULT_USER, which violates the per-user
+scope invariant (I5) and would break the planner's accuracy guarantees
+if used in the planner path. The Phase 7 LangGraph planner reads and
+writes preferences scoped to the authenticated user_id, NOT through
+this adapter.
 """
 
 from __future__ import annotations

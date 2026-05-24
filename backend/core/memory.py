@@ -10,7 +10,16 @@ authenticated user_id, we route writes to a synthetic AGENT_DEFAULT_USER.
 The synthetic user is created lazily on first write so the FOREIGN KEY
 constraint on `memory.user_id → users.id` is satisfied.
 
-A future enhancement can replace this with the actual signed-in user.
+PHASE 7 STATUS (M0.7, DECISIONS_LOG PHASE-07.12.2, PHASE-07.21):
+This SharedMemoryStore adapter and the AGENT_DEFAULT_USER it routes to
+are LEGACY — used only by the partner-ported /agent/respond,
+/agent/execute, /agent/review, /agent/langchain routes when those
+routes are explicitly enabled via WORKSPACE_AGENT_LEGACY_ENABLED=true.
+
+The Phase 7 LangGraph planner does NOT use this adapter. It reads and
+writes memory scoped to the authenticated user_id. M4.4 removes
+AGENT_DEFAULT_USER from the planner code path entirely; this module
+stays around only for the legacy /agent/* routes.
 """
 
 from __future__ import annotations

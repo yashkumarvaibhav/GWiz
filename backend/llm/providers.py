@@ -8,14 +8,33 @@ from __future__ import annotations
 import json
 import re
 from functools import lru_cache
-from typing import Any, Mapping, Protocol, Sequence
+from typing import Any, Mapping, Protocol, Sequence, TypeVar
 
 import httpx
 from google import genai
 from google.genai import types
+from pydantic import BaseModel, ValidationError
 
 from backend.config.config import get_settings
 from backend.utils.text import clean_text
+
+
+T = TypeVar("T", bound=BaseModel)
+
+
+# -- Phase 7 M3.2: structured-output exceptions --------------------------------
+
+
+class PlannerStructuredOutputError(Exception):
+    """Raised when generate_structured fails validation after the repair retry.
+
+    Caller (planner node) classifies via _classify_failure as
+    'planner_bad_output' and falls back to the simple loop.
+    """
+
+
+class ProviderUnavailableError(Exception):
+    """Raised when ProviderChain exhausts all providers without success."""
 
 
 # -- LLM response dataclasses --------------------------------------------------
@@ -48,6 +67,43 @@ class LLMProvider(Protocol):
         system_instruction: str,
         function_declarations: list[dict[str, Any]],
     ) -> LLMResponse: ...
+
+    def generate_structured(
+        self,
+        *,
+        schema: type[BaseModel],
+        system_instruction: str,
+        contents: list[types.Content],
+    ) -> BaseModel: ...
+
+
+# -- Phase 7 M3.2: structured-output retry helper ------------------------------
+
+
+def _build_repair_prompt(
+    *,
+    original_system_instruction: str,
+    invalid_output: str,
+    validation_error: str,
+    schema_json: str,
+) -> str:
+    """Build the second-attempt system prompt that asks the model to fix
+    its own invalid JSON. Bounded to ~4 KB of invalid_output so the
+    repair request itself stays small.
+    """
+    truncated_output = invalid_output[:4000]
+    if len(invalid_output) > 4000:
+        truncated_output += f"\n...<truncated {len(invalid_output) - 4000} chars>"
+    return (
+        f"{original_system_instruction}\n\n"
+        "---\n"
+        "Your PREVIOUS response failed JSON-schema validation. Reformat it to "
+        "match the schema EXACTLY. Do not add commentary. Output JSON only.\n\n"
+        f"Validation error:\n{validation_error}\n\n"
+        f"Expected schema:\n{schema_json}\n\n"
+        "Previous (invalid) output:\n"
+        f"{truncated_output}"
+    )
 
 
 # -- Response parsing helpers (Gemini-shaped) ----------------------------------
@@ -83,6 +139,63 @@ class GeminiProvider:
     def __init__(self, *, api_key: str, model: str) -> None:
         self._client = genai.Client(api_key=api_key)
         self._model = model
+
+    def generate_structured(
+        self,
+        *,
+        schema: type[BaseModel],
+        system_instruction: str,
+        contents: list[types.Content],
+    ) -> BaseModel:
+        """Call Gemini in structured-output mode; retry once with repair prompt on validation failure.
+
+        Phase 7 M3.2. PHASE_7_PLAN_V3 §F.
+        """
+        schema_json = json.dumps(schema.model_json_schema(), indent=2)
+        attempt_instruction = system_instruction
+        last_raw_text = ""
+        last_validation_error: str = ""
+
+        for attempt in range(2):  # try once + one repair attempt
+            config = types.GenerateContentConfig(
+                system_instruction=attempt_instruction,
+                response_mime_type="application/json",
+                response_schema=schema,
+                max_output_tokens=2048,
+            )
+            try:
+                raw_response = self._client.models.generate_content(
+                    model=self._model,
+                    contents=contents,
+                    config=config,
+                )
+            except Exception as exc:
+                # Transport error — bubble up so ProviderChain can try
+                # the next provider. NOT a PlannerStructuredOutputError.
+                raise
+
+            parts = response_parts(raw_response)
+            last_raw_text = response_text(parts)
+            try:
+                payload = json.loads(last_raw_text) if last_raw_text else {}
+                return schema.model_validate(payload)
+            except (ValidationError, json.JSONDecodeError) as exc:
+                last_validation_error = str(exc)
+                if attempt == 0:
+                    attempt_instruction = _build_repair_prompt(
+                        original_system_instruction=system_instruction,
+                        invalid_output=last_raw_text,
+                        validation_error=last_validation_error,
+                        schema_json=schema_json,
+                    )
+                    continue
+                raise PlannerStructuredOutputError(
+                    f"Gemini structured output failed validation after repair: "
+                    f"{last_validation_error}"
+                )
+
+        # Unreachable — both attempts either succeed or raise above.
+        raise PlannerStructuredOutputError("Gemini structured output: exhausted retries")
 
     def generate_content(
         self,
@@ -206,6 +319,78 @@ class OpenAICompatibleProvider:
         self._base_url = base_url.rstrip("/")
         self._extra_headers = dict(extra_headers or {})
 
+    def generate_structured(
+        self,
+        *,
+        schema: type[BaseModel],
+        system_instruction: str,
+        contents: list[types.Content],
+    ) -> BaseModel:
+        """Call OpenAI-compatible endpoint in JSON-object mode; retry once on validation.
+
+        Schema is injected into the system prompt because the OpenAI-compat
+        json_object response_format doesn't accept a schema (only json_schema
+        does, and not all OpenAI-compat providers support it). Pydantic
+        validates the parsed dict.
+
+        Phase 7 M3.2. PHASE_7_PLAN_V3 §F.
+        """
+        schema_json = json.dumps(schema.model_json_schema(), indent=2)
+        base_system = (
+            f"{system_instruction}\n\n"
+            f"Respond with valid JSON that matches this schema EXACTLY. "
+            f"Do not include commentary or markdown fencing.\n\nSchema:\n{schema_json}"
+        )
+        attempt_instruction = base_system
+        last_raw_text = ""
+        last_validation_error = ""
+
+        for attempt in range(2):
+            payload: dict[str, Any] = {
+                "model": self._model,
+                "messages": _contents_to_openai_messages(attempt_instruction, contents),
+                "max_tokens": 2048,
+                "response_format": {"type": "json_object"},
+            }
+            response = httpx.post(
+                f"{self._base_url}/chat/completions",
+                headers={
+                    "Authorization": f"Bearer {self._api_key}",
+                    "Content-Type": "application/json",
+                    **self._extra_headers,
+                },
+                json=payload,
+                timeout=45.0,
+            )
+            response.raise_for_status()
+
+            data = response.json()
+            choices = data.get("choices") or []
+            if not choices:
+                raise RuntimeError(f"{self._name} returned no choices.")
+
+            message = choices[0].get("message") or {}
+            last_raw_text = _openai_message_text(message.get("content"))
+            try:
+                parsed = json.loads(last_raw_text) if last_raw_text else {}
+                return schema.model_validate(parsed)
+            except (ValidationError, json.JSONDecodeError) as exc:
+                last_validation_error = str(exc)
+                if attempt == 0:
+                    attempt_instruction = _build_repair_prompt(
+                        original_system_instruction=base_system,
+                        invalid_output=last_raw_text,
+                        validation_error=last_validation_error,
+                        schema_json=schema_json,
+                    )
+                    continue
+                raise PlannerStructuredOutputError(
+                    f"{self._name} structured output failed validation after repair: "
+                    f"{last_validation_error}"
+                )
+
+        raise PlannerStructuredOutputError(f"{self._name} structured output: exhausted retries")
+
     def generate_content(
         self,
         *,
@@ -287,6 +472,47 @@ class ProviderChain:
         if last_error is not None:
             raise last_error
         raise RuntimeError("No LLM providers are configured.")
+
+    def generate_structured(
+        self,
+        *,
+        schema: type[BaseModel],
+        system_instruction: str,
+        contents: list[types.Content],
+    ) -> BaseModel:
+        """Iterate providers; each does its own repair-retry. Return first
+        successful structured result. If every provider exhausts its
+        retries, raise PlannerStructuredOutputError so the planner can
+        fall back to the simple loop.
+
+        Phase 7 M3.2.
+        """
+        if not self._providers:
+            raise ProviderUnavailableError("No LLM providers are configured.")
+
+        last_structured_error: PlannerStructuredOutputError | None = None
+        last_transport_error: Exception | None = None
+        for provider in self._providers:
+            try:
+                return provider.generate_structured(
+                    schema=schema,
+                    system_instruction=system_instruction,
+                    contents=contents,
+                )
+            except PlannerStructuredOutputError as exc:
+                last_structured_error = exc
+                continue  # try next provider
+            except Exception as exc:
+                last_transport_error = exc
+                continue  # treat transport errors the same way
+
+        if last_structured_error is not None:
+            raise last_structured_error
+        if last_transport_error is not None:
+            raise ProviderUnavailableError(
+                f"All providers failed before producing structured output: {last_transport_error}"
+            ) from last_transport_error
+        raise ProviderUnavailableError("No LLM providers produced structured output.")
 
 
 @lru_cache(maxsize=1)

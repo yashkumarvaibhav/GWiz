@@ -38,6 +38,10 @@ from backend.agents.planner_graph import (
 )
 from backend.agents.saver import get_checkpointer, saver_lock
 from backend.chat_engine import TurnResult, handle_chat_turn
+from backend.llm.providers import (
+    PlannerStructuredOutputError,
+    ProviderUnavailableError,
+)
 from backend.persistence.planner_runs import (
     create_planner_run,
     get_planner_run,
@@ -209,10 +213,9 @@ def _classify_failure(exc: Exception) -> str:
     """
     if isinstance(exc, RecursionError):
         return "planner_recursion_limit"
-    name = type(exc).__name__
-    if name == "PlannerStructuredOutputError":  # M3.2
+    if isinstance(exc, PlannerStructuredOutputError):
         return "planner_bad_output"
-    if name == "ProviderUnavailableError":  # M3.2
+    if isinstance(exc, ProviderUnavailableError):
         return "planner_all_providers_down"
     return "planner_unexpected"
 

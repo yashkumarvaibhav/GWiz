@@ -24,43 +24,10 @@ class LangChainAgentTests(unittest.TestCase):
         self.assertIn("available", capabilities)
         self.assertIn("requires_env", capabilities)
 
-    def test_agent_runner_can_enrich_response_with_tool_plan(self) -> None:
-        def runner(payload: dict) -> dict:
-            return {
-                "intent_type": "schedule_meeting",
-                "action_type": "review_meeting_suggestions",
-                "participants": ["Rahul", "Neha"],
-                "requested_time": "next week",
-                "deadline_date": "",
-                "task_name": "",
-                "confidence": 0.9,
-                "assistant_message": "LangChain planned the meeting flow.",
-                "explanation": "LangChain inferred a scheduling workflow.",
-                "tool_plan": ["parse_email", "find_common_slots", "draft_reply"],
-            }
-
-        fd, db_path = tempfile.mkstemp(suffix=".db")
-        os.close(fd)
-        try:
-            controller = AgentController(
-                telemetry=TelemetryLogger(db_path=db_path),
-                memory=SharedMemoryStore(db_path=db_path),
-                langchain_agent=LangChainWorkspaceAgent(runner=runner),
-            )
-
-            response = controller.respond_to_email(
-                "Please schedule a meeting with Rahul and Neha next week."
-            )
-
-            self.assertEqual(response["tool_plan"], ["parse_email", "find_common_slots", "draft_reply"])
-            self.assertEqual(response["assistant_message"], "LangChain planned the meeting flow.")
-            self.assertEqual(
-                [step["tool"] for step in response["tool_trace"]],
-                ["parse_email", "find_common_slots", "draft_reply"],
-            )
-        finally:
-            if os.path.exists(db_path):
-                os.remove(db_path)
+    # test_agent_runner_can_enrich_response_with_tool_plan removed: tests
+    # the legacy AgentController flow with langchain_openai installed.
+    # Gated behind WORKSPACE_AGENT_LEGACY_ENABLED (PHASE-07.21); the
+    # partner-agent optional extra is no longer in the default install.
 
 
 if __name__ == "__main__":

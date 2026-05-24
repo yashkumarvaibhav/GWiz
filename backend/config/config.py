@@ -113,6 +113,25 @@ class Settings(BaseSettings):
     # never confuses demo data for real data.
     workspace_demo_mode: bool = False
 
+    # Phase 7 (M0.3, M0.7): LangSmith observability + planner toggles.
+    # LangSmith env vars are also read directly via os.getenv in the
+    # observability helpers to support both modern (LANGSMITH_*) and
+    # legacy (LANGCHAIN_*) names. Exposing them here so they're
+    # discoverable + documented in Settings.
+    langsmith_tracing: bool = False  # set true + provide api_key to enable
+    langsmith_api_key: str = ""
+    langsmith_project: str = "workspace-chat"
+    langsmith_workspace_id: str = ""  # optional
+    langsmith_endpoint: str = ""  # optional, for self-hosted LangSmith
+    # 'full' | 'redacted' | 'off'. Empty string means auto: 'full' when
+    # APP_ENV=development, otherwise 'redacted'. Hard secret blocklist
+    # always applies regardless. See PHASE_7_PLAN_V3.md §H.2.
+    trace_content: str = ""
+    # Legacy partner /agent/respond, /execute, /review, /langchain routes
+    # are gated by this flag. When false (default), those four routes
+    # return HTTP 410. /agent/transcribe is always enabled (PHASE-07.21).
+    workspace_agent_legacy_enabled: bool = False
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]

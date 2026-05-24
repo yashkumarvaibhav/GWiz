@@ -6,6 +6,7 @@ import re
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from backend.chat_engine import TurnResult, handle_chat_turn
+from backend.observability.langsmith_helpers import redact_for_trace, turn_span
 from backend.persistence.db import append_message, create_chat_session, create_confirmation, create_tool_call, delete_chat_session, get_chat_session, get_pending_confirmation, list_chat_sessions, list_messages, list_tool_calls, update_chat_session_title
 from backend.dependencies import CurrentUser, get_current_user
 from backend.models.schemas import ChatSessionSummary, ConfirmationRecord, CreateSessionRequest, PostMessageRequest, PostMessageResponse, SessionDetailResponse, StoredMessage, ToolCallRecord, UpdateSessionRequest
@@ -166,74 +167,90 @@ def post_message(
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
 
-    view_context_json = payload.view_context.model_dump_json(exclude_none=True) if payload.view_context else None
-    user_message = append_message(
-        chat_session_id=session_id,
-        role="user",
-        content=payload.text,
-        view_context_json=view_context_json,
-    )
-    conversation_history = list_messages(session_id)
-
-    current_title = str(row["title"] or "").strip()
-    if (not current_title or current_title.lower() == "new conversation") and sum(
-        1 for message_row in conversation_history if str(message_row["role"]) == "user"
-    ) == 1:
-        updated_row = update_chat_session_title(current_user.id, session_id, _derive_session_title(payload.text))
-        if updated_row is not None:
-            row = updated_row
-
-    turn_result: TurnResult = handle_chat_turn(
+    # Phase 7 M0.3: outer span wraps the whole turn critical section (persist
+    # user → load history → handle_chat_turn → persist assistant → post-turn
+    # work). When the per-session RLock lands in M2.3, its scope mirrors this
+    # span's scope. See PHASE_7_PLAN_V3.md §H.3.
+    with turn_span(
+        session_id=session_id,
         user_id=current_user.id,
-        user_email=current_user.email,
-        granted_scopes=current_user.scopes,
-        user_message=payload.text,
-        conversation_history=conversation_history,
-    )
-    assistant_metadata_json = (
-        json.dumps(turn_result.metadata, ensure_ascii=False)
-        if turn_result.metadata
-        else None
-    )
-    assistant_message = append_message(
-        chat_session_id=session_id,
-        role="assistant",
-        content=turn_result.assistant_content,
-        metadata_json=assistant_metadata_json,
-    )
-    pending_confirmation = None
-
-    if turn_result.pending_confirmation is not None:
-        pending_confirmation_row = create_confirmation(
+        tags=["simple_loop"],  # planner adds the "planner" tag in M2
+    ) as _span:
+        view_context_json = payload.view_context.model_dump_json(exclude_none=True) if payload.view_context else None
+        user_message = append_message(
             chat_session_id=session_id,
+            role="user",
+            content=payload.text,
+            view_context_json=view_context_json,
+        )
+        conversation_history = list_messages(session_id)
+
+        current_title = str(row["title"] or "").strip()
+        if (not current_title or current_title.lower() == "new conversation") and sum(
+            1 for message_row in conversation_history if str(message_row["role"]) == "user"
+        ) == 1:
+            updated_row = update_chat_session_title(current_user.id, session_id, _derive_session_title(payload.text))
+            if updated_row is not None:
+                row = updated_row
+
+        turn_result: TurnResult = handle_chat_turn(
             user_id=current_user.id,
-            argv=list(turn_result.pending_confirmation["argv"]),
-            preview=dict(turn_result.pending_confirmation["preview"]),
-            risk_class=str(turn_result.pending_confirmation["risk_class"]),
+            user_email=current_user.email,
+            granted_scopes=current_user.scopes,
+            user_message=payload.text,
+            conversation_history=conversation_history,
         )
-        pending_confirmation = _serialize_confirmation(pending_confirmation_row)
-
-    persisted_tool_calls: list[ToolCallRecord] = []
-    for tool_call in turn_result.tool_calls:
-        tool_call_row = create_tool_call(
-            message_id=assistant_message["id"],
-            tool=tool_call.tool,
-            argv=tool_call.argv,
-            result_json=tool_call.result_json,
-            exit_code=tool_call.exit_code,
-            duration_ms=tool_call.duration_ms,
-            metadata=tool_call.metadata,
+        assistant_metadata_json = (
+            json.dumps(turn_result.metadata, ensure_ascii=False)
+            if turn_result.metadata
+            else None
         )
-        persisted_tool_calls.append(_serialize_tool_call(tool_call_row))
+        assistant_message = append_message(
+            chat_session_id=session_id,
+            role="assistant",
+            content=turn_result.assistant_content,
+            metadata_json=assistant_metadata_json,
+        )
+        pending_confirmation = None
 
-    session_row = get_chat_session(current_user.id, session_id)
-    if session_row is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+        if turn_result.pending_confirmation is not None:
+            pending_confirmation_row = create_confirmation(
+                chat_session_id=session_id,
+                user_id=current_user.id,
+                argv=list(turn_result.pending_confirmation["argv"]),
+                preview=dict(turn_result.pending_confirmation["preview"]),
+                risk_class=str(turn_result.pending_confirmation["risk_class"]),
+            )
+            pending_confirmation = _serialize_confirmation(pending_confirmation_row)
 
-    return PostMessageResponse(
-        session=_serialize_session(session_row),
-        user_message=_serialize_message(user_message),
-        assistant_message=_serialize_message(assistant_message),
-        tool_calls=persisted_tool_calls,
-        pending_confirmation=pending_confirmation,
-    )
+        persisted_tool_calls: list[ToolCallRecord] = []
+        for tool_call in turn_result.tool_calls:
+            tool_call_row = create_tool_call(
+                message_id=assistant_message["id"],
+                tool=tool_call.tool,
+                argv=tool_call.argv,
+                result_json=tool_call.result_json,
+                exit_code=tool_call.exit_code,
+                duration_ms=tool_call.duration_ms,
+                metadata=tool_call.metadata,
+            )
+            persisted_tool_calls.append(_serialize_tool_call(tool_call_row))
+
+        session_row = get_chat_session(current_user.id, session_id)
+        if session_row is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+
+        # Attach minimal structural metadata to the span (no user content).
+        _span.metadata["had_pending_confirmation"] = pending_confirmation is not None
+        _span.metadata["tool_call_count"] = len(persisted_tool_calls)
+        # Truncated assistant preview for trace UX; redact_for_trace enforces
+        # the hard secret blocklist + truncation policy.
+        _span.metadata["assistant_preview"] = redact_for_trace(turn_result.assistant_content)
+
+        return PostMessageResponse(
+            session=_serialize_session(session_row),
+            user_message=_serialize_message(user_message),
+            assistant_message=_serialize_message(assistant_message),
+            tool_calls=persisted_tool_calls,
+            pending_confirmation=pending_confirmation,
+        )

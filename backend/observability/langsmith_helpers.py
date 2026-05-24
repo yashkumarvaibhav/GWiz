@@ -218,3 +218,65 @@ def turn_span(
         # Swallow silently per invariant I4 (and Codex P1.3 — observability
         # failures must never re-raise to the user).
         yield _NullSpan()
+
+
+def _argv_summary(argv: list[str] | None) -> str:
+    """Summarize an argv as a short string for trace metadata.
+
+    Uses only the first 3 positional tokens — these are always service +
+    resource + verb (e.g. 'gmail users messages'). Flag values are
+    excluded because they can carry user content (queries, addresses,
+    bodies).
+    """
+    if not argv:
+        return ""
+    positional: list[str] = []
+    for token in argv:
+        if token.startswith("-"):
+            break
+        positional.append(token)
+        if len(positional) >= 3:
+            break
+    return " ".join(positional)
+
+
+@contextmanager
+def tool_span(
+    *,
+    tool: str,
+    argv: list[str] | None = None,
+    metadata: dict[str, Any] | None = None,
+) -> Iterator[Any]:
+    """Open a child span for a tool execution (gws_exec, remember, ...).
+
+    Nests under whatever turn_span is currently active via langsmith's
+    contextvar-based parent tracking. When tracing is disabled OR there
+    is no outer span, yields a _NullSpan (still safe to .metadata[] and
+    .end() against).
+
+    Never raises. Argv is summarized to first three positional tokens
+    only — flag values can carry user content.
+    """
+    if not is_tracing_enabled():
+        yield _NullSpan()
+        return
+
+    base_metadata: dict[str, Any] = {"tool": tool}
+    summary = _argv_summary(argv)
+    if summary:
+        base_metadata["argv_summary"] = summary
+    if argv is not None:
+        base_metadata["argv_len"] = len(argv)
+    if metadata:
+        base_metadata.update(metadata)
+
+    try:
+        with _langsmith_trace(
+            name=f"tool:{tool}",
+            run_type="tool",
+            project_name=_project_name(),
+            metadata=base_metadata,
+        ) as run:
+            yield run
+    except Exception:  # pragma: no cover
+        yield _NullSpan()

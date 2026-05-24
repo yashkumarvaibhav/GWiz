@@ -17,8 +17,10 @@ import pytest
 
 from backend.observability.langsmith_helpers import (
     SECRET_FIELD_NAMES,
+    _argv_summary,
     is_tracing_enabled,
     redact_for_trace,
+    tool_span,
     trace_content_mode,
     turn_span,
 )
@@ -188,3 +190,66 @@ def test_secret_field_names_includes_workspace_specific_keys() -> None:
     }
     missing = expected - SECRET_FIELD_NAMES
     assert not missing, f"missing from blocklist: {missing}"
+
+
+# ---------------------------------------------------------------------------
+# tool_span (M1) — child span helper for gws_exec / remember / etc.
+# ---------------------------------------------------------------------------
+
+def test_tool_span_no_op_when_disabled_yields_null_span() -> None:
+    with tool_span(tool="gws_exec", argv=["gmail", "users", "messages", "list"]) as span:
+        assert span is not None
+        # null span supports .metadata and .end() without raising
+        span.metadata["exit_code"] = 0
+        span.end(outputs={"result": "ok"})
+
+
+def test_tool_span_does_not_raise_with_empty_argv() -> None:
+    with tool_span(tool="remember", argv=[]) as span:
+        span.metadata["x"] = 1
+    # if we got here, no exception was raised
+
+
+def test_tool_span_does_not_raise_with_no_argv() -> None:
+    with tool_span(tool="custom_tool") as span:
+        assert span is not None
+
+
+# ---------------------------------------------------------------------------
+# _argv_summary — limits to first 3 positional tokens (no flag values)
+# ---------------------------------------------------------------------------
+
+def test_argv_summary_takes_first_three_positional() -> None:
+    summary = _argv_summary(["gmail", "users", "messages", "list", "--query", "is:unread"])
+    assert summary == "gmail users messages"
+
+
+def test_argv_summary_stops_at_first_flag() -> None:
+    # Flag values can carry user content (search queries, email addresses,
+    # message bodies). Summary excludes them by stopping at the first '-'.
+    summary = _argv_summary(["gmail", "users", "--query", "secret-search-term"])
+    assert "secret-search-term" not in summary
+    assert summary == "gmail users"
+
+
+def test_argv_summary_handles_empty_and_none() -> None:
+    assert _argv_summary([]) == ""
+    assert _argv_summary(None) == ""
+
+
+def test_argv_summary_handles_argv_shorter_than_three() -> None:
+    assert _argv_summary(["gmail"]) == "gmail"
+    assert _argv_summary(["gmail", "users"]) == "gmail users"
+
+
+def test_argv_summary_does_not_leak_user_email_in_send_argv() -> None:
+    # 'send' is a mutation; user emails sit in the recipient flag.
+    # The summary must NOT include the recipient address.
+    summary = _argv_summary([
+        "gmail", "users", "messages", "send",
+        "--to", "victim@example.com",
+        "--body", "secret content",
+    ])
+    assert "victim@example.com" not in summary
+    assert "secret content" not in summary
+    assert summary == "gmail users messages"

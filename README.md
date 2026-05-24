@@ -596,9 +596,32 @@ Copy `.env.example` to `.env` and fill in. **Required** fields are marked.
 | `CORS_ORIGINS` | optional | Comma-separated. Defaults to `http://localhost:5173`. Add tunnel URLs here. |
 | `APP_ENV` | optional | `development` (default) or `production` |
 | `WORKSPACE_DEMO_MODE` | optional | Set to `true` to return canned demo data for a small set of operations (used for screenshots/recordings). A loud yellow banner shows in the UI when on. |
-| `LANGCHAIN_TRACING_V2` | optional | Set to `true` to send LangChain agent traces to LangSmith |
-| `LANGCHAIN_API_KEY` | optional | LangSmith API key |
-| `LANGCHAIN_PROJECT` | optional | LangSmith project name |
+
+### LangSmith observability (Phase 7)
+
+Tracing of chat turns is **off by default** and never affects the chat path when disabled. Set both `LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY` to enable. The integration emits one outer span per chat turn, with nested child spans for each `gws_exec` / `remember` tool call. When the LangGraph planner ships (M3), planner nodes will appear as additional nested spans under the same turn.
+
+| Variable | Required | Description |
+|---|---|---|
+| `LANGSMITH_TRACING` | optional | Set to `true` to enable LangSmith tracing. Requires `LANGSMITH_API_KEY`. |
+| `LANGSMITH_API_KEY` | optional | LangSmith API key. |
+| `LANGSMITH_PROJECT` | optional | Project name for trace organization. Defaults to `workspace-chat`. |
+| `LANGSMITH_WORKSPACE_ID` | optional | LangSmith workspace ID; only needed for multi-workspace accounts. |
+| `LANGSMITH_ENDPOINT` | optional | Custom LangSmith endpoint; only needed for self-hosted deployments. |
+| `LANGCHAIN_TRACING_V2`, `LANGCHAIN_API_KEY`, `LANGCHAIN_PROJECT` | optional | Legacy aliases; kept for backward compatibility. Prefer the `LANGSMITH_*` names. |
+| `TRACE_CONTENT` | optional | `full` \| `redacted` \| `off`. Controls how much user content lands in traces. Defaults to `full` in development (`APP_ENV=development`) and `redacted` otherwise. A hard secret blocklist (access/refresh tokens, OAuth cookies, API-key patterns, binary content) is always applied regardless of this setting. |
+
+### Phase 7 planner mode (placeholder)
+
+| Variable | Required | Description |
+|---|---|---|
+| `CHAT_PLANNER_MODE` | optional | `off` \| `on`. Default `off`. Wiring is in place from M2; planner behavior turns on with M3. Until then, `on` is wire-compatible with `off` (planner span emits but always bypasses to the simple loop). |
+
+### Legacy AgentController routes (`/agent/respond`, `/agent/execute`, `/agent/review`, `/agent/langchain`)
+
+| Variable | Required | Description |
+|---|---|---|
+| `WORKSPACE_AGENT_LEGACY_ENABLED` | optional | `false` (default) returns HTTP 410 for the four AgentController-backed routes. `/agent/transcribe` (Whisper) is never gated. Set to `true` only if you need the partner's agent surface. When enabled, install the optional `partner-agent` extra: `pip install -e .[partner-agent]` (provides `langchain-openai`). |
 
 > **Note:** `.env.example` currently uses the older `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` variable names. The backend reads them under their new aliases `GOOGLE_OAUTH_CLIENT_ID` / `GOOGLE_OAUTH_CLIENT_SECRET`. Use the new names in your `.env`.
 

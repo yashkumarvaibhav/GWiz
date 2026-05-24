@@ -60,6 +60,7 @@ from backend.llm.providers import (
 
 # Text helpers moved to backend.utils.text in phase 4b.
 from backend.utils.text import clean_text as _clean_text, shorten_for_prompt as _shorten_for_prompt
+from backend.observability.langsmith_helpers import tool_span
 
 
 MAX_LLM_HISTORY_MESSAGES = 12
@@ -961,72 +962,82 @@ def gws_schema(method: str) -> ToolExecution:
 
 
 def gws_exec(argv: list[str], user_id: str) -> ToolExecution:
-    if not argv or _argv_operation(argv) is None:
-        return _tool_error(
-            "gws_exec",
-            argv,
-            "Invalid gws argv: no recognized verb. Real gws commands look like "
-            "['classroom','courses','list'] or ['classroom','courses','courseWork','studentSubmissions','list','--params','{...}']. "
-            "Call gws_help or gws_schema to discover the correct command shape before retrying.",
-        )
+    with tool_span(tool="gws_exec", argv=argv) as _span:
+        if not argv or _argv_operation(argv) is None:
+            _span.metadata["outcome"] = "invalid_argv"
+            return _tool_error(
+                "gws_exec",
+                argv,
+                "Invalid gws argv: no recognized verb. Real gws commands look like "
+                "['classroom','courses','list'] or ['classroom','courses','courseWork','studentSubmissions','list','--params','{...}']. "
+                "Call gws_help or gws_schema to discover the correct command shape before retrying.",
+            )
 
-    risk_class = _argv_risk_class(argv)
-    if risk_class != "read_only":
-        try:
-            _validate_mutation_argv(argv)
-        except ValueError as exc:
-            return _tool_error("gws_exec", argv, str(exc))
-        preview = _preview_for_argv(argv)
+        risk_class = _argv_risk_class(argv)
+        _span.metadata["risk_class"] = risk_class
+        if risk_class != "read_only":
+            try:
+                _validate_mutation_argv(argv)
+            except ValueError as exc:
+                _span.metadata["outcome"] = "validation_failed"
+                return _tool_error("gws_exec", argv, str(exc))
+            _span.metadata["outcome"] = "confirmation_required"
+            preview = _preview_for_argv(argv)
+            return ToolExecution(
+                tool="gws_exec",
+                argv=argv,
+                result_json={
+                    "type": "confirmation_request",
+                    "confirmation": {
+                        "argv": argv,
+                        "preview": preview,
+                        "risk_class": risk_class,
+                    },
+                },
+                exit_code=0,
+                duration_ms=0,
+            )
+
+        access_token = _current_access_token(user_id)
+        outcome = execute_workspace_argv(argv, access_token)
+
+        if outcome.exit_code != 0 and _is_auth_error(outcome.payload, outcome.stderr):
+            _span.metadata["auth_retry"] = True
+            refreshed_token = _current_access_token(user_id)
+            retry = execute_workspace_argv(argv, refreshed_token)
+            outcome = ExecutionOutcome(
+                source=retry.source,
+                exit_code=retry.exit_code,
+                stderr=retry.stderr,
+                duration_ms=outcome.duration_ms + retry.duration_ms,
+                payload=retry.payload,
+                raw_stdout=retry.raw_stdout,
+            )
+
+        result_json = outcome.payload
+        if result_json is None:
+            result_json = {"stderr": outcome.stderr.strip()} if outcome.stderr.strip() else None
+
+        metadata: dict[str, Any] | None = None
+        if outcome.source != "cli":
+            metadata = {
+                "source": outcome.source,
+                "via_fallback": outcome.via_fallback,
+                "via_demo": outcome.via_demo,
+            }
+
+        _span.metadata["exit_code"] = outcome.exit_code
+        _span.metadata["duration_ms"] = outcome.duration_ms
+        _span.metadata["source"] = outcome.source
+
         return ToolExecution(
             tool="gws_exec",
             argv=argv,
-            result_json={
-                "type": "confirmation_request",
-                "confirmation": {
-                    "argv": argv,
-                    "preview": preview,
-                    "risk_class": risk_class,
-                },
-            },
-            exit_code=0,
-            duration_ms=0,
+            result_json=result_json,
+            exit_code=outcome.exit_code,
+            duration_ms=outcome.duration_ms,
+            metadata=metadata,
         )
-
-    access_token = _current_access_token(user_id)
-    outcome = execute_workspace_argv(argv, access_token)
-
-    if outcome.exit_code != 0 and _is_auth_error(outcome.payload, outcome.stderr):
-        refreshed_token = _current_access_token(user_id)
-        retry = execute_workspace_argv(argv, refreshed_token)
-        outcome = ExecutionOutcome(
-            source=retry.source,
-            exit_code=retry.exit_code,
-            stderr=retry.stderr,
-            duration_ms=outcome.duration_ms + retry.duration_ms,
-            payload=retry.payload,
-            raw_stdout=retry.raw_stdout,
-        )
-
-    result_json = outcome.payload
-    if result_json is None:
-        result_json = {"stderr": outcome.stderr.strip()} if outcome.stderr.strip() else None
-
-    metadata: dict[str, Any] | None = None
-    if outcome.source != "cli":
-        metadata = {
-            "source": outcome.source,
-            "via_fallback": outcome.via_fallback,
-            "via_demo": outcome.via_demo,
-        }
-
-    return ToolExecution(
-        tool="gws_exec",
-        argv=argv,
-        result_json=result_json,
-        exit_code=outcome.exit_code,
-        duration_ms=outcome.duration_ms,
-        metadata=metadata,
-    )
 
 
 def remember_fact(*, user_id: str, key: str, value: str, pinned: bool = False) -> ToolExecution:
@@ -1038,34 +1049,45 @@ def remember_fact(*, user_id: str, key: str, value: str, pinned: bool = False) -
     """
     started = time.perf_counter()
     argv_repr = [key, value, "pinned=true" if pinned else "pinned=false"]
-    try:
-        row = upsert_memory_entry(
-            user_id=user_id,
-            key=key,
-            value=value,
-            pinned=pinned,
-            source="llm",
-        )
-    except ValueError as exc:
-        return _tool_error("remember", argv_repr, str(exc))
-
-    duration_ms = int((time.perf_counter() - started) * 1000)
-    return ToolExecution(
+    # Span argv passes only the key + pinned flag (NOT the value, which is
+    # arbitrary user content). Falls inside the parent turn_span via
+    # langsmith's contextvar tracking.
+    with tool_span(
         tool="remember",
-        argv=argv_repr,
-        result_json={
-            "ok": True,
-            "stored": {
-                "key": str(row["key"]),
-                "value": str(row["value"]),
-                "pinned": bool(row["pinned"]),
-                "source": str(row["source"]),
-                "updated_at": str(row["updated_at"]),
+        argv=[key, "pinned=true" if pinned else "pinned=false"],
+        metadata={"pinned": pinned},
+    ) as _span:
+        try:
+            row = upsert_memory_entry(
+                user_id=user_id,
+                key=key,
+                value=value,
+                pinned=pinned,
+                source="llm",
+            )
+        except ValueError as exc:
+            _span.metadata["outcome"] = "validation_failed"
+            return _tool_error("remember", argv_repr, str(exc))
+
+        duration_ms = int((time.perf_counter() - started) * 1000)
+        _span.metadata["outcome"] = "stored"
+        _span.metadata["duration_ms"] = duration_ms
+        return ToolExecution(
+            tool="remember",
+            argv=argv_repr,
+            result_json={
+                "ok": True,
+                "stored": {
+                    "key": str(row["key"]),
+                    "value": str(row["value"]),
+                    "pinned": bool(row["pinned"]),
+                    "source": str(row["source"]),
+                    "updated_at": str(row["updated_at"]),
+                },
             },
-        },
-        exit_code=0,
-        duration_ms=duration_ms,
-    )
+            exit_code=0,
+            duration_ms=duration_ms,
+        )
 
 
 def execute_confirmed_mutation(argv: list[str], user_id: str) -> ToolExecution:

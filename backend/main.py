@@ -9,6 +9,7 @@ from fastapi.responses import FileResponse, JSONResponse
 
 from backend.config.config import get_settings
 from backend.persistence.db import initialize_database
+from backend.agents.saver import setup_saver, teardown_saver
 from backend.api.auth import router as auth_router
 from backend.api.confirmations import router as confirmations_router
 from backend.api.health import router as health_router
@@ -36,7 +37,14 @@ reserved_prefixes = {
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     initialize_database()
-    yield
+    # Phase 7 M2.1: open the LangGraph SqliteSaver against the same DB.
+    # Idempotent; safe even when the planner is never invoked (the
+    # checkpoint tables sit unused until M3 lands real planning).
+    setup_saver()
+    try:
+        yield
+    finally:
+        teardown_saver()
 
 
 app = FastAPI(title=settings.app_name, lifespan=lifespan)

@@ -5217,6 +5217,38 @@ def _calendar_agent_confirmation_assistant_text(confirmation: Mapping[str, Any])
     return "I prepared a Workspace change for review. Approve, edit and approve, or cancel before anything happens."
 
 
+def _run_existing_turn_path(
+    *,
+    user_id: str,
+    user_email: str,
+    granted_scopes: Sequence[str],
+    user_message: str,
+    conversation_history: Sequence[Mapping[str, Any]],
+    parent_user_message_id: str | None = None,
+) -> TurnResult:
+    """Pure entry point for planner sub-turns (PHASE_7_PLAN_V3.md §G).
+
+    Identical to handle_chat_turn — same routing, same fallbacks, same
+    tool dispatch — but exists as a named alias so the planner's
+    execute_step node has a clear contract to call. Returns a TurnResult;
+    NEVER writes to the messages table. Persistence is owned by
+    api/sessions.py at the public-API layer (PHASE-07.23).
+
+    parent_user_message_id is reserved for telemetry/trace linkage
+    in M3.4+; M3.1 just plumbs it through so callers can already pass
+    it without churn later.
+    """
+    # parent_user_message_id reserved for telemetry tag in M3.4+
+    del parent_user_message_id
+    return handle_chat_turn(
+        user_id=user_id,
+        user_email=user_email,
+        granted_scopes=granted_scopes,
+        user_message=user_message,
+        conversation_history=conversation_history,
+    )
+
+
 def handle_chat_turn(
     *,
     user_id: str,

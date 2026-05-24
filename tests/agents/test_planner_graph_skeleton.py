@@ -106,17 +106,11 @@ def test_invocation_with_checkpointer_persists_thread() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_clarify_node_still_raises_not_implemented() -> None:
-    """clarify is the only node still a stub at M3.4 — M4.1 lands the
-    real interrupt() call. plan, execute_step, check_progress, synthesize
-    are tested in test_plan_execute_progress.py."""
-    with pytest.raises(NotImplementedError, match="clarify"):
-        clarify({})  # type: ignore[arg-type]
-
-
-def test_plan_execute_synthesize_are_callable() -> None:
-    """Sanity: the M3.4 nodes exist and accept a state dict (real behavior
-    is covered in test_plan_execute_progress.py)."""
+def test_all_planner_nodes_are_callable() -> None:
+    """Sanity: every node exists and is invocable. Real behavior is
+    covered in test_plan_execute_progress.py + test_golden_end_to_end.py
+    + test_clarify_interrupt.py (M4.1)."""
+    assert callable(clarify)
     assert callable(plan)
     assert callable(execute_step)
     assert callable(synthesize)

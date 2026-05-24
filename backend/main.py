@@ -11,6 +11,7 @@ from backend.config.config import get_settings
 from backend.persistence.db import initialize_database
 from backend.agents.saver import setup_saver, teardown_saver
 from backend.api.auth import router as auth_router
+from backend.api.clarifications import router as clarifications_router
 from backend.api.confirmations import router as confirmations_router
 from backend.api.health import router as health_router
 from backend.api.panels import router as panels_router
@@ -62,6 +63,7 @@ app.include_router(panels_router)
 app.include_router(memory_router)
 app.include_router(preferences_router)
 app.include_router(sessions_router)
+app.include_router(clarifications_router)  # M4.1: planner clarification answers
 app.include_router(system_router)
 app.include_router(telemetry_router)
 app.include_router(evaluation_router)

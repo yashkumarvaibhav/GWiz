@@ -128,11 +128,12 @@ def process_turn(
     try:
         with saver_lock():
             result = graph.invoke(initial_state, config=invoke_config)
-    except GraphInterrupt:
-        # Some langgraph paths still raise GraphInterrupt directly. Re-raise
-        # so the caller (api/sessions.py, eventually clarifications.py)
-        # can surface the question to the user.
-        raise
+    except GraphInterrupt as interrupt_exc:
+        # Direct-raise path (rarer in langgraph 1.x; usually surfaces via
+        # __interrupt__ in the result dict — handled below). Reuse the
+        # same handler so the API contract is uniform.
+        payload = _extract_interrupt_payload(interrupt_exc)
+        return _handle_interrupt(planner_run, payload)
     except Exception as exc:
         # Any other exception is a planner failure. Silent fallback to
         # the simple loop + loud telemetry. PHASE-07.08.
@@ -165,12 +166,12 @@ def process_turn(
             metadata=merged_metadata,
         )
 
-    # Phase 7 M3.5: LangGraph 1.x surfaces interrupts in the result dict
-    # via the "__interrupt__" key rather than raising. Detect and re-raise
-    # GraphInterrupt so the API layer (M4.1/M4.2) gets a uniform contract.
+    # Phase 7 M4.1: LangGraph 1.x surfaces interrupts in the result dict
+    # via the "__interrupt__" key. Detect and convert to a typed TurnResult
+    # so api/sessions.py can render it without catching GraphInterrupt.
     interrupt_payload = result.get("__interrupt__")
     if interrupt_payload:
-        raise GraphInterrupt(interrupt_payload)
+        return _handle_interrupt(planner_run, interrupt_payload)
 
     # Successful graph completion.
     bypass_decision = result.get("bypass_decision")
@@ -211,6 +212,105 @@ def process_turn(
 # ---------------------------------------------------------------------------
 
 
+def _extract_interrupt_payload(exc: GraphInterrupt) -> Any:
+    """Pull the user-facing payload out of a GraphInterrupt exception."""
+    args = exc.args
+    if not args:
+        return None
+    first = args[0]
+    # langgraph wraps payload in a list of Interrupt objects in some paths
+    if isinstance(first, list) and first:
+        first = first[0]
+    if hasattr(first, "value"):
+        return first.value
+    return first
+
+
+def _interrupt_kind(payload: Any) -> str:
+    """Return 'clarify' | 'confirm' | 'unknown' for an interrupt payload."""
+    if isinstance(payload, list) and payload:
+        payload = payload[0]
+    if hasattr(payload, "value"):
+        payload = payload.value
+    if isinstance(payload, dict):
+        kind = payload.get("kind", "")
+        if kind in ("single_choice", "multi_choice", "free_text", "confirm_danger"):
+            return "clarify"
+        if kind == "confirmation_request":
+            return "confirm"
+    return "unknown"
+
+
+def _handle_interrupt(
+    planner_run: dict[str, Any],
+    payload: Any,
+) -> TurnResult:
+    """Convert a graph interrupt into a user-facing TurnResult.
+
+    Updates planner_runs status to reflect the kind. Returns a TurnResult
+    with structural metadata the API layer (M4.2/M4.3 wiring) and the
+    frontend can consume.
+    """
+    # Unwrap multiple shapes:
+    #   - list-of-Interrupt → first item
+    #   - Interrupt object   → .value attribute
+    #   - dict with "value"  → value (langgraph sometimes wraps as
+    #     {"value": {...}, "resumable": True})
+    raw = payload
+    if isinstance(raw, list) and raw:
+        raw = raw[0]
+    if hasattr(raw, "value"):
+        raw = raw.value
+    if isinstance(raw, dict) and "value" in raw and "kind" not in raw:
+        # outer wrapper; unwrap once
+        raw = raw["value"]
+    if not isinstance(raw, dict):
+        raw = {"kind": "unknown", "raw": str(payload)[:200]}
+
+    kind = _interrupt_kind(raw)
+    run_id = planner_run["id"]
+    if kind == "clarify":
+        clarification_id = str(raw.get("clarification_id") or "")
+        question = str(raw.get("question") or "")
+        try:
+            update_status(
+                run_id=run_id,
+                next_status="interrupted_clarify",
+                pending_kind="clarify",
+                pending_clarification_id=clarification_id or None,
+            )
+        except (ValueError, RuntimeError, LookupError) as exc:
+            logger.warning("could not transition run %s to interrupted_clarify: %s", run_id, exc)
+        return TurnResult(
+            assistant_content=question or "I need a bit more information to continue.",
+            tool_calls=[],
+            metadata={
+                "_planner_used": True,
+                "_planner_clarification": raw,
+                "_planner_run_id": run_id,
+            },
+        )
+    if kind == "confirm":
+        # execute_step already updated planner_runs.status to
+        # interrupted_confirm + created the confirmation row. We just
+        # surface a placeholder TurnResult — M4.2 wires the resume.
+        return TurnResult(
+            assistant_content="I prepared an action for review. Approve, edit, or cancel before anything runs.",
+            tool_calls=[],
+            metadata={
+                "_planner_used": True,
+                "_planner_pending_confirmation_id": str(raw.get("confirmation_id") or ""),
+                "_planner_run_id": run_id,
+            },
+        )
+    logger.warning("unknown interrupt kind from planner: %r", raw)
+    return TurnResult(
+        assistant_content="The planner paused unexpectedly. Please try again.",
+        tool_calls=[],
+        metadata={"_planner_unknown_interrupt": True, "_planner_run_id": run_id},
+    )
+
+
 def _classify_failure(exc: Exception) -> str:
     """Categorize a planner exception for telemetry + logging.
 
@@ -223,6 +323,111 @@ def _classify_failure(exc: Exception) -> str:
     if isinstance(exc, ProviderUnavailableError):
         return "planner_all_providers_down"
     return "planner_unexpected"
+
+
+def resume_with_clarification_answer(
+    *,
+    planner_run_id: str,
+    answer: dict[str, Any],
+) -> TurnResult:
+    """Resume a paused graph with the user's clarification answer.
+
+    Phase 7 M4.1. Called by POST /sessions/{sid}/clarifications/{cid}/answer
+    after server-side validation of selected_option_ids + free_text.
+
+    The graph re-enters the clarify node (where it interrupted), receives
+    the answer via Command(resume=...), pops the ambiguity, and the
+    conditional edge routes to the next clarify if any remain, otherwise
+    to plan.
+
+    Mark the run as 'running' BEFORE invoke so concurrent observers see
+    consistent state. On a second/third interrupt (multi-clarification),
+    _handle_interrupt re-marks it interrupted_clarify.
+    """
+    from langgraph.types import Command
+
+    run = get_planner_run(planner_run_id)
+    if run is None:
+        raise LookupError(f"planner_run {planner_run_id} not found")
+    if run["status"] != "interrupted_clarify":
+        raise RuntimeError(
+            f"planner_run {planner_run_id} is in status {run['status']!r}, "
+            "not 'interrupted_clarify' — cannot resume with clarification"
+        )
+
+    try:
+        update_status(
+            run_id=planner_run_id,
+            next_status="running",
+            pending_kind=None,
+            pending_clarification_id=None,
+        )
+    except (ValueError, RuntimeError, LookupError) as exc:
+        logger.warning("could not mark run %s running before resume: %s", planner_run_id, exc)
+
+    graph = _get_graph()
+    config = {
+        "configurable": {"thread_id": run["thread_id"]},
+        "recursion_limit": PLANNER_RECURSION_LIMIT,
+    }
+    try:
+        with saver_lock():
+            result = graph.invoke(Command(resume=answer), config=config)
+    except GraphInterrupt as interrupt_exc:
+        return _handle_interrupt(run, _extract_interrupt_payload(interrupt_exc))
+    except Exception as exc:
+        category = _classify_failure(exc)
+        logger.warning(
+            "planner_resume_fallback category=%s run_id=%s",
+            category, planner_run_id, exc_info=True,
+        )
+        try:
+            update_status(
+                run_id=planner_run_id,
+                next_status="failed",
+                metadata={"failure_category": category, "failure_message": str(exc)[:200],
+                          "failure_context": "resume_with_clarification_answer"},
+            )
+        except (ValueError, RuntimeError, LookupError):
+            pass
+        # On resume failure, we don't have the original prompt anymore.
+        # Surface a clear-but-bland recovery message.
+        return TurnResult(
+            assistant_content=(
+                "I hit an unexpected error after you answered. Please try your "
+                "request again."
+            ),
+            tool_calls=[],
+            metadata={
+                "_planner_fallback": True,
+                "_planner_fallback_category": category,
+                "_planner_run_id": planner_run_id,
+            },
+        )
+
+    # Successful resume — may have hit another interrupt or completed.
+    interrupt_payload = result.get("__interrupt__")
+    if interrupt_payload:
+        return _handle_interrupt(run, interrupt_payload)
+
+    final_text = result.get("final_response") or ""
+    try:
+        update_status(
+            run_id=planner_run_id,
+            next_status="completed",
+            metadata={"completion_reason": "resumed_via_clarification"},
+        )
+    except (ValueError, RuntimeError, LookupError) as exc:
+        logger.warning("could not mark run %s completed after resume: %s", planner_run_id, exc)
+    return TurnResult(
+        assistant_content=final_text,
+        tool_calls=[],
+        metadata={
+            "_planner_used": True,
+            "_planner_run_id": planner_run_id,
+            "_planner_resumed": True,
+        },
+    )
 
 
 def _cancel_pending_clarifications_for_session(session_id: str) -> None:

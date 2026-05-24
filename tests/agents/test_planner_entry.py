@@ -218,34 +218,48 @@ def test_generic_exception_falls_back_to_simple_loop(
 
 
 # ---------------------------------------------------------------------------
-# GraphInterrupt MUST propagate — control flow, not failure
+# GraphInterrupt is converted into a typed TurnResult (M4.1 change)
 # ---------------------------------------------------------------------------
 
 
-def test_graph_interrupt_propagates_not_caught(
+def test_graph_interrupt_converted_to_turn_result_for_clarify(
     temp_db_with_saver: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """M4.1: process_turn catches GraphInterrupt and returns a TurnResult
+    with structural metadata. api/sessions.py and the clarifications
+    endpoint route off the metadata flags, not exception types."""
     _seed_user_session_message()
     _stub_handle_chat_turn(monkeypatch)
 
     graph = planner_module._get_graph()
+    clarify_payload = {
+        "kind": "free_text",
+        "clarification_id": "clar_abc",
+        "question": "Which Priya do you mean?",
+        "free_text_allowed": True,
+        "options": [],
+    }
     def raise_interrupt(*a, **kw):
-        raise GraphInterrupt([{"value": "test", "resumable": True}])
+        raise GraphInterrupt([{"value": clarify_payload, "resumable": True}])
     monkeypatch.setattr(graph, "invoke", raise_interrupt)
 
-    with pytest.raises(GraphInterrupt):
-        planner_module.process_turn(
-            user_id="u1", user_email="u1@x.x", granted_scopes=[],
-            session_id="s1", user_message_id="m1", prompt="x",
-            conversation_history=[],
-        )
+    result = planner_module.process_turn(
+        user_id="u1", user_email="u1@x.x", granted_scopes=[],
+        session_id="s1", user_message_id="m1", prompt="x",
+        conversation_history=[],
+    )
 
-    # Run stays in 'running' status — caller (clarifications endpoint
-    # in M4.1) is responsible for moving it to interrupted_clarify
-    # before re-throwing.
+    # TurnResult is returned, not raised
+    assert "Priya" in result.assistant_content
+    metadata = result.metadata or {}
+    assert metadata.get("_planner_clarification", {}).get("clarification_id") == "clar_abc"
+    assert metadata.get("_planner_run_id") == "m1"
+
+    # planner_runs row is now interrupted_clarify
     run = get_planner_run("m1")
     assert run is not None
-    assert run["status"] == "running"
+    assert run["status"] == "interrupted_clarify"
+    assert run["pending_clarification_id"] == "clar_abc"
 
 
 # ---------------------------------------------------------------------------

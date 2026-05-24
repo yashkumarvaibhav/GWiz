@@ -457,11 +457,69 @@ def decompose_classify(state: PlannerState) -> dict[str, Any]:
 
 
 def clarify(state: PlannerState) -> dict[str, Any]:
-    """M4.1 lands the real interrupt() call here."""
-    raise NotImplementedError(
-        "clarify node reached at M2.2 — should be unreachable until M3.1 "
-        "starts producing ambiguities. M4.1 implements the interrupt."
-    )
+    """Surface the first ambiguity to the user via a LangGraph interrupt.
+
+    Phase 7 M4.1. PHASE_7_PLAN_V3 §E. Wraps the typed Clarification
+    payload in interrupt() so the graph pauses, state checkpoints to the
+    SqliteSaver, and process_turn re-raises GraphInterrupt to the API
+    layer. The frontend (M4.3) renders a <ClarificationCard>; the user's
+    answer arrives at POST /sessions/{sid}/clarifications/{id}/answer
+    (defined in backend/api/clarifications.py).
+
+    On resume, Command(resume=ClarificationAnswer) flows back here and
+    is returned in the answer variable. M4.1 stores it on state for
+    plan/decompose to read on the next iteration.
+    """
+    from langgraph.types import interrupt
+    import uuid
+
+    ambiguities: list[Ambiguity] = state.get("ambiguities") or []
+    if not ambiguities:
+        # Defensive: bypass_route shouldn't have brought us here. Skip.
+        return {"pending_clarification_id": None}
+
+    # Take the first ambiguity. Multi-ambiguity flow (chain of clarifications)
+    # is a future enhancement; M4 ships single-question UX.
+    first = ambiguities[0]
+    clarification_id = f"clar_{uuid.uuid4().hex[:16]}"
+
+    # Build the typed payload the frontend will render. Single-choice +
+    # free_text are the cheap defaults; M4.3 expands richer kinds.
+    payload = {
+        "kind": "free_text",
+        "clarification_id": clarification_id,
+        "question": first.summary,
+        "free_text_allowed": True,
+        "options": [],
+    }
+
+    # interrupt() raises GraphInterrupt internally; langgraph surfaces it
+    # in the result dict via __interrupt__. process_turn detects and
+    # re-raises. Resume happens via Command(resume=<ClarificationAnswer>).
+    answer = interrupt(payload)
+
+    # On resume: persist the user's answer onto state. Subsequent runs of
+    # plan/decompose will see it. The ambiguity is consumed; pop it from
+    # the list.
+    remaining = ambiguities[1:]
+    answer_text = ""
+    if isinstance(answer, dict):
+        answer_text = str(answer.get("free_text") or "").strip()
+        if not answer_text:
+            selected = answer.get("selected_option_ids") or []
+            if isinstance(selected, list) and selected:
+                answer_text = ", ".join(str(s) for s in selected)
+    scratchpad = dict(state.get("scratchpad") or {})
+    scratchpad.setdefault("clarification_answers", []).append({
+        "clarification_id": clarification_id,
+        "question": first.summary,
+        "answer": answer_text,
+    })
+    return {
+        "ambiguities": remaining,
+        "pending_clarification_id": None,
+        "scratchpad": scratchpad,
+    }
 
 
 def plan(state: PlannerState) -> dict[str, Any]:
@@ -810,7 +868,11 @@ def build_planner_graph(checkpointer: Any | None = None) -> Any:
         {"clarify": "clarify", "plan": "plan"},
     )
 
-    builder.add_edge("clarify", END)
+    # M4.1: clarify loops back to the clarification branch so a chain of
+    # ambiguities can be resolved in sequence. Each clarify pops one
+    # ambiguity (in the node body); the branch re-checks the list and
+    # routes to plan when the list is empty.
+    builder.add_edge("clarify", "_clarification_branch")
     builder.add_edge("plan", "execute_step")
 
     # M3.4: execute_step → check_progress, then conditional on the decision.

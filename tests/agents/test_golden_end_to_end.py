@@ -286,11 +286,10 @@ def test_exam_prep_long_horizon_end_to_end(
 def test_compositional_with_pending_confirmation_interrupts(
     temp_db_and_saver, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """When a step produces pending_confirmation, the graph interrupts
-    rather than completing. process_turn re-raises GraphInterrupt to the
-    caller (M4.2 will resume; M3.5 just verifies the interrupt fires).
+    """When a step produces pending_confirmation, the graph interrupts.
+    M4.1: process_turn converts the interrupt into a TurnResult with
+    metadata flags. M4.2 wires the resume endpoint.
     """
-    from langgraph.errors import GraphInterrupt
 
     user_id, session_id, msg_id = _seed_user_session_message()
 
@@ -328,13 +327,20 @@ def test_compositional_with_pending_confirmation_interrupts(
         ),
     ])
 
-    with pytest.raises(GraphInterrupt):
-        planner_module.process_turn(
-            user_id=user_id, user_email="u@x.x", granted_scopes=[],
-            session_id=session_id, user_message_id=msg_id,
-            prompt="Create a Doc with the summary and share with my advisor",
-            conversation_history=[],
-        )
+    # M4.1: process_turn no longer re-raises GraphInterrupt. It catches the
+    # interrupt and returns a TurnResult with metadata flags so the API
+    # layer can render the confirmation review UI normally.
+    result = planner_module.process_turn(
+        user_id=user_id, user_email="u@x.x", granted_scopes=[],
+        session_id=session_id, user_message_id=msg_id,
+        prompt="Create a Doc with the summary and share with my advisor",
+        conversation_history=[],
+    )
+    metadata = result.metadata or {}
+    assert metadata.get("_planner_pending_confirmation_id"), (
+        "confirmation interrupt should populate _planner_pending_confirmation_id"
+    )
+    assert metadata.get("_planner_run_id") == msg_id
 
     # The confirmation row was created with planner metadata
     conn = connect()

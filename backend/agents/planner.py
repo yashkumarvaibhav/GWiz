@@ -129,11 +129,9 @@ def process_turn(
         with saver_lock():
             result = graph.invoke(initial_state, config=invoke_config)
     except GraphInterrupt:
-        # Expected control flow when a node calls interrupt(). Re-raise
+        # Some langgraph paths still raise GraphInterrupt directly. Re-raise
         # so the caller (api/sessions.py, eventually clarifications.py)
         # can surface the question to the user.
-        # M2.3: not reachable because no node calls interrupt(); M4.1
-        # plugs in.
         raise
     except Exception as exc:
         # Any other exception is a planner failure. Silent fallback to
@@ -166,6 +164,13 @@ def process_turn(
             pending_confirmation=fallback_result.pending_confirmation,
             metadata=merged_metadata,
         )
+
+    # Phase 7 M3.5: LangGraph 1.x surfaces interrupts in the result dict
+    # via the "__interrupt__" key rather than raising. Detect and re-raise
+    # GraphInterrupt so the API layer (M4.1/M4.2) gets a uniform contract.
+    interrupt_payload = result.get("__interrupt__")
+    if interrupt_payload:
+        raise GraphInterrupt(interrupt_payload)
 
     # Successful graph completion.
     bypass_decision = result.get("bypass_decision")

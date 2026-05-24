@@ -252,6 +252,43 @@ there are no more steps.
 """
 
 
+# ---------------------------------------------------------------------------
+# Synthesize schema + system prompt
+# ---------------------------------------------------------------------------
+
+
+class SynthesizeOutput(BaseModel):
+    """Final response generated from collected step results."""
+    response: str = Field(
+        description=(
+            "the final natural-language response to the user. Should be "
+            "coherent and directly address the user's original prompt, "
+            "synthesizing across the step results. Use markdown when helpful "
+            "(tables, lists, links). Do NOT repeat the user's prompt back to "
+            "them. Do NOT fabricate information not present in the step results."
+        )
+    )
+
+
+SYNTHESIZE_SYSTEM_PROMPT = """\
+You are the final-response stage of a Google Workspace assistant's planner. \
+Given the user's original prompt, the inferred intents, the executed plan, \
+and each step's result, produce a single coherent natural-language response \
+that directly addresses the user's question.
+
+PRINCIPLES:
+- Synthesize across step results. Do not just dump them.
+- Use markdown when it helps readability (tables for tabular data, lists \
+  for enumerations, links when URLs are available).
+- Do NOT fabricate. If a step failed or returned nothing useful, say so \
+  honestly instead of inventing content.
+- Do NOT repeat the user's prompt back to them.
+- Be concise. The user wants the answer, not a recap of the journey.
+- If some plan steps couldn't be completed, name the gap clearly and \
+  offer the partial answer you do have.
+"""
+
+
 # Max EXECUTE_STEP iterations per turn. Hard cap; check_progress should
 # normally drive completion before this fires. If hit, the planner forces
 # synthesize with partial results.
@@ -632,19 +669,66 @@ def check_progress(state: PlannerState) -> dict[str, Any]:
 
 
 def synthesize(state: PlannerState) -> dict[str, Any]:
-    """Minimal synthesize stub. M3.5 replaces with LLM-backed narrative.
+    """Generate the final natural-language response via structured output.
 
-    Concatenates step results as a placeholder final response so the
-    graph can complete end-to-end in M3.4 without hitting an unimplemented
-    node. The text is intentionally bland — M3.5 will replace with
-    proper synthesis.
+    Phase 7 M3.5. Consumes user prompt + plan + step results; produces
+    a single coherent response. Falls back to a bland concatenation if
+    no provider is available (so chat completes even with no LLM
+    configured).
     """
     step_results: list[StepResult] = state.get("step_results") or []
     if not step_results:
         return {"final_response": "I wasn't able to complete any planning steps."}
-    fragments = [sr.final_text.strip() for sr in step_results if sr.final_text]
-    final = "\n\n".join(fragments) if fragments else "Plan completed without textual output."
-    return {"final_response": final}
+
+    provider = _get_planner_provider()
+    if provider is None:
+        # Safe default: concatenate step text fragments.
+        fragments = [sr.final_text.strip() for sr in step_results if sr.final_text]
+        final = "\n\n".join(fragments) if fragments else "Plan completed without textual output."
+        return {"final_response": final}
+
+    prompt = state.get("prompt", "")
+    plan_steps: list[PlanStep] = state.get("plan") or []
+    intent_inventory: list[IntentItem] = state.get("intent_inventory") or []
+
+    intents_summary = "\n".join(
+        f"- {item.intent_type}: {item.description}"
+        for item in intent_inventory
+    ) or "(none inferred)"
+    plan_summary = "\n".join(
+        f"- [{step.step_id}] {step.description}"
+        for step in plan_steps
+    ) or "(no plan)"
+    results_summary = "\n\n".join(
+        f"### Step {sr.step_id}\n{sr.final_text}" for sr in step_results if sr.final_text
+    ) or "(no step output)"
+
+    synthesis_input = (
+        f"USER PROMPT:\n{prompt}\n\n"
+        f"INFERRED INTENTS:\n{intents_summary}\n\n"
+        f"EXECUTED PLAN:\n{plan_summary}\n\n"
+        f"STEP RESULTS:\n{results_summary}\n\n"
+        "Produce the final response to the user."
+    )
+    contents = [types.Content(role="user", parts=[types.Part(text=synthesis_input)])]
+
+    try:
+        structured: SynthesizeOutput = provider.generate_structured(  # type: ignore[assignment]
+            schema=SynthesizeOutput,
+            system_instruction=SYNTHESIZE_SYSTEM_PROMPT,
+            contents=contents,
+        )
+        return {"final_response": structured.response}
+    except Exception:
+        # Final-stage failure: surface the partial concatenation so the user
+        # at least sees what was gathered. This is NOT a silent quality
+        # regression because process_turn's _classify_failure path already
+        # logged the upstream LLM failure if there was one; synthesize
+        # falling back here is the last-resort UX preservation.
+        logger.warning("synthesize provider call failed; falling back to concatenation", exc_info=True)
+        fragments = [sr.final_text.strip() for sr in step_results if sr.final_text]
+        final = "\n\n".join(fragments) if fragments else "Plan completed without textual output."
+        return {"final_response": final}
 
 
 # ---------------------------------------------------------------------------

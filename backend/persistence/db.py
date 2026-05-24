@@ -117,11 +117,34 @@ CREATE TABLE IF NOT EXISTS shared_memory (
     PRIMARY KEY (user_id, key)
 );
 
+-- Phase 7 (M0.6): planner_runs — app-level index for active LangGraph
+-- planner runs. See PHASE_7_PLAN_V3.md §B.1. CRUD lives in
+-- backend/persistence/planner_runs.py.
+CREATE TABLE IF NOT EXISTS planner_runs (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id),
+    chat_session_id TEXT NOT NULL REFERENCES chat_sessions(id),
+    user_message_id TEXT NOT NULL UNIQUE REFERENCES messages(id),
+    thread_id TEXT NOT NULL UNIQUE,
+    status TEXT NOT NULL,
+    pending_kind TEXT,
+    pending_confirmation_id TEXT REFERENCES confirmations(id),
+    pending_clarification_id TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    completed_at TEXT,
+    metadata_json TEXT
+);
+
 CREATE INDEX IF NOT EXISTS idx_web_sessions_user_id ON web_sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_chat_sessions_user_id ON chat_sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_messages_chat_session_id ON messages(chat_session_id);
 CREATE INDEX IF NOT EXISTS idx_confirmations_session_id ON confirmations(chat_session_id);
 CREATE INDEX IF NOT EXISTS idx_shared_memory_user ON shared_memory(user_id, pinned DESC, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_planner_runs_session ON planner_runs(chat_session_id, updated_at);
+CREATE INDEX IF NOT EXISTS idx_planner_runs_pending
+    ON planner_runs(chat_session_id, status)
+    WHERE status IN ('interrupted_clarify', 'interrupted_confirm');
 """
 
 

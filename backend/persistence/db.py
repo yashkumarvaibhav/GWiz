@@ -158,6 +158,30 @@ def initialize_database() -> None:
         }
         if "metadata_json" not in tool_call_columns:
             connection.execute("ALTER TABLE tool_calls ADD COLUMN metadata_json TEXT")
+        # Phase 7 M0.5: planner-aware confirmations
+        # (DECISIONS_LOG PHASE-07.13, PHASE-07.18). Adds two columns plus
+        # a sparse partial unique index so the planner can create
+        # confirmations idempotently while existing non-planner rows are
+        # unaffected (NULL nonce allowed; NULL nonces don't collide).
+        confirmation_columns = {
+            row[1] for row in connection.execute("PRAGMA table_info(confirmations)").fetchall()
+        }
+        if "metadata_json" not in confirmation_columns:
+            connection.execute("ALTER TABLE confirmations ADD COLUMN metadata_json TEXT")
+        if "planner_confirmation_nonce" not in confirmation_columns:
+            connection.execute(
+                "ALTER TABLE confirmations ADD COLUMN planner_confirmation_nonce TEXT"
+            )
+        # Partial unique index — SQLite supports the WHERE clause natively.
+        # The DB enforces no-duplicate-nonce at write time; planner replay
+        # paths rely on INTEGRITY ERROR-vs-existing-row resolution.
+        connection.execute(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_confirmations_planner_nonce
+                ON confirmations(planner_confirmation_nonce)
+                WHERE planner_confirmation_nonce IS NOT NULL
+            """
+        )
         connection.commit()
 
 

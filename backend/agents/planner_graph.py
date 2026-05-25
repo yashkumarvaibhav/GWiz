@@ -106,6 +106,16 @@ class DecomposeIntent(BaseModel):
     description: str = Field(description="short paraphrase of the intent")
 
 
+class DecomposeAmbiguityOption(BaseModel):
+    """One candidate option if the LLM can pre-enumerate them (e.g.
+    'did you mean Monday or Tuesday?'). For most ambiguities — like
+    'which Vaibhav?' — candidates aren't known until a tool call later;
+    those get filled in by check_progress instead."""
+    id: str = Field(description="stable opaque id; the value passed back to the planner")
+    label: str = Field(description="human-readable choice text")
+    secondary: str = Field(default="", description="optional helper text")
+
+
 class DecomposeAmbiguity(BaseModel):
     """A flagged ambiguity that should trigger a clarify interrupt."""
     ambiguity_id: str = Field(description="short stable id like 'a1', 'a2'")
@@ -116,6 +126,16 @@ class DecomposeAmbiguity(BaseModel):
             "True ONLY when the prompt is destructive AND under-specified "
             "(e.g. 'delete all my emails' without a filter). The planner "
             "will use a confirm_danger clarification kind for these."
+        ),
+    )
+    options: list[DecomposeAmbiguityOption] = Field(
+        default_factory=list,
+        description=(
+            "Pre-enumerated candidates if the LLM can list them from the "
+            "prompt alone (e.g. 'send to alice@x.x or alice@y.y?' — both "
+            "addresses are in the prompt). Leave empty if candidates "
+            "require a tool call to discover; check_progress will surface "
+            "them after the relevant step runs."
         ),
     )
 
@@ -222,16 +242,46 @@ need to worry about that here.
 # ---------------------------------------------------------------------------
 
 
+class ProgressClarificationOption(BaseModel):
+    """One candidate the user must pick from. Used when check_progress
+    surfaces options discovered mid-plan (e.g. 'which Vaibhav?' after a
+    contact lookup)."""
+    id: str = Field(description="stable opaque id passed back to the planner")
+    label: str = Field(description="human-readable choice text")
+    secondary: str = Field(default="")
+
+
 class ProgressDecisionOutput(BaseModel):
     """Routing decision after one execute_step iteration."""
-    next_action: Literal["continue", "replan", "synthesize"] = Field(
+    next_action: Literal["continue", "replan", "synthesize", "needs_clarification"] = Field(
         description=(
             "'continue' if there are more plan steps to run, "
             "'synthesize' if enough info has been gathered to answer the user, "
-            "'replan' if the plan is stuck or wrong and needs revision."
+            "'replan' if the plan is stuck or wrong and needs revision, "
+            "'needs_clarification' if the step result revealed multiple "
+            "candidates the user must pick from before further action — "
+            "prefer this over 'synthesize' with a question in prose so the "
+            "user gets a typed clarification card instead of free text."
         )
     )
     reason: str = Field(description="one-sentence rationale")
+    clarification_question: str = Field(
+        default="",
+        description=(
+            "One-sentence question to ask the user. Required only when "
+            "next_action='needs_clarification'."
+        ),
+    )
+    clarification_options: list[ProgressClarificationOption] = Field(
+        default_factory=list,
+        description=(
+            "Candidate options for needs_clarification. Each option's id is "
+            "what the planner will receive back; use the underlying value "
+            "(email, doc id, etc.) as the id and a readable description as "
+            "the label. Required (non-empty) when next_action="
+            "'needs_clarification'."
+        ),
+    )
 
 
 PROGRESS_SYSTEM_PROMPT = """\
@@ -245,6 +295,17 @@ what to do next.
   information collected so far, OR if all plan steps have been executed.
 - 'replan' if a step failed badly OR the results revealed the plan was \
   wrong, AND a revised plan would help.
+- 'needs_clarification' if a step result reveals multiple candidates the \
+  user must pick from (e.g. searching contacts for 'Priya' returned 3 \
+  matches, or fetching events for 'demo meeting' returned 2). Prefer this \
+  over 'synthesize' with a question in prose: the user will get a \
+  selectable card instead of typing the answer back.
+
+When you choose 'needs_clarification' you MUST populate clarification_question \
+(one sentence) and clarification_options (a list of {id, label} for each \
+candidate). The id is what the planner will receive back — use the underlying \
+unique value (email, document id, calendar event id) so downstream steps can \
+act on it without ambiguity.
 
 Avoid 'replan' unless really stuck — it doubles cost. Default to 'continue' \
 when in doubt and there are more steps to run; default to 'synthesize' when \
@@ -347,11 +408,24 @@ class BypassDecision:
 
 
 @dataclass
+class AmbiguityOption:
+    """One candidate the user can pick from when answering a clarification."""
+    id: str   # stable opaque id (often the email/url/etc.)
+    label: str
+    secondary: str = ""  # optional helper text
+
+
+@dataclass
 class Ambiguity:
     """A flagged ambiguity from decompose; surfaced to the user via clarify."""
     ambiguity_id: str
     summary: str  # short — no raw user content beyond what the user typed
-    # Real implementation in M3.1 will add: options, kind, validation rules
+    # When present, clarify renders single_choice (or multi if validation
+    # says so) with these specific options. When empty, falls back to
+    # free_text. Populated by decompose if it can pre-enumerate, OR by
+    # check_progress after a tool call discovers candidates mid-plan.
+    options: list[AmbiguityOption] = field(default_factory=list)
+    allow_free_text: bool = True
 
 
 @dataclass
@@ -488,7 +562,14 @@ def decompose_classify(state: PlannerState) -> dict[str, Any]:
         for item in structured.intent_inventory
     ]
     ambiguities = [
-        Ambiguity(ambiguity_id=item.ambiguity_id, summary=item.summary)
+        Ambiguity(
+            ambiguity_id=item.ambiguity_id,
+            summary=item.summary,
+            options=[
+                AmbiguityOption(id=opt.id, label=opt.label, secondary=opt.secondary)
+                for opt in (item.options or [])
+            ],
+        )
         for item in structured.ambiguities
     ]
 
@@ -539,14 +620,27 @@ def clarify(state: PlannerState) -> dict[str, Any]:
     id_seed = f"{planner_run_id}|{first.ambiguity_id}|{ambiguity_count}".encode("utf-8")
     clarification_id = f"clar_{hashlib.sha256(id_seed).hexdigest()[:16]}"
 
-    # Build the typed payload the frontend will render. Single-choice +
-    # free_text are the cheap defaults; M4.3 expands richer kinds.
+    # Build the typed payload the frontend will render.
+    # Kind: single_choice when we have concrete options (from decompose
+    # pre-enumeration OR check_progress mid-plan discovery); free_text
+    # otherwise. allow_free_text lets the user override the option list
+    # via a custom answer when the choices are imperfect.
+    options_payload = [
+        {"id": opt.id, "label": opt.label, "secondary": opt.secondary}
+        for opt in (first.options or [])
+    ]
+    if options_payload:
+        kind = "single_choice"
+        free_text_allowed = bool(first.allow_free_text)
+    else:
+        kind = "free_text"
+        free_text_allowed = True
     payload = {
-        "kind": "free_text",
+        "kind": kind,
         "clarification_id": clarification_id,
         "question": first.summary,
-        "free_text_allowed": True,
-        "options": [],
+        "free_text_allowed": free_text_allowed,
+        "options": options_payload,
     }
 
     # interrupt() raises GraphInterrupt internally; langgraph surfaces it
@@ -822,7 +916,41 @@ def check_progress(state: PlannerState) -> dict[str, Any]:
         system_instruction=PROGRESS_SYSTEM_PROMPT,
         contents=contents,
     )
-    return {"_progress_decision": decision.next_action, "_progress_reason": decision.reason}
+    update: dict[str, Any] = {
+        "_progress_decision": decision.next_action,
+        "_progress_reason": decision.reason,
+    }
+    # When the LLM picks needs_clarification, splice the candidate options
+    # into a fresh Ambiguity that the clarify node will surface as a typed
+    # single_choice card (instead of asking the user the question in prose
+    # via synthesize). PHASE-07 Fix B: addresses user report that
+    # "which Vaibhav?" rendered as free-text instead of MCQ.
+    if decision.next_action == "needs_clarification":
+        if not decision.clarification_question or not decision.clarification_options:
+            # Provider returned an incomplete needs_clarification payload;
+            # downgrade to synthesize so we don't end up in a clarify with
+            # nothing to ask.
+            logger.warning(
+                "check_progress returned needs_clarification without "
+                "question/options; downgrading to synthesize"
+            )
+            update["_progress_decision"] = "synthesize"
+            update["_progress_reason"] = (
+                "downgraded: needs_clarification missing required fields"
+            )
+        else:
+            existing = list(state.get("ambiguities") or [])
+            new_ambiguity = Ambiguity(
+                ambiguity_id=f"a_progress_{len(existing) + 1}",
+                summary=decision.clarification_question,
+                options=[
+                    AmbiguityOption(id=opt.id, label=opt.label, secondary=opt.secondary)
+                    for opt in decision.clarification_options
+                ],
+                allow_free_text=True,
+            )
+            update["ambiguities"] = existing + [new_ambiguity]
+    return update
 
 
 def synthesize(state: PlannerState) -> dict[str, Any]:
@@ -908,18 +1036,20 @@ def _clarification_route(state: PlannerState) -> Literal["clarify", "plan"]:
     return "plan"
 
 
-def _progress_route(state: PlannerState) -> Literal["execute_step", "plan", "synthesize"]:
-    """Phase 7 M3.4: route to the next node based on check_progress's decision.
-
-    check_progress writes _progress_decision into state; this function reads
-    it and returns the corresponding node name. Safe default: synthesize
-    (terminate gracefully) if the decision is missing.
-    """
+def _progress_route(
+    state: PlannerState,
+) -> Literal["execute_step", "plan", "synthesize", "clarify"]:
+    """Phase 7 M3.4 + Fix B: route to the next node based on check_progress's
+    decision. needs_clarification goes to clarify (the typed card surfaces
+    options the user can pick from); the helper already appended a new
+    Ambiguity with those options to state.ambiguities."""
     decision = state.get("_progress_decision")
     if decision == "continue":
         return "execute_step"
     if decision == "replan":
         return "plan"
+    if decision == "needs_clarification":
+        return "clarify"
     return "synthesize"
 
 
@@ -975,6 +1105,8 @@ def build_planner_graph(checkpointer: Any | None = None) -> Any:
     builder.add_edge("plan", "execute_step")
 
     # M3.4: execute_step → check_progress, then conditional on the decision.
+    # Phase 7 Fix B: clarify is now a valid target from check_progress so
+    # mid-plan candidate discoveries surface as typed clarification cards.
     builder.add_node("check_progress", check_progress)
     builder.add_edge("execute_step", "check_progress")
     builder.add_conditional_edges(
@@ -984,6 +1116,7 @@ def build_planner_graph(checkpointer: Any | None = None) -> Any:
             "execute_step": "execute_step",
             "plan": "plan",
             "synthesize": "synthesize",
+            "clarify": "clarify",
         },
     )
     builder.add_edge("synthesize", END)

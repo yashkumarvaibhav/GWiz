@@ -1,0 +1,239 @@
+"""Problem-1 fix: MCQ rendering for clarifications discovered mid-plan.
+
+User report: when the planner ran a contact-search and found multiple
+"Vaibhav" matches, the question was rendered as free-text (the
+synthesize node wrote the question in prose) instead of a typed
+single_choice card. The fix lets check_progress emit a
+'needs_clarification' decision with structured options; the planner
+graph routes that to clarify with kind='single_choice'.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+import backend.agents.planner_graph as planner_graph_module
+from backend.agents.planner_graph import (
+    Ambiguity,
+    AmbiguityOption,
+    PlanStep,
+    ProgressClarificationOption,
+    ProgressDecisionOutput,
+    _progress_route,
+    check_progress,
+    clarify,
+)
+
+
+class _InterruptSentinel(Exception):
+    def __init__(self, payload: dict) -> None:
+        self.payload = payload
+
+
+@pytest.fixture
+def fake_interrupt(monkeypatch: pytest.MonkeyPatch):
+    import langgraph.types
+    def _interrupt(payload):
+        raise _InterruptSentinel(payload)
+    monkeypatch.setattr(langgraph.types, "interrupt", _interrupt)
+    return _interrupt
+
+
+def _run_clarify(state):
+    try:
+        return clarify(state)  # type: ignore[arg-type]
+    except _InterruptSentinel as exc:
+        return exc.payload
+
+
+# ---------------------------------------------------------------------------
+# clarify node renders single_choice when options are present
+# ---------------------------------------------------------------------------
+
+
+def test_clarify_uses_single_choice_when_options_present(fake_interrupt) -> None:
+    state = {
+        "user_message_id": "msg_v",
+        "ambiguities": [Ambiguity(
+            ambiguity_id="a_progress_1",
+            summary="Which Vaibhav do you mean?",
+            options=[
+                AmbiguityOption(
+                    id="vaibhav25006@iiitd.ac.in",
+                    label="Vaibhav Tripathi",
+                    secondary="vaibhav25006@iiitd.ac.in",
+                ),
+                AmbiguityOption(
+                    id="vaibhav23572@iiitd.ac.in",
+                    label="Vaibhav Kumar",
+                    secondary="vaibhav23572@iiitd.ac.in",
+                ),
+            ],
+        )],
+    }
+    payload = _run_clarify(state)
+    assert payload["kind"] == "single_choice"
+    assert payload["free_text_allowed"] is True  # default for option-bearing
+    assert len(payload["options"]) == 2
+    assert payload["options"][0]["id"] == "vaibhav25006@iiitd.ac.in"
+    assert payload["options"][0]["label"] == "Vaibhav Tripathi"
+    assert payload["options"][1]["secondary"] == "vaibhav23572@iiitd.ac.in"
+
+
+def test_clarify_falls_back_to_free_text_without_options(fake_interrupt) -> None:
+    """Regression guard: ambiguities without options keep the free_text
+    fallback (decompose's default behavior before this fix)."""
+    state = {
+        "user_message_id": "msg_v",
+        "ambiguities": [Ambiguity(
+            ambiguity_id="a1",
+            summary="Tell me more about what you mean.",
+        )],
+    }
+    payload = _run_clarify(state)
+    assert payload["kind"] == "free_text"
+    assert payload["options"] == []
+    assert payload["free_text_allowed"] is True
+
+
+# ---------------------------------------------------------------------------
+# check_progress routes to clarify on needs_clarification
+# ---------------------------------------------------------------------------
+
+
+class _ScriptedProvider:
+    def __init__(self, item) -> None:
+        self.item = item
+        self.calls = 0
+    def generate_structured(self, *, schema, system_instruction, contents):
+        self.calls += 1
+        assert isinstance(self.item, schema)
+        return self.item
+    def generate_content(self, **kwargs):
+        raise NotImplementedError
+
+
+def test_check_progress_with_needs_clarification_populates_ambiguities(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When check_progress decides needs_clarification with options, it
+    appends a fresh Ambiguity to state.ambiguities so the clarify node
+    has something to render."""
+    provider = _ScriptedProvider(ProgressDecisionOutput(
+        next_action="needs_clarification",
+        reason="found 3 contacts named Vaibhav",
+        clarification_question="Which Vaibhav do you mean?",
+        clarification_options=[
+            ProgressClarificationOption(
+                id="vaibhav25006@iiitd.ac.in",
+                label="Vaibhav Tripathi",
+                secondary="vaibhav25006@iiitd.ac.in",
+            ),
+            ProgressClarificationOption(
+                id="vaibhav23572@iiitd.ac.in",
+                label="Vaibhav Kumar",
+            ),
+        ],
+    ))
+    monkeypatch.setattr(planner_graph_module, "_get_planner_provider", lambda: provider)
+
+    state = {
+        "prompt": "email vaibhav about the demo",
+        "plan": [
+            PlanStep(step_id="s1", description="find vaibhav", sub_prompt=""),
+            PlanStep(step_id="s2", description="send email", sub_prompt=""),
+        ],
+        "current_step_index": 1,
+        "step_results": [],
+        "ambiguities": [],
+    }
+    update = check_progress(state)  # type: ignore[arg-type]
+    assert update["_progress_decision"] == "needs_clarification"
+    assert "ambiguities" in update
+    assert len(update["ambiguities"]) == 1
+    new_ambig = update["ambiguities"][0]
+    assert new_ambig.summary == "Which Vaibhav do you mean?"
+    assert len(new_ambig.options) == 2
+    assert new_ambig.options[0].id == "vaibhav25006@iiitd.ac.in"
+
+
+def test_check_progress_downgrades_needs_clarification_without_question() -> None:
+    """Defensive: if the LLM picks needs_clarification but doesn't fill
+    in question/options, downgrade to synthesize so we don't end up at
+    a clarify node with nothing to ask."""
+    from unittest.mock import patch
+    provider = _ScriptedProvider(ProgressDecisionOutput(
+        next_action="needs_clarification",
+        reason="trying to ask but forgot the details",
+        clarification_question="",
+        clarification_options=[],
+    ))
+    with patch.object(planner_graph_module, "_get_planner_provider", return_value=provider):
+        state = {
+            "prompt": "x",
+            "plan": [PlanStep(step_id="s1", description="", sub_prompt="")],
+            "current_step_index": 0,
+            "step_results": [],
+            "ambiguities": [],
+        }
+        update = check_progress(state)  # type: ignore[arg-type]
+    assert update["_progress_decision"] == "synthesize"
+    assert "downgraded" in update["_progress_reason"]
+
+
+# ---------------------------------------------------------------------------
+# _progress_route maps needs_clarification → clarify
+# ---------------------------------------------------------------------------
+
+
+def test_progress_route_needs_clarification_goes_to_clarify() -> None:
+    state = {"_progress_decision": "needs_clarification"}
+    assert _progress_route(state) == "clarify"  # type: ignore[arg-type]
+
+
+def test_progress_route_continue_unchanged() -> None:
+    """Regression guard for existing behavior."""
+    assert _progress_route({"_progress_decision": "continue"}) == "execute_step"  # type: ignore[arg-type]
+    assert _progress_route({"_progress_decision": "replan"}) == "plan"  # type: ignore[arg-type]
+    assert _progress_route({"_progress_decision": "synthesize"}) == "synthesize"  # type: ignore[arg-type]
+    assert _progress_route({}) == "synthesize"  # safe default unchanged  # type: ignore[arg-type]
+
+
+# ---------------------------------------------------------------------------
+# Decompose-side options pre-enumeration
+# ---------------------------------------------------------------------------
+
+
+def test_decompose_options_flow_through_to_ambiguity(monkeypatch: pytest.MonkeyPatch) -> None:
+    """When decompose's LLM CAN pre-enumerate options (e.g. user prompt
+    mentions both addresses explicitly), those should reach clarify."""
+    from backend.agents.planner_graph import (
+        DecomposeAmbiguity,
+        DecomposeAmbiguityOption,
+        DecomposeIntent,
+        DecomposeOutput,
+        decompose_classify,
+    )
+
+    provider = _ScriptedProvider(DecomposeOutput(
+        bypass=False, confidence=0.9, reason="explicit pair in prompt",
+        intent_inventory=[DecomposeIntent(intent_id="i1", intent_type="send_email",
+                                          confidence=0.9, description="")],
+        ambiguities=[DecomposeAmbiguity(
+            ambiguity_id="a1",
+            summary="Which Alice do you mean?",
+            options=[
+                DecomposeAmbiguityOption(id="alice@x.x", label="Alice from prompt"),
+                DecomposeAmbiguityOption(id="alice@y.y", label="Alice from earlier email"),
+            ],
+        )],
+    ))
+    monkeypatch.setattr(planner_graph_module, "_get_planner_provider", lambda: provider)
+
+    state = {"prompt": "email alice — alice@x.x or alice@y.y?"}
+    result = decompose_classify(state)  # type: ignore[arg-type]
+    ambigs = result["ambiguities"]
+    assert len(ambigs) == 1
+    assert len(ambigs[0].options) == 2
+    assert ambigs[0].options[0].id == "alice@x.x"
+    assert ambigs[0].options[1].label == "Alice from earlier email"

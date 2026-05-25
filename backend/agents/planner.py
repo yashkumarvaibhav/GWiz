@@ -554,11 +554,13 @@ def resume_with_clarification_answer(
 
 
 def _cancel_pending_clarifications_for_session(session_id: str) -> None:
-    """Mark in-flight interrupted_clarify runs as abandoned.
+    """Mark in-flight interrupted_clarify runs as abandoned + drop their
+    LangGraph checkpoints.
 
     New user turns supersede any pending clarification (PHASE-07.14).
-    M2.3 records the abandonment; M4.1 adds saver.delete_thread() once
-    interrupt-saved checkpoints exist.
+    Codex #6 fix: also call saver.delete_thread() so the checkpoint
+    state doesn't leak forever. Earlier code marked the run abandoned
+    but kept the checkpoint rows.
     """
     pending = list_pending_runs(session_id)
     for run in pending:
@@ -577,3 +579,39 @@ def _cancel_pending_clarifications_for_session(session_id: str) -> None:
             # If a concurrent path already moved the row, swallow — the
             # important thing is that we don't double-process this run.
             logger.warning("could not abandon planner_run %s: %s", run["id"], exc)
+            continue
+        # Codex #6: drop the LangGraph checkpoint for this thread so the
+        # SqliteSaver doesn't keep orphaned rows. Best-effort; failures
+        # here don't matter for the user-visible turn.
+        _drop_checkpoint_for_thread(run["thread_id"])
+
+
+def _drop_checkpoint_for_thread(thread_id: str) -> None:
+    """Drop all LangGraph checkpoint rows for a thread_id. Tolerates
+    missing delete_thread method on older langgraph versions and
+    silently no-ops if the saver isn't initialized."""
+    try:
+        saver = get_checkpointer()
+    except RuntimeError:
+        return  # saver not initialized (likely test path); nothing to drop
+    try:
+        with saver_lock():
+            # Newer langgraph exposes delete_thread directly
+            if hasattr(saver, "delete_thread"):
+                try:
+                    saver.delete_thread(thread_id)
+                    return
+                except Exception as exc:
+                    logger.warning(
+                        "saver.delete_thread(%s) failed; falling back to direct DELETE: %s",
+                        thread_id, exc,
+                    )
+            # Fallback: direct DELETE on the checkpoint tables. We rely
+            # on the saver's connection to be the shared one.
+            from backend.persistence.db import connect
+            with connect() as conn:
+                conn.execute("DELETE FROM checkpoints WHERE thread_id = ?", (thread_id,))
+                conn.execute("DELETE FROM checkpoint_writes WHERE thread_id = ?", (thread_id,))
+                conn.commit()
+    except Exception as exc:  # pragma: no cover — defensive
+        logger.warning("could not drop checkpoints for thread %s: %s", thread_id, exc)

@@ -24,13 +24,19 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 
-from backend.api.sessions import _serialize_message, _serialize_session, _serialize_tool_call
+from backend.api.sessions import (
+    _serialize_confirmation,
+    _serialize_message,
+    _serialize_session,
+    _serialize_tool_call,
+)
 from backend.chat_engine import TurnResult
 from backend.dependencies import CurrentUser, get_current_user
-from backend.models.schemas import ChatSessionSummary, StoredMessage, ToolCallRecord
+from backend.models.schemas import ChatSessionSummary, ConfirmationRecord, StoredMessage, ToolCallRecord
 from backend.persistence.db import (
     append_message,
     create_tool_call,
+    get_confirmation,
     get_chat_session,
 )
 from backend.persistence.planner_runs import get_planner_run
@@ -146,6 +152,7 @@ class ClarificationResumeResponse(BaseModel):
     user_message: StoredMessage
     assistant_message: StoredMessage
     tool_calls: list[ToolCallRecord]
+    pending_confirmation: ConfirmationRecord | None = None
 
 
 def _format_answer_for_transcript(
@@ -279,6 +286,13 @@ def submit_clarification_answer(
         )
         persisted_tool_calls.append(_serialize_tool_call(tool_call_row))
 
+    pending_confirmation = None
+    planner_pending_id = (turn_result.metadata or {}).get("_planner_pending_confirmation_id")
+    if planner_pending_id:
+        confirmation_row = get_confirmation(current_user.id, str(planner_pending_id))
+        if confirmation_row is not None:
+            pending_confirmation = _serialize_confirmation(confirmation_row)
+
     # 5. Return ClarificationResumeResponse with both the user's persisted
     #    answer message AND the planner's continuation. Frontend appends
     #    both to the transcript so the user sees their answer in chat.
@@ -288,4 +302,5 @@ def submit_clarification_answer(
         user_message=_serialize_message(user_answer_message),
         assistant_message=_serialize_message(assistant_message),
         tool_calls=persisted_tool_calls,
+        pending_confirmation=pending_confirmation,
     )

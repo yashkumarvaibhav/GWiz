@@ -144,6 +144,7 @@ export type ClarificationResumeResponse = {
   user_message: StoredMessage;
   assistant_message: StoredMessage;
   tool_calls: ToolCallRecord[];
+  pending_confirmation?: ConfirmationRecord | null;
 };
 
 export type ToolCallMetadata = {

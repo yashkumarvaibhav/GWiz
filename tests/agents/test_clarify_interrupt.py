@@ -252,6 +252,77 @@ def test_endpoint_returns_409_for_unknown_clarification(
         app.dependency_overrides.pop(get_current_user, None)
 
 
+def test_endpoint_resume_to_confirmation_surfaces_pending_confirmation(
+    temp_db_and_saver, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Answering a clarification can immediately resume into a mutation.
+
+    The planner creates a confirmation row inside execute_step; the
+    clarification endpoint must return that row so the frontend opens the
+    confirmation drawer without a manual session refetch.
+    """
+    _seed()
+
+    provider = _ScriptedProvider([
+        DecomposeOutput(
+            bypass=False, confidence=0.9, reason="needs recipient",
+            intent_inventory=[DecomposeIntent(
+                intent_id="i1", intent_type="send_email",
+                confidence=0.9, description="send an email",
+            )],
+            ambiguities=[DecomposeAmbiguity(
+                ambiguity_id="a1", summary="Which Vaibhav?",
+            )],
+        ),
+        PlanOutput(steps=[PlanStepOutput(
+            step_id="s1",
+            description="send email",
+            sub_prompt="send email to Vaibhav Tripathi",
+        )]),
+    ])
+    monkeypatch.setattr(planner_graph_module, "_get_planner_provider", lambda: provider)
+
+    def fake_sub_turn(**kwargs):
+        return TurnResult(
+            assistant_content="prepared the email",
+            tool_calls=[],
+            pending_confirmation={
+                "argv": ["gmail", "users", "messages", "send", "--to", "vaibhav25006@iiitd.ac.in"],
+                "preview": {
+                    "kind": "gmail.send",
+                    "to": ["vaibhav25006@iiitd.ac.in"],
+                    "subject": "LangGraph Integration",
+                    "body": "Done.",
+                },
+                "risk_class": "mutation",
+            },
+        )
+    monkeypatch.setattr(chat_engine_module, "_run_existing_turn_path", fake_sub_turn)
+
+    interrupted = planner_module.process_turn(
+        user_id="u_c", user_email="u_c@x.x", granted_scopes=[],
+        session_id="s_c", user_message_id="m_c",
+        prompt="email vaibhav", conversation_history=[],
+    )
+    clar_id = interrupted.metadata["_planner_clarification"]["clarification_id"]
+
+    client = _make_test_client(temp_db_and_saver, monkeypatch)
+    try:
+        response = client.post(
+            f"/sessions/s_c/clarifications/{clar_id}/answer",
+            json={"free_text": "Vaibhav Tripathi", "selected_option_ids": []},
+        )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["pending_confirmation"] is not None
+        assert "vaibhav25006@iiitd.ac.in" in str(body["pending_confirmation"]["argv"])
+        assert body["pending_confirmation"]["risk_class"] == "mutation"
+    finally:
+        from backend.dependencies import get_current_user
+        from backend.main import app
+        app.dependency_overrides.pop(get_current_user, None)
+
+
 def test_endpoint_resume_via_http_returns_final_response(
     temp_db_and_saver, monkeypatch: pytest.MonkeyPatch
 ) -> None:

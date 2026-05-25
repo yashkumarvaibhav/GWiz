@@ -2208,7 +2208,7 @@ export default function App() {
             response.assistant_message,
           ],
           tool_calls: [...currentSession.tool_calls, ...response.tool_calls],
-          pending_confirmation: currentSession.pending_confirmation ?? null,
+          pending_confirmation: response.pending_confirmation ?? currentSession.pending_confirmation ?? null,
         };
       });
     } catch (requestError) {

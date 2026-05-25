@@ -5240,12 +5240,18 @@ def _run_existing_turn_path(
     """
     # parent_user_message_id reserved for telemetry tag in M3.4+
     del parent_user_message_id
+    history = [dict(message) for message in conversation_history]
+    last_message = history[-1] if history else {}
+    last_role = str(last_message.get("role") or "")
+    last_content = str(last_message.get("content") or "")
+    if last_role != "user" or last_content != user_message:
+        history.append({"role": "user", "content": user_message})
     return handle_chat_turn(
         user_id=user_id,
         user_email=user_email,
         granted_scopes=granted_scopes,
         user_message=user_message,
-        conversation_history=conversation_history,
+        conversation_history=history,
     )
 
 

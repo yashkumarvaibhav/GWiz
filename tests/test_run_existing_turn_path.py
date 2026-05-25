@@ -49,8 +49,8 @@ def test_run_existing_turn_path_does_not_call_append_message() -> None:
 def test_run_existing_turn_path_delegates_to_handle_chat_turn(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """_run_existing_turn_path is a thin alias today; the call shape must
-    pass through unchanged so future refactors don't accidentally diverge."""
+    """_run_existing_turn_path must preserve prior history and append the
+    synthetic planner sub-prompt as the current user turn."""
     captured: dict[str, Any] = {}
 
     def stub(**kwargs: Any) -> TurnResult:
@@ -75,6 +75,7 @@ def test_run_existing_turn_path_delegates_to_handle_chat_turn(
     assert captured["user_email"] == "u1@x.x"
     assert list(captured["granted_scopes"]) == ["scope1"]
     assert captured["user_message"] == "hi"
+    assert [m["content"] for m in captured["conversation_history"]] == ["earlier", "hi"]
     # parent_user_message_id is consumed by the alias (not forwarded), so
     # handle_chat_turn's signature stays unchanged.
     assert "parent_user_message_id" not in captured
@@ -97,6 +98,7 @@ def test_alias_accepts_parent_user_message_id_without_crashing() -> None:
         # signature is unchanged); the alias consumes the kwarg silently.
         kwargs = stub.call_args.kwargs
         assert "parent_user_message_id" not in kwargs
+        assert kwargs["conversation_history"] == [{"role": "user", "content": "m"}]
 
 
 def test_alias_default_parent_user_message_id_is_none() -> None:
@@ -110,6 +112,22 @@ def test_alias_default_parent_user_message_id_is_none() -> None:
         )
         assert stub.called
         assert "parent_user_message_id" not in stub.call_args.kwargs
+        assert stub.call_args.kwargs["conversation_history"] == [{"role": "user", "content": "m"}]
+
+
+def test_alias_does_not_duplicate_current_user_message() -> None:
+    """Public-style callers may already include the current user turn in
+    history. The planner alias should not duplicate it."""
+    with patch.object(chat_engine_module, "handle_chat_turn") as stub:
+        stub.return_value = TurnResult(assistant_content="", tool_calls=[])
+        _run_existing_turn_path(
+            user_id="u",
+            user_email="u@x.x",
+            granted_scopes=[],
+            user_message="m",
+            conversation_history=[{"role": "user", "content": "m"}],
+        )
+        assert stub.call_args.kwargs["conversation_history"] == [{"role": "user", "content": "m"}]
 
 
 # ---------------------------------------------------------------------------

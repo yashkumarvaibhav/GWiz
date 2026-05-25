@@ -176,14 +176,27 @@ PRINCIPLES:
 - Bias toward inferring IMPLICIT intent. If the user says "what about Priya?" \
   after listing calendar events, the implicit intent is probably "find Priya's \
   upcoming event".
-- Flag ambiguities WHEN IN DOUBT. It is better to ask than to guess wrong.
+- USE THE CONVERSATION HISTORY. If the most recent assistant turn asked a \
+  question (e.g. "Which Vaibhav?") and the user's new prompt is a short \
+  answer to that question (e.g. "Vaibhav Tripathi"), the resolved intent is \
+  to ACT on the original request using the answer — do NOT flag a fresh \
+  ambiguity for the same thing the user just answered, and do NOT bypass \
+  with the short answer as if it were a standalone prompt. Combine them: \
+  the inferred intent is the original request, now with the disambiguated \
+  entity in scope. Mention this in the description so the plan node has \
+  the full context.
+- Flag ambiguities WHEN IN DOUBT — but only for things NOT yet resolved by \
+  prior turns. If the user already answered "which Priya?" earlier, don't \
+  ask again on the next turn.
 - A prompt that is destructive AND under-specified (e.g. "delete all my emails") \
   must produce a danger=true ambiguity, NOT a plan.
 - bypass=True is for: single-step lookups, conversational filler, factoid \
-  questions that don't touch Workspace, timezone/math.
+  questions that don't touch Workspace, timezone/math. NOT for short \
+  answers to a prior assistant question — those should produce a real plan.
 - bypass=False is for: multi-step plans, multi-service synthesis, \
   disambiguation needs, anything requiring user clarification, anything \
-  destructive.
+  destructive, and answers to prior assistant questions that resume an \
+  earlier multi-step request.
 """
 
 
@@ -286,8 +299,8 @@ class ProgressDecisionOutput(BaseModel):
 
 PROGRESS_SYSTEM_PROMPT = """\
 You are the progress-check stage of a Google Workspace assistant's planner. \
-Given the original user prompt, the plan, and the results so far, decide \
-what to do next.
+Given the original user prompt, the conversation history, the plan, and \
+the results so far, decide what to do next.
 
 - 'continue' if there are more plan steps to run AND the results so far don't \
   yet answer the user's question.
@@ -298,18 +311,26 @@ what to do next.
 - 'needs_clarification' if a step result reveals multiple candidates the \
   user must pick from (e.g. searching contacts for 'Priya' returned 3 \
   matches, or fetching events for 'demo meeting' returned 2). Prefer this \
-  over 'synthesize' with a question in prose: the user will get a \
-  selectable card instead of typing the answer back.
+  STRONGLY over 'synthesize' with a question in prose: the user will get \
+  a selectable card with proper option ids instead of typing the answer \
+  back as text.
+
+CRITICAL: If the conversation history shows you already asked the same \
+clarification recently AND the user answered it (look for short user replies \
+right after an assistant question), DO NOT pick 'needs_clarification' again. \
+Use the answer to filter results and pick 'continue' or 'synthesize'. \
+Re-asking the same question loops the user.
 
 When you choose 'needs_clarification' you MUST populate clarification_question \
 (one sentence) and clarification_options (a list of {id, label} for each \
 candidate). The id is what the planner will receive back — use the underlying \
 unique value (email, document id, calendar event id) so downstream steps can \
-act on it without ambiguity.
+act on it without ambiguity. NEVER pick 'synthesize' with a question like \
+"Which X?" in the response text — that's what 'needs_clarification' is for.
 
 Avoid 'replan' unless really stuck — it doubles cost. Default to 'continue' \
 when in doubt and there are more steps to run; default to 'synthesize' when \
-there are no more steps.
+there are no more steps AND no choice the user needs to make.
 """
 
 
@@ -347,6 +368,14 @@ PRINCIPLES:
 - Be concise. The user wants the answer, not a recap of the journey.
 - If some plan steps couldn't be completed, name the gap clearly and \
   offer the partial answer you do have.
+
+CRITICAL — DO NOT ASK CLARIFYING QUESTIONS HERE: If the step results show \
+multiple candidates the user must choose between (e.g. "found 3 Vaibhavs"), \
+that means check_progress missed a 'needs_clarification' decision. Surface \
+the situation factually ("Found 3 matching contacts — none selected.") \
+instead of asking the user "Which one?" in prose. Questions in prose break \
+the typed clarification flow and lead to the user retyping answers that \
+the planner can't reliably parse.
 """
 
 
@@ -904,8 +933,14 @@ def check_progress(state: PlannerState) -> dict[str, Any]:
         f"- {sr.step_id}: {(sr.final_text or '')[:200]}"
         for sr in step_results
     ) or "(none yet)"
+    history_excerpt = _format_history_excerpt(state.get("conversation_history") or [])
+    history_block = (
+        f"RECENT CONVERSATION (look for prior assistant questions the user "
+        f"already answered):\n{history_excerpt}\n\n" if history_excerpt else ""
+    )
     user_text = (
-        f"USER PROMPT:\n{prompt}\n\n"
+        f"{history_block}"
+        f"CURRENT USER PROMPT:\n{prompt}\n\n"
         f"PLAN:\n{steps_summary}\n\n"
         f"RESULTS SO FAR ({len(step_results)}/{len(plan_steps)} steps done):\n{results_summary}\n\n"
         "Decide next action."

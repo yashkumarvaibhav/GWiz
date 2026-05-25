@@ -534,6 +534,17 @@ def update_chat_session_title(user_id: str, chat_session_id: str, title: str) ->
 
 
 def delete_chat_session(user_id: str, chat_session_id: str) -> bool:
+    """Delete a chat session and all dependent rows.
+
+    Phase 7 Codex #3 fix: planner_runs FKs to messages.id. Must collect
+    the thread_ids and DELETE planner_runs BEFORE the messages they
+    reference. After the DB rows are gone, also drop the LangGraph
+    checkpoint state for the same thread_ids (otherwise the SqliteSaver
+    keeps orphaned checkpoint rows forever).
+    """
+    # Collect planner thread_ids before deletion so we can clean up the
+    # LangGraph checkpoint tables outside the main transaction.
+    planner_thread_ids: list[str] = []
     with connect() as connection:
         row = connection.execute(
             "SELECT id FROM chat_sessions WHERE id = ? AND user_id = ?",
@@ -541,6 +552,14 @@ def delete_chat_session(user_id: str, chat_session_id: str) -> bool:
         ).fetchone()
         if row is None:
             return False
+
+        planner_thread_ids = [
+            r["thread_id"]
+            for r in connection.execute(
+                "SELECT thread_id FROM planner_runs WHERE chat_session_id = ?",
+                (chat_session_id,),
+            ).fetchall()
+        ]
 
         connection.execute(
             "DELETE FROM tool_calls WHERE message_id IN (SELECT id FROM messages WHERE chat_session_id = ?)",
@@ -550,10 +569,44 @@ def delete_chat_session(user_id: str, chat_session_id: str) -> bool:
             "DELETE FROM executions WHERE confirmation_id IN (SELECT id FROM confirmations WHERE chat_session_id = ?)",
             (chat_session_id,),
         )
+        # Codex #3: planner_runs FK to messages(id) — must delete planner
+        # rows BEFORE the messages they reference.
+        connection.execute("DELETE FROM planner_runs WHERE chat_session_id = ?", (chat_session_id,))
         connection.execute("DELETE FROM confirmations WHERE chat_session_id = ?", (chat_session_id,))
         connection.execute("DELETE FROM messages WHERE chat_session_id = ?", (chat_session_id,))
         connection.execute("DELETE FROM chat_sessions WHERE id = ? AND user_id = ?", (chat_session_id, user_id))
         connection.commit()
+
+    # Best-effort cleanup of LangGraph checkpoint state for those threads.
+    # Failures here don't fail the session deletion — the user-visible
+    # data is already gone.
+    if planner_thread_ids:
+        try:
+            from backend.agents.saver import get_checkpointer, saver_lock
+            saver = get_checkpointer()
+            with saver_lock():
+                for thread_id in planner_thread_ids:
+                    try:
+                        saver.delete_thread(thread_id)
+                    except Exception:
+                        # Older langgraph versions may not have delete_thread;
+                        # fall back to direct DELETE on the checkpoint tables.
+                        with connect() as inner:
+                            inner.execute(
+                                "DELETE FROM checkpoints WHERE thread_id = ?",
+                                (thread_id,),
+                            )
+                            inner.execute(
+                                "DELETE FROM checkpoint_writes WHERE thread_id = ?",
+                                (thread_id,),
+                            )
+                            inner.commit()
+        except (RuntimeError, ImportError):
+            # SqliteSaver not initialized (e.g., this is being called from
+            # a test that doesn't run setup_saver). Skip cleanup; the
+            # checkpoint rows will be cleaned by a later sweep or by
+            # initializing the saver against a fresh DB.
+            pass
 
     return True
 

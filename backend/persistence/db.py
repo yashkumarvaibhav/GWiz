@@ -844,6 +844,38 @@ def update_confirmation(
             ),
         )
         connection.commit()
+
+
+def claim_pending_confirmation(
+    confirmation_id: str,
+    *,
+    intermediate_status: str = "approving",
+) -> bool:
+    """Atomically transition a confirmation from 'pending' to an intermediate.
+
+    Compare-and-swap. Returns True iff THIS call won the race; the caller
+    is now authorized to execute the mutation (or denial) and must move
+    the row to its final status afterwards. Returns False if another
+    concurrent request already moved the row out of 'pending'.
+
+    Phase 7 fix for Codex #2: prevents duplicate Gmail sends, duplicate
+    Calendar invites, duplicate deletes when two requests arrive
+    concurrently (browser double-click, tab refresh + button click,
+    etc.). Use intermediate_status='approving' for approve+edit and
+    'denying' for cancel.
+    """
+    with connect() as connection:
+        cursor = connection.execute(
+            """
+            UPDATE confirmations
+               SET status = ?
+             WHERE id = ?
+               AND status = 'pending'
+            """,
+            (intermediate_status, confirmation_id),
+        )
+        connection.commit()
+        return cursor.rowcount == 1
         row = connection.execute(
             """
             SELECT id, chat_session_id, argv_json, preview_json, risk_class, status, edited_argv_json, created_at, resolved_at

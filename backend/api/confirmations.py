@@ -6,7 +6,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from backend.chat_engine import build_confirmation_argv, confirmation_cancel_message, confirmation_resolution_message, execute_confirmed_mutation
-from backend.persistence.db import append_message, create_execution, create_tool_call, get_chat_session, get_confirmation, update_confirmation
+from backend.persistence.db import append_message, claim_pending_confirmation, create_execution, create_tool_call, get_chat_session, get_confirmation, update_confirmation
 from backend.dependencies import CurrentUser, get_current_user
 from backend.api.sessions import _serialize_confirmation, _serialize_message, _serialize_session, _serialize_tool_call
 from backend.models.schemas import EditConfirmationRequest, ResolveConfirmationResponse, ToolCallRecord
@@ -136,6 +136,14 @@ def approve_confirmation(
     current_user: CurrentUser = Depends(get_current_user),
 ) -> ResolveConfirmationResponse:
     confirmation_row = _require_pending_confirmation(current_user, confirmation_id)
+    # Phase 7 Codex #2: claim the row atomically BEFORE executing the
+    # mutation. If another concurrent request already won the race,
+    # bail out with 409 — only the winner executes the side effect.
+    if not claim_pending_confirmation(confirmation_id, intermediate_status="approving"):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Confirmation is no longer pending (already approved, edited, or cancelled).",
+        )
     preview = json.loads(str(confirmation_row["preview_json"]))
     kind = str(preview.get("kind") or "")
     if kind in {"gmail.draft", "gmail.send", "calendar.event_invite"}:
@@ -212,6 +220,12 @@ def edit_confirmation(
     current_user: CurrentUser = Depends(get_current_user),
 ) -> ResolveConfirmationResponse:
     confirmation_row = _require_pending_confirmation(current_user, confirmation_id)
+    # Phase 7 Codex #2: same CAS guard as approve.
+    if not claim_pending_confirmation(confirmation_id, intermediate_status="approving"):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Confirmation is no longer pending (already approved, edited, or cancelled).",
+        )
     preview = json.loads(str(confirmation_row["preview_json"]))
     merged_preview = _merged_preview(preview, payload)
     try:
@@ -282,6 +296,14 @@ def cancel_confirmation(
     current_user: CurrentUser = Depends(get_current_user),
 ) -> ResolveConfirmationResponse:
     confirmation_row = _require_pending_confirmation(current_user, confirmation_id)
+    # Phase 7 Codex #2: cancel doesn't execute a mutation, but the CAS
+    # still prevents the user from receiving a "denied" response when
+    # another tab actually approved (and the approve already shipped).
+    if not claim_pending_confirmation(confirmation_id, intermediate_status="denying"):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Confirmation is no longer pending (already approved, edited, or cancelled).",
+        )
     preview = json.loads(str(confirmation_row["preview_json"]))
     updated_confirmation = update_confirmation(confirmation_id=confirmation_id, status="denied")
 

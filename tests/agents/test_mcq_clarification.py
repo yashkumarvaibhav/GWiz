@@ -21,6 +21,7 @@ from backend.agents.planner_graph import (
     PlanStepOutput,
     ProgressClarificationOption,
     ProgressDecisionOutput,
+    StepResult,
     _format_clarification_answers,
     _progress_route,
     check_progress,
@@ -183,6 +184,108 @@ def test_check_progress_with_needs_clarification_populates_ambiguities(
     assert new_ambig.summary == "Which Vaibhav do you mean?"
     assert len(new_ambig.options) == 2
     assert new_ambig.options[0].id == "vaibhav25006@iiitd.ac.in"
+
+
+def test_check_progress_recovers_contact_options_missing_from_llm(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression: the progress prompt used to truncate the contact list, so
+    the LLM returned only the first two Vaibhav options even though the
+    resolver found Tripathi and others. The planner should recover all
+    resolve_attendee candidates from the step result before rendering a card.
+    """
+    provider = _ScriptedProvider(ProgressDecisionOutput(
+        next_action="needs_clarification",
+        reason="multiple contacts named Vaibhav",
+        clarification_question="Which Vaibhav would you like to email?",
+        clarification_options=[
+            ProgressClarificationOption(
+                id="vaibhav23572@iiitd.ac.in",
+                label="Vaibhav Kumar - vaibhav23572@iiitd.ac.in",
+            ),
+            ProgressClarificationOption(
+                id="vaibhav23573@iiitd.ac.in",
+                label="Vaibhav Sorot - vaibhav23573@iiitd.ac.in",
+            ),
+        ],
+    ))
+    monkeypatch.setattr(planner_graph_module, "_get_planner_provider", lambda: provider)
+
+    state = {
+        "prompt": "email vaibhav about langgraph",
+        "plan": [
+            PlanStep(step_id="s1", description="find Vaibhav", sub_prompt=""),
+            PlanStep(step_id="s2", description="send email", sub_prompt=""),
+        ],
+        "current_step_index": 1,
+        "step_results": [StepResult(
+            step_id="s1",
+            final_text=(
+                'I found several contacts for "Vaibhav." Please specify which one '
+                "you'd like to email: "
+                "1. Vaibhav Kumar - vaibhav23572@iiitd.ac.in "
+                "2. Vaibhav Sorot - vaibhav23573@iiitd.ac.in "
+                "3. Vaibhav Tripathi - vaibhav25006@iiitd.ac.in "
+                "4. Vaibhav Lakhera - vaibhav25049@iiitd.ac.in "
+                "5. Vaibhavi Bali - vaibhavi25188@iiitd.ac.in"
+            ),
+            tool_calls_summary=["resolve_attendee"],
+        )],
+        "ambiguities": [],
+    }
+    update = check_progress(state)  # type: ignore[arg-type]
+
+    options = update["ambiguities"][0].options
+    assert [option.id for option in options] == [
+        "vaibhav23572@iiitd.ac.in",
+        "vaibhav23573@iiitd.ac.in",
+        "vaibhav25006@iiitd.ac.in",
+        "vaibhav25049@iiitd.ac.in",
+        "vaibhavi25188@iiitd.ac.in",
+    ]
+    assert options[2].label == "Vaibhav Tripathi"
+
+
+def test_check_progress_prompt_keeps_full_contact_candidates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured = {}
+
+    class _CapturingProvider:
+        def generate_structured(self, *, schema, system_instruction, contents):
+            captured["text"] = contents[0].parts[0].text
+            return ProgressDecisionOutput(
+                next_action="continue",
+                reason="keep going",
+            )
+
+        def generate_content(self, **kwargs):
+            raise NotImplementedError
+
+    monkeypatch.setattr(planner_graph_module, "_get_planner_provider", lambda: _CapturingProvider())
+
+    prefix = "x" * 250
+    state = {
+        "prompt": "email vaibhav",
+        "plan": [
+            PlanStep(step_id="s1", description="find Vaibhav", sub_prompt=""),
+            PlanStep(step_id="s2", description="send email", sub_prompt=""),
+        ],
+        "current_step_index": 1,
+        "step_results": [StepResult(
+            step_id="s1",
+            final_text=(
+                f"{prefix} "
+                "1. Vaibhav Tripathi - vaibhav25006@iiitd.ac.in "
+                "2. Vaibhav Kumar - vaibhav23572@iiitd.ac.in"
+            ),
+            tool_calls_summary=["resolve_attendee"],
+        )],
+        "ambiguities": [],
+    }
+    check_progress(state)  # type: ignore[arg-type]
+
+    assert "vaibhav25006@iiitd.ac.in" in captured["text"]
 
 
 def test_check_progress_downgrades_needs_clarification_without_question() -> None:

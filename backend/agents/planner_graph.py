@@ -50,6 +50,7 @@ Graph topology (matches the v3 diagram):
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass, field
 from typing import Any, Literal, TypedDict
 
@@ -383,6 +384,15 @@ the planner can't reliably parse.
 # normally drive completion before this fires. If hit, the planner forces
 # synthesize with partial results.
 MAX_PLANNER_STEPS = 8
+PROGRESS_RESULT_MAX_CHARS = 2000
+_EMAIL_RE = r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}"
+_CONTACT_CANDIDATE_RE = re.compile(
+    r"(?:^|[\s\n])(?:\d{1,2}[.)]\s+|[-*]\s+)"
+    r"(?P<label>[^@\n<>]{1,120}?)"
+    r"(?:\s*[-\u2013\u2014]\s*|\s*<|\s*\()\s*"
+    rf"(?P<email>{_EMAIL_RE})",
+    re.IGNORECASE,
+)
 
 
 def _clarification_answers(state: PlannerState) -> list[dict[str, Any]]:
@@ -397,6 +407,88 @@ def _selected_clarification_ids(state: PlannerState) -> set[str]:
         for item in answer.get("selected_option_ids") or []:
             selected.add(str(item))
     return selected
+
+
+def _progress_result_excerpt(text: str) -> str:
+    text = str(text or "")
+    if len(text) <= PROGRESS_RESULT_MAX_CHARS:
+        return text
+    return text[:PROGRESS_RESULT_MAX_CHARS] + " ...[truncated]"
+
+
+def _clean_candidate_label(label: str) -> str:
+    return re.sub(r"\s+", " ", label).strip(" -:;,.()[]")
+
+
+def _recover_contact_options_from_step_results(
+    step_results: list[StepResult],
+) -> list[ProgressClarificationOption]:
+    """Recover all attendee candidates from resolve_attendee prose.
+
+    The progress LLM decides whether to ask a clarification, but the option
+    list should not depend on it copying a long contact list perfectly.
+    """
+    recovered: list[ProgressClarificationOption] = []
+    seen: set[str] = set()
+    for result in step_results:
+        summary = " ".join(str(item) for item in (result.tool_calls_summary or []))
+        text = str(result.final_text or "")
+        haystack = f"{summary} {text}".lower()
+        if "@" not in text:
+            continue
+        if "resolve_attendee" not in haystack and not any(
+            marker in haystack
+            for marker in (
+                "contacts for",
+                "contact for",
+                "multiple contacts",
+                "multiple matches",
+                "candidates for",
+            )
+        ):
+            continue
+
+        for match in _CONTACT_CANDIDATE_RE.finditer(text):
+            email = match.group("email").strip()
+            key = email.lower()
+            if not email or key in seen:
+                continue
+            label = _clean_candidate_label(match.group("label")) or email
+            recovered.append(
+                ProgressClarificationOption(
+                    id=email,
+                    label=label,
+                    secondary=email if label != email else "",
+                )
+            )
+            seen.add(key)
+    return recovered
+
+
+def _merge_progress_options(
+    primary: list[ProgressClarificationOption],
+    recovered: list[ProgressClarificationOption],
+) -> list[ProgressClarificationOption]:
+    merged: list[ProgressClarificationOption] = []
+    seen: set[str] = set()
+    for option in [*primary, *recovered]:
+        option_id = str(option.id or "").strip()
+        if not option_id:
+            continue
+        key = option_id.lower()
+        if key in seen:
+            continue
+        label = str(option.label or "").strip() or option_id
+        secondary = str(option.secondary or "").strip()
+        merged.append(
+            ProgressClarificationOption(
+                id=option_id,
+                label=label,
+                secondary=secondary,
+            )
+        )
+        seen.add(key)
+    return merged
 
 
 def _format_clarification_answers(state: PlannerState) -> str:
@@ -1050,7 +1142,7 @@ def check_progress(state: PlannerState) -> dict[str, Any]:
         for i, step in enumerate(plan_steps, start=1)
     )
     results_summary = "\n".join(
-        f"- {sr.step_id}: {(sr.final_text or '')[:200]}"
+        f"- {sr.step_id}: {_progress_result_excerpt(sr.final_text)}"
         for sr in step_results
     ) or "(none yet)"
     history_excerpt = _format_history_excerpt(state.get("conversation_history") or [])
@@ -1089,15 +1181,20 @@ def check_progress(state: PlannerState) -> dict[str, Any]:
     # via synthesize). PHASE-07 Fix B: addresses user report that
     # "which Vaibhav?" rendered as free-text instead of MCQ.
     if decision.next_action == "needs_clarification":
+        recovered_options = _recover_contact_options_from_step_results(step_results)
+        clarification_options = _merge_progress_options(
+            list(decision.clarification_options or []),
+            recovered_options,
+        )
         selected_ids = _selected_clarification_ids(state)
-        option_ids = {str(opt.id) for opt in decision.clarification_options}
+        option_ids = {str(opt.id) for opt in clarification_options}
         if selected_ids and option_ids and selected_ids.intersection(option_ids):
             update["_progress_decision"] = "continue"
             update["_progress_reason"] = (
                 "clarification already answered with one of the proposed option ids"
             )
             return update
-        if not decision.clarification_question or not decision.clarification_options:
+        if not decision.clarification_question or not clarification_options:
             # Provider returned an incomplete needs_clarification payload;
             # downgrade to synthesize so we don't end up in a clarify with
             # nothing to ask.
@@ -1116,7 +1213,7 @@ def check_progress(state: PlannerState) -> dict[str, Any]:
                 summary=decision.clarification_question,
                 options=[
                     AmbiguityOption(id=opt.id, label=opt.label, secondary=opt.secondary)
-                    for opt in decision.clarification_options
+                    for opt in clarification_options
                 ],
                 allow_free_text=True,
             )

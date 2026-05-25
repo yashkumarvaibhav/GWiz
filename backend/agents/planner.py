@@ -279,12 +279,31 @@ def _handle_interrupt(
     if kind == "clarify":
         clarification_id = str(raw.get("clarification_id") or "")
         question = str(raw.get("question") or "")
+        # Codex #7: stash the clarification payload (kind + options +
+        # free_text_allowed + validation rules) in planner_runs.metadata
+        # so the resume endpoint can validate the user's answer
+        # server-side against an allowlist of option_ids. Otherwise the
+        # endpoint trusts whatever the client posts.
+        clarification_metadata = {
+            "pending_clarification": {
+                "clarification_id": clarification_id,
+                "kind": raw.get("kind"),
+                "option_ids": [
+                    str(opt.get("id"))
+                    for opt in (raw.get("options") or [])
+                    if isinstance(opt, dict) and opt.get("id")
+                ],
+                "free_text_allowed": bool(raw.get("free_text_allowed", False)),
+                "validation": dict(raw.get("validation") or {}),
+            },
+        }
         try:
             update_status(
                 run_id=run_id,
                 next_status="interrupted_clarify",
                 pending_kind="clarify",
                 pending_clarification_id=clarification_id or None,
+                metadata=clarification_metadata,
             )
         except (ValueError, RuntimeError, LookupError) as exc:
             logger.warning("could not transition run %s to interrupted_clarify: %s", run_id, exc)

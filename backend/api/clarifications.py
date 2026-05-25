@@ -45,6 +45,83 @@ class ClarificationAnswer(BaseModel):
     free_text: str | None = None
 
 
+def _validate_clarification_answer(planner_run: dict, payload: "ClarificationAnswer") -> None:
+    """Codex #7: enforce the option-ID allowlist + kind-specific rules.
+
+    Reads the pending_clarification block we stashed into
+    planner_runs.metadata_json when the clarify node interrupted.
+    Raises HTTPException(400) on validation failure.
+
+    If metadata is missing (legacy runs from before this fix), we fall
+    back to permissive behavior — the legacy contract.
+    """
+    raw_meta = planner_run.get("metadata_json")
+    if not raw_meta:
+        return
+    try:
+        meta = json.loads(str(raw_meta))
+    except (json.JSONDecodeError, TypeError):
+        return
+    pending = (meta or {}).get("pending_clarification")
+    if not isinstance(pending, dict):
+        return
+    kind = str(pending.get("kind") or "")
+    allowlist = set(pending.get("option_ids") or [])
+    free_text_allowed = bool(pending.get("free_text_allowed", False))
+
+    submitted_ids = set(payload.selected_option_ids or [])
+    free_text = (payload.free_text or "").strip()
+
+    # Reject forged option IDs (the load-bearing safety check)
+    if allowlist and submitted_ids and not submitted_ids.issubset(allowlist):
+        forged = submitted_ids - allowlist
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Submitted option IDs not in allowlist: {sorted(forged)}",
+        )
+
+    # Kind-specific shape rules
+    if kind == "single_choice":
+        if submitted_ids:
+            if len(submitted_ids) != 1:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="single_choice requires exactly one selected_option_id.",
+                )
+        elif not (free_text_allowed and free_text):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="single_choice requires a selection or (if free_text_allowed) a free_text answer.",
+            )
+    elif kind == "multi_choice":
+        validation = pending.get("validation") or {}
+        min_sel = int(validation.get("min_selections", 1))
+        max_sel = validation.get("max_selections")
+        if len(submitted_ids) < min_sel:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"multi_choice requires at least {min_sel} selection(s); got {len(submitted_ids)}.",
+            )
+        if max_sel is not None and len(submitted_ids) > int(max_sel):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"multi_choice allows at most {max_sel} selection(s); got {len(submitted_ids)}.",
+            )
+    elif kind == "free_text":
+        if not free_text:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="free_text clarifications require a non-empty free_text answer.",
+            )
+    elif kind == "confirm_danger":
+        # Must explicitly select the 'confirm' option ID — no inferred consent
+        if "confirm" not in submitted_ids:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="confirm_danger requires explicit selection of the 'confirm' option.",
+            )
+
+
 class ClarificationResumeResponse(BaseModel):
     """Response shape after a clarification answer resumes the planner.
 
@@ -97,6 +174,12 @@ def submit_clarification_answer(
             status_code=status.HTTP_409_CONFLICT,
             detail="No matching pending clarification — it may have been abandoned or already answered.",
         )
+
+    # Codex #7: validate the answer against the server-side allowlist that
+    # was stashed in planner_runs.metadata when the clarify node interrupted.
+    # The endpoint must NOT trust client-supplied option_ids — if a
+    # malicious user posts forged ids, we reject with 400.
+    _validate_clarification_answer(target, payload)
 
     # 3. Resume the graph. resume_with_clarification_answer handles
     #    saver_lock + status transitions + downstream interrupts.

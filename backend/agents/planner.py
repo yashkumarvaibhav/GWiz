@@ -115,9 +115,16 @@ def process_turn(
     initial_state: PlannerState = {
         "state_schema_version": STATE_SCHEMA_VERSION,
         "user_id": user_id,
+        "user_email": user_email,
+        "granted_scopes": list(granted_scopes),
         "session_id": session_id,
         "user_message_id": user_message_id,
         "prompt": prompt,
+        # Codex #4 + Bug 1: prior conversation flows into PlannerState so
+        # decompose / plan / execute_step all see what "him" / "that" / etc.
+        # refer to. We dump to plain dicts so the saver can JSON-serialize
+        # the state (sqlite3.Row → dict).
+        "conversation_history": [dict(m) for m in conversation_history],
     }
     invoke_config = {
         "configurable": {"thread_id": thread_id},

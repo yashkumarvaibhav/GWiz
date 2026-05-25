@@ -295,6 +295,41 @@ PRINCIPLES:
 MAX_PLANNER_STEPS = 8
 
 
+def _format_history_excerpt(history: list[dict], *, max_turns: int = 6, max_chars: int = 4000) -> str:
+    """Format the last few transcript turns for inclusion in planner prompts.
+
+    Codex #4 / Bug 1: the planner nodes only saw the current turn's
+    `prompt`; multi-turn references ("him", "that one") lost their
+    antecedent. We now stitch in the last few turns so decompose +
+    plan + synthesize can resolve them.
+    """
+    if not history:
+        return ""
+    relevant = [
+        m for m in history
+        if str(m.get("role", "")) in ("user", "assistant")
+        and str(m.get("content", "")).strip()
+    ]
+    if not relevant:
+        return ""
+    tail = relevant[-max_turns:]
+    lines: list[str] = []
+    total_chars = 0
+    for m in tail:
+        role = str(m.get("role", ""))
+        content = str(m.get("content", "")).strip()
+        if not content:
+            continue
+        if len(content) > 800:
+            content = content[:800] + " ...[truncated]"
+        line = f"[{role}] {content}"
+        if total_chars + len(line) > max_chars:
+            break
+        lines.append(line)
+        total_chars += len(line)
+    return "\n".join(lines)
+
+
 # ---------------------------------------------------------------------------
 
 
@@ -356,9 +391,12 @@ class PlannerState(TypedDict, total=False):
 
     # Input (set by planner.process_turn before invoke)
     user_id: str
+    user_email: str          # Codex #4: required by calendar_agent + OAuth-aware sub-turns
+    granted_scopes: list[str] # Codex #4: required by sub-turns that check scope before acting
     session_id: str
     user_message_id: str
     prompt: str
+    conversation_history: list[dict]  # Codex #4 / Bug 1: prior turns so multi-turn context survives
 
     # Decompose output
     bypass_decision: BypassDecision | None
@@ -419,7 +457,17 @@ def decompose_classify(state: PlannerState) -> dict[str, Any]:
         }
 
     prompt = state.get("prompt", "")
-    contents = [types.Content(role="user", parts=[types.Part(text=prompt)])]
+    history_excerpt = _format_history_excerpt(state.get("conversation_history") or [])
+    if history_excerpt:
+        user_text = (
+            "RECENT CONVERSATION (for context — resolve pronouns like "
+            "'him'/'that'/'them' against these prior turns):\n"
+            f"{history_excerpt}\n\n"
+            f"CURRENT USER PROMPT:\n{prompt}"
+        )
+    else:
+        user_text = prompt
+    contents = [types.Content(role="user", parts=[types.Part(text=user_text)])]
 
     # Raises PlannerStructuredOutputError or ProviderUnavailableError on
     # failure; planner.process_turn catches both and falls back. We do NOT
@@ -541,7 +589,12 @@ def plan(state: PlannerState) -> dict[str, Any]:
         f"- [{item.intent_id}] {item.intent_type} (conf={item.confidence:.2f}): {item.description}"
         for item in (state.get("intent_inventory") or [])
     ) or "(no inventory)"
+    history_excerpt = _format_history_excerpt(state.get("conversation_history") or [])
+    history_block = (
+        f"RECENT CONVERSATION:\n{history_excerpt}\n\n" if history_excerpt else ""
+    )
     plan_user_text = (
+        f"{history_block}"
         f"USER PROMPT:\n{prompt}\n\n"
         f"INFERRED INTENTS:\n{intent_summary}\n\n"
         "Produce the ordered plan."
@@ -604,12 +657,18 @@ def execute_step(state: PlannerState) -> dict[str, Any]:
     parent_user_message_id = state["user_message_id"]
     planner_run_id = parent_user_message_id  # PHASE-07.15: run_id == user_message_id
 
+    # Codex #4 + Bug 1: thread the real user_email, granted_scopes, and
+    # conversation_history through to the sub-turn. Without these the
+    # downstream calendar/Gmail agent loses authenticated-user identity,
+    # scope checks, and transcript context — multi-turn references like
+    # "email him" (after the user picked "Vaibhav Tripathi" in the prior
+    # turn) silently lose the antecedent.
     turn_result = _run_existing_turn_path(
         user_id=user_id,
-        user_email="",  # planner sub-turns don't need this for tool dispatch
-        granted_scopes=[],  # ditto
+        user_email=state.get("user_email", ""),
+        granted_scopes=list(state.get("granted_scopes") or []),
         user_message=step.sub_prompt,
-        conversation_history=[],  # M3.4 keeps sub-turns context-light; M3.5 extends
+        conversation_history=list(state.get("conversation_history") or []),
         parent_user_message_id=parent_user_message_id,
     )
 

@@ -1182,9 +1182,10 @@ def check_progress(state: PlannerState) -> dict[str, Any]:
     # "which Vaibhav?" rendered as free-text instead of MCQ.
     if decision.next_action == "needs_clarification":
         recovered_options = _recover_contact_options_from_step_results(step_results)
-        clarification_options = _merge_progress_options(
-            list(decision.clarification_options or []),
-            recovered_options,
+        clarification_options = (
+            recovered_options
+            if recovered_options
+            else _merge_progress_options(list(decision.clarification_options or []), [])
         )
         selected_ids = _selected_clarification_ids(state)
         option_ids = {str(opt.id) for opt in clarification_options}

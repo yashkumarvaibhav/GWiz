@@ -246,6 +246,66 @@ def test_check_progress_recovers_contact_options_missing_from_llm(
     assert options[2].label == "Vaibhav Tripathi"
 
 
+def test_check_progress_replaces_partial_llm_contact_options(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression for a live checkpoint where the model copied
+    ``vaibhav25006@iiit`` into the card even though resolve_attendee returned
+    the complete address and one more Vaibhav candidate.
+    """
+    provider = _ScriptedProvider(ProgressDecisionOutput(
+        next_action="needs_clarification",
+        reason="multiple contacts named Vaibhav",
+        clarification_question="Which Vaibhav should I email?",
+        clarification_options=[
+            ProgressClarificationOption(
+                id="vaibhav23572@iiitd.ac.in",
+                label="Vaibhav Kumar - vaibhav23572@iiitd.ac.in",
+            ),
+            ProgressClarificationOption(
+                id="vaibhav23573@iiitd.ac.in",
+                label="Vaibhav Sorot - vaibhav23573@iiitd.ac.in",
+            ),
+            ProgressClarificationOption(
+                id="vaibhav25006@iiit",
+                label="Vaibhav Tripathi - vaibhav25006@iiit",
+            ),
+        ],
+    ))
+    monkeypatch.setattr(planner_graph_module, "_get_planner_provider", lambda: provider)
+
+    update = check_progress({  # type: ignore[arg-type]
+        "prompt": "email vaibhav",
+        "plan": [
+            PlanStep(step_id="s1", description="find Vaibhav", sub_prompt=""),
+            PlanStep(step_id="s2", description="send email", sub_prompt=""),
+        ],
+        "current_step_index": 1,
+        "step_results": [StepResult(
+            step_id="s1",
+            final_text=(
+                'I found multiple contacts for "Vaibhav." Here are the available choices: '
+                "1. Vaibhav Kumar - vaibhav23572@iiitd.ac.in "
+                "2. Vaibhav Sorot - vaibhav23573@iiitd.ac.in "
+                "3. Vaibhav Tripathi - vaibhav25006@iiitd.ac.in "
+                "4. Vaibhav Lakhera - vaibhav25049@iiitd.ac.in "
+                "Please let me know which one you'd like to email."
+            ),
+            tool_calls_summary=["resolve_attendee"],
+        )],
+        "ambiguities": [],
+    })
+
+    options = update["ambiguities"][0].options
+    assert [option.id for option in options] == [
+        "vaibhav23572@iiitd.ac.in",
+        "vaibhav23573@iiitd.ac.in",
+        "vaibhav25006@iiitd.ac.in",
+        "vaibhav25049@iiitd.ac.in",
+    ]
+    assert all(option.id != "vaibhav25006@iiit" for option in options)
+
+
 def test_check_progress_prompt_keeps_full_contact_candidates(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

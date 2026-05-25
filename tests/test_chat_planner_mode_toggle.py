@@ -22,6 +22,7 @@ from __future__ import annotations
 import tempfile
 import threading
 import time
+import json
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -34,7 +35,12 @@ from backend.agents.saver import setup_saver
 from backend.chat_engine import TurnResult
 from backend.config.config import get_settings
 from backend.persistence.db import connect, initialize_database
-from backend.persistence.planner_runs import get_planner_run, list_runs_for_session
+from backend.persistence.planner_runs import (
+    create_planner_run,
+    get_planner_run,
+    list_runs_for_session,
+    update_status,
+)
 
 
 @pytest.fixture
@@ -113,6 +119,41 @@ def _stub_simple_loop(monkeypatch: pytest.MonkeyPatch, content: str = "stubbed")
     return call_log
 
 
+def _seed_pending_clarification(
+    *,
+    session_id: str,
+    user_id: str,
+    run_id: str,
+    clarification_id: str,
+    pending_metadata: dict,
+) -> None:
+    conn = connect()
+    try:
+        now = datetime.now(UTC).isoformat()
+        conn.execute(
+            "INSERT INTO messages (id, chat_session_id, role, content, ts) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (run_id, session_id, "user", "original ambiguous request", now),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    create_planner_run(
+        run_id=run_id,
+        user_id=user_id,
+        chat_session_id=session_id,
+        user_message_id=run_id,
+    )
+    update_status(
+        run_id=run_id,
+        next_status="interrupted_clarify",
+        pending_kind="clarify",
+        pending_clarification_id=clarification_id,
+        metadata={"pending_clarification": pending_metadata},
+    )
+
+
 # ---------------------------------------------------------------------------
 # Default-off: planner not invoked
 # ---------------------------------------------------------------------------
@@ -188,6 +229,105 @@ def test_planner_mode_on_thread_id_format(
     run = get_planner_run(user_msg_id)
     assert run is not None
     assert run["thread_id"] == f"{session_id}:{user_msg_id}"
+
+
+def test_chat_input_resume_validates_and_persists_clarification_answer(
+    authed_session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Typing into the main chat box can answer a free-text clarification,
+    but it must use the same server-side validation and transcript metadata
+    as the dedicated clarification endpoint."""
+    client, user_id, session_id = authed_session
+    settings = get_settings()
+    monkeypatch.setattr(settings, "chat_planner_mode", "on", raising=True)
+    _seed_pending_clarification(
+        session_id=session_id,
+        user_id=user_id,
+        run_id="msg_pending_free",
+        clarification_id="clar_free",
+        pending_metadata={
+            "clarification_id": "clar_free",
+            "kind": "free_text",
+            "option_ids": [],
+            "free_text_allowed": True,
+            "validation": {},
+        },
+    )
+
+    captured: dict = {}
+
+    def fake_resume(**kwargs):
+        captured.update(kwargs)
+        return TurnResult(assistant_content="resumed via chat answer", tool_calls=[])
+
+    monkeypatch.setattr(planner_module, "resume_with_clarification_answer", fake_resume)
+    monkeypatch.setattr(
+        planner_module,
+        "process_turn",
+        lambda **kwargs: pytest.fail("fresh planner turn should not run for a valid answer"),
+    )
+
+    response = client.post(
+        f"/sessions/{session_id}/messages",
+        json={"text": "Vaibhav Tripathi"},
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["assistant_message"]["content"] == "resumed via chat answer"
+    assert captured["planner_run_id"] == "msg_pending_free"
+    assert captured["answer"]["free_text"] == "Vaibhav Tripathi"
+
+    metadata = json.loads(body["user_message"]["metadata_json"])
+    assert metadata["_clarification_answer_for"] == "clar_free"
+    assert metadata["free_text"] == "Vaibhav Tripathi"
+
+
+def test_chat_input_does_not_bypass_option_only_clarification_validation(
+    authed_session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """If chat text is not a valid answer for the pending clarification,
+    it must be handled as a fresh turn instead of bypassing the option
+    allowlist/danger rules."""
+    client, user_id, session_id = authed_session
+    settings = get_settings()
+    monkeypatch.setattr(settings, "chat_planner_mode", "on", raising=True)
+    _seed_pending_clarification(
+        session_id=session_id,
+        user_id=user_id,
+        run_id="msg_pending_choice",
+        clarification_id="clar_choice",
+        pending_metadata={
+            "clarification_id": "clar_choice",
+            "kind": "single_choice",
+            "option_ids": ["known-option"],
+            "free_text_allowed": False,
+            "validation": {},
+        },
+    )
+
+    monkeypatch.setattr(
+        planner_module,
+        "resume_with_clarification_answer",
+        lambda **kwargs: pytest.fail("invalid chat text must not resume the pending clarification"),
+    )
+
+    captured: dict = {}
+
+    def fake_process_turn(**kwargs):
+        captured.update(kwargs)
+        return TurnResult(assistant_content="fresh turn", tool_calls=[])
+
+    monkeypatch.setattr(planner_module, "process_turn", fake_process_turn)
+
+    response = client.post(
+        f"/sessions/{session_id}/messages",
+        json={"text": "some unlisted answer"},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["assistant_message"]["content"] == "fresh turn"
+    assert captured["prompt"] == "some unlisted answer"
 
 
 # ---------------------------------------------------------------------------

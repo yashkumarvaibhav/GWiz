@@ -206,30 +206,8 @@ def post_message(
         tags=span_tags,
     ) as _span:
         view_context_json = payload.view_context.model_dump_json(exclude_none=True) if payload.view_context else None
-        user_message = append_message(
-            chat_session_id=session_id,
-            role="user",
-            content=payload.text,
-            view_context_json=view_context_json,
-        )
-        conversation_history = list_messages(session_id)
-
-        current_title = str(row["title"] or "").strip()
-        if (not current_title or current_title.lower() == "new conversation") and sum(
-            1 for message_row in conversation_history if str(message_row["role"]) == "user"
-        ) == 1:
-            updated_row = update_chat_session_title(current_user.id, session_id, _derive_session_title(payload.text))
-            if updated_row is not None:
-                row = updated_row
-
+        pending_clarify = None
         if planner_mode == "on":
-            # Fix-loop: if there's a pending interrupted_clarify run for
-            # this session, treat the user's chat input as the free_text
-            # answer to that clarification (instead of abandoning the
-            # run and starting a fresh planner turn). Without this, when
-            # the user types in chat instead of clicking the card, every
-            # reply re-decomposes the same prompt and asks the question
-            # again — the loop from manual testing.
             from backend.persistence.planner_runs import list_pending_runs
             pending_clarify = next(
                 (
@@ -240,12 +218,42 @@ def post_message(
                 ),
                 None,
             )
-            if pending_clarify is not None:
+
+        routed_as_clarification_answer = False
+        if pending_clarify is not None:
+            from fastapi import HTTPException as _FastAPIHTTPException
+
+            from backend.api.clarifications import (
+                ClarificationAnswer,
+                _validate_clarification_answer,
+            )
+
+            answer_payload = ClarificationAnswer(
+                selected_option_ids=[],
+                free_text=payload.text,
+            )
+            try:
+                _validate_clarification_answer(pending_clarify, answer_payload)
+            except _FastAPIHTTPException:
+                # The main chat box is allowed to supersede a clarification,
+                # but it must not bypass option/danger validation. If the
+                # text cannot be a valid answer, treat it as a fresh user
+                # turn; process_turn will abandon the stale clarification.
+                pending_clarify = None
+            else:
                 from backend.agents.planner import resume_with_clarification_answer
-                # Persist user message as before (already done above), then
-                # resume the planner with the chat text as a free_text answer.
-                # Tag the message metadata so the transcript shows what it
-                # was answering.
+
+                user_message = append_message(
+                    chat_session_id=session_id,
+                    role="user",
+                    content=payload.text,
+                    view_context_json=view_context_json,
+                    metadata_json=json.dumps({
+                        "_clarification_answer_for": pending_clarify["pending_clarification_id"],
+                        "selected_option_ids": [],
+                        "free_text": payload.text,
+                    }, ensure_ascii=False),
+                )
                 turn_result = resume_with_clarification_answer(
                     planner_run_id=pending_clarify["id"],
                     answer={
@@ -254,9 +262,27 @@ def post_message(
                         "free_text": payload.text,
                     },
                 )
-                # Skip the regular planner-process_turn / simple-loop branch.
+                routed_as_clarification_answer = True
                 _span.metadata["routed_as_clarification_answer"] = True
-            else:
+
+        if not routed_as_clarification_answer:
+            user_message = append_message(
+                chat_session_id=session_id,
+                role="user",
+                content=payload.text,
+                view_context_json=view_context_json,
+            )
+            conversation_history = list_messages(session_id)
+
+            current_title = str(row["title"] or "").strip()
+            if (not current_title or current_title.lower() == "new conversation") and sum(
+                1 for message_row in conversation_history if str(message_row["role"]) == "user"
+            ) == 1:
+                updated_row = update_chat_session_title(current_user.id, session_id, _derive_session_title(payload.text))
+                if updated_row is not None:
+                    row = updated_row
+
+            if planner_mode == "on":
                 # Lazy import — planner module reaches into the LangGraph
                 # SqliteSaver, which is set up at app lifespan start. Avoids
                 # import-cycle risk and keeps the simple-loop path
@@ -271,14 +297,14 @@ def post_message(
                     prompt=payload.text,
                     conversation_history=[dict(m) for m in conversation_history],
                 )
-        else:
-            turn_result = handle_chat_turn(
-                user_id=current_user.id,
-                user_email=current_user.email,
-                granted_scopes=current_user.scopes,
-                user_message=payload.text,
-                conversation_history=conversation_history,
-            )
+            else:
+                turn_result = handle_chat_turn(
+                    user_id=current_user.id,
+                    user_email=current_user.email,
+                    granted_scopes=current_user.scopes,
+                    user_message=payload.text,
+                    conversation_history=conversation_history,
+                )
         assistant_metadata_json = (
             json.dumps(turn_result.metadata, ensure_ascii=False)
             if turn_result.metadata

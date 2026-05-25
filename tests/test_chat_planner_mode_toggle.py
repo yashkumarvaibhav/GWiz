@@ -122,7 +122,10 @@ def test_default_mode_uses_simple_loop_not_planner(
     authed_session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     client, user_id, session_id = authed_session
-    # default chat_planner_mode is "off"
+    # Force off — the test should not depend on what the developer's
+    # local .env happens to have CHAT_PLANNER_MODE set to.
+    settings = get_settings()
+    monkeypatch.setattr(settings, "chat_planner_mode", "off", raising=True)
     call_log = _stub_simple_loop(monkeypatch, content="simple-loop-was-here")
 
     response = client.post(

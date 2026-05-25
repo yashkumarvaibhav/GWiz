@@ -258,7 +258,18 @@ def post_message(
         )
         pending_confirmation = None
 
-        if turn_result.pending_confirmation is not None:
+        # Phase 7 fix (Codex #1): planner-originated confirmations are
+        # already persisted by execute_step's idempotent helper. Surface
+        # the existing row to the UI so the confirmation drawer opens
+        # without a manual refetch. The _planner_pending_confirmation_id
+        # metadata flag distinguishes from simple-loop confirmations.
+        planner_pending_id = (turn_result.metadata or {}).get("_planner_pending_confirmation_id")
+        if planner_pending_id:
+            from backend.persistence.db import get_confirmation as _get_confirmation
+            existing_row = _get_confirmation(current_user.id, str(planner_pending_id))
+            if existing_row is not None:
+                pending_confirmation = _serialize_confirmation(existing_row)
+        elif turn_result.pending_confirmation is not None:
             pending_confirmation_row = create_confirmation(
                 chat_session_id=session_id,
                 user_id=current_user.id,

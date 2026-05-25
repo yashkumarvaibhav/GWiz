@@ -385,6 +385,63 @@ the planner can't reliably parse.
 MAX_PLANNER_STEPS = 8
 
 
+def _clarification_answers(state: PlannerState) -> list[dict[str, Any]]:
+    scratchpad = state.get("scratchpad") or {}
+    answers = scratchpad.get("clarification_answers") or []
+    return [answer for answer in answers if isinstance(answer, dict)]
+
+
+def _selected_clarification_ids(state: PlannerState) -> set[str]:
+    selected: set[str] = set()
+    for answer in _clarification_answers(state):
+        for item in answer.get("selected_option_ids") or []:
+            selected.add(str(item))
+    return selected
+
+
+def _format_clarification_answers(state: PlannerState) -> str:
+    """Render answered clarification cards for planner prompts.
+
+    The text is intentionally direct and repetitive because this block is
+    load-bearing: downstream planning and execution must not ask the user
+    to pick the same person/event/file again.
+    """
+    lines: list[str] = []
+    for index, answer in enumerate(_clarification_answers(state), start=1):
+        question = str(answer.get("question") or "").strip()
+        answer_text = str(answer.get("answer") or "").strip()
+        selected_options = answer.get("selected_options") or []
+        option_labels: list[str] = []
+        if isinstance(selected_options, list):
+            for option in selected_options:
+                if not isinstance(option, dict):
+                    continue
+                label = str(option.get("label") or "").strip()
+                option_id = str(option.get("id") or "").strip()
+                secondary = str(option.get("secondary") or "").strip()
+                if label and option_id and option_id != label:
+                    rendered = f"{label} <{option_id}>"
+                else:
+                    rendered = label or option_id
+                if secondary and secondary not in rendered:
+                    rendered = f"{rendered} ({secondary})"
+                if rendered:
+                    option_labels.append(rendered)
+        if option_labels:
+            answer_text = ", ".join(option_labels)
+        elif not answer_text:
+            selected_ids = [str(item) for item in (answer.get("selected_option_ids") or [])]
+            answer_text = ", ".join(selected_ids)
+        if not answer_text:
+            continue
+        prefix = f"{index}. "
+        if question:
+            lines.append(f"{prefix}Question: {question}\n   User selected: {answer_text}")
+        else:
+            lines.append(f"{prefix}User selected: {answer_text}")
+    return "\n".join(lines)
+
+
 def _format_history_excerpt(history: list[dict], *, max_turns: int = 6, max_chars: int = 4000) -> str:
     """Format the last few transcript turns for inclusion in planner prompts.
 
@@ -695,18 +752,45 @@ def clarify(state: PlannerState) -> dict[str, Any]:
     # plan/decompose will see it. The ambiguity is consumed; pop it from
     # the list.
     remaining = ambiguities[1:]
+    selected_ids: list[str] = []
+    selected_options: list[dict[str, str]] = []
     answer_text = ""
     if isinstance(answer, dict):
         answer_text = str(answer.get("free_text") or "").strip()
-        if not answer_text:
-            selected = answer.get("selected_option_ids") or []
-            if isinstance(selected, list) and selected:
-                answer_text = ", ".join(str(s) for s in selected)
+        selected = answer.get("selected_option_ids") or []
+        if isinstance(selected, list):
+            selected_ids = [str(s) for s in selected if str(s)]
+
+    option_by_id = {str(opt.id): opt for opt in (first.options or [])}
+    for selected_id in selected_ids:
+        option = option_by_id.get(selected_id)
+        if option is None:
+            continue
+        selected_options.append({
+            "id": selected_id,
+            "label": option.label,
+            "secondary": option.secondary,
+        })
+
+    if not answer_text:
+        if selected_options:
+            rendered: list[str] = []
+            for option in selected_options:
+                label = option.get("label") or option.get("id") or ""
+                option_id = option.get("id") or ""
+                rendered.append(f"{label} <{option_id}>" if option_id and option_id != label else label)
+            answer_text = ", ".join(item for item in rendered if item)
+        elif selected_ids:
+            answer_text = ", ".join(selected_ids)
+
     scratchpad = dict(state.get("scratchpad") or {})
     scratchpad.setdefault("clarification_answers", []).append({
         "clarification_id": clarification_id,
         "question": first.summary,
         "answer": answer_text,
+        "selected_option_ids": selected_ids,
+        "selected_options": selected_options,
+        "free_text": str(answer.get("free_text") or "").strip() if isinstance(answer, dict) else "",
     })
     return {
         "ambiguities": remaining,
@@ -727,7 +811,12 @@ def plan(state: PlannerState) -> dict[str, Any]:
         # No provider — should not happen because decompose would have set
         # bypass=True. But guard anyway: empty plan signals check_progress
         # to synthesize immediately with whatever (nothing) is there.
-        return {"plan": [], "current_step_index": 0, "step_results": [], "scratchpad": {}}
+        return {
+            "plan": [],
+            "current_step_index": 0,
+            "step_results": [],
+            "scratchpad": dict(state.get("scratchpad") or {}),
+        }
 
     prompt = state.get("prompt", "")
     intent_summary = "\n".join(
@@ -738,10 +827,18 @@ def plan(state: PlannerState) -> dict[str, Any]:
     history_block = (
         f"RECENT CONVERSATION:\n{history_excerpt}\n\n" if history_excerpt else ""
     )
+    clarification_block = _format_clarification_answers(state)
+    clarification_text = (
+        "USER CLARIFICATION ANSWERS ALREADY PROVIDED "
+        "(do not ask these again; use them in every relevant step):\n"
+        f"{clarification_block}\n\n"
+        if clarification_block else ""
+    )
     plan_user_text = (
         f"{history_block}"
         f"USER PROMPT:\n{prompt}\n\n"
         f"INFERRED INTENTS:\n{intent_summary}\n\n"
+        f"{clarification_text}"
         "Produce the ordered plan."
     )
     contents = [types.Content(role="user", parts=[types.Part(text=plan_user_text)])]
@@ -763,7 +860,7 @@ def plan(state: PlannerState) -> dict[str, Any]:
         "plan": plan_steps,
         "current_step_index": 0,
         "step_results": [],
-        "scratchpad": {},
+        "scratchpad": dict(state.get("scratchpad") or {}),
     }
 
 
@@ -808,11 +905,20 @@ def execute_step(state: PlannerState) -> dict[str, Any]:
     # scope checks, and transcript context — multi-turn references like
     # "email him" (after the user picked "Vaibhav Tripathi" in the prior
     # turn) silently lose the antecedent.
+    sub_prompt = step.sub_prompt
+    clarification_block = _format_clarification_answers(state)
+    if clarification_block:
+        sub_prompt = (
+            f"{sub_prompt}\n\n"
+            "Use these user clarification answers. Do not ask for them again:\n"
+            f"{clarification_block}"
+        )
+
     turn_result = _run_existing_turn_path(
         user_id=user_id,
         user_email=state.get("user_email", ""),
         granted_scopes=list(state.get("granted_scopes") or []),
-        user_message=step.sub_prompt,
+        user_message=sub_prompt,
         conversation_history=list(state.get("conversation_history") or []),
         parent_user_message_id=parent_user_message_id,
     )
@@ -952,9 +1058,17 @@ def check_progress(state: PlannerState) -> dict[str, Any]:
         f"RECENT CONVERSATION (look for prior assistant questions the user "
         f"already answered):\n{history_excerpt}\n\n" if history_excerpt else ""
     )
+    clarification_block = _format_clarification_answers(state)
+    clarification_text = (
+        "USER CLARIFICATION ANSWERS ALREADY PROVIDED "
+        "(do not ask these again):\n"
+        f"{clarification_block}\n\n"
+        if clarification_block else ""
+    )
     user_text = (
         f"{history_block}"
         f"CURRENT USER PROMPT:\n{prompt}\n\n"
+        f"{clarification_text}"
         f"PLAN:\n{steps_summary}\n\n"
         f"RESULTS SO FAR ({len(step_results)}/{len(plan_steps)} steps done):\n{results_summary}\n\n"
         "Decide next action."
@@ -975,6 +1089,14 @@ def check_progress(state: PlannerState) -> dict[str, Any]:
     # via synthesize). PHASE-07 Fix B: addresses user report that
     # "which Vaibhav?" rendered as free-text instead of MCQ.
     if decision.next_action == "needs_clarification":
+        selected_ids = _selected_clarification_ids(state)
+        option_ids = {str(opt.id) for opt in decision.clarification_options}
+        if selected_ids and option_ids and selected_ids.intersection(option_ids):
+            update["_progress_decision"] = "continue"
+            update["_progress_reason"] = (
+                "clarification already answered with one of the proposed option ids"
+            )
+            return update
         if not decision.clarification_question or not decision.clarification_options:
             # Provider returned an incomplete needs_clarification payload;
             # downgrade to synthesize so we don't end up in a clarify with

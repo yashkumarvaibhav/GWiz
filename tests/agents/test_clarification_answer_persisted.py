@@ -196,6 +196,39 @@ def test_clarification_answer_format_combines_option_and_text(
     ) == "(no answer)"
 
 
+def test_clarification_answer_format_uses_option_labels(
+    temp_db_and_saver,
+) -> None:
+    """Card selections should show the human label in the transcript,
+    not only the opaque option id/email."""
+    from backend.api.clarifications import (
+        ClarificationAnswer,
+        _format_answer_for_transcript,
+    )
+
+    run = {
+        "metadata_json": json.dumps({
+            "pending_clarification": {
+                "options": [
+                    {
+                        "id": "vaibhav25006@iiitd.ac.in",
+                        "label": "Vaibhav Tripathi",
+                        "secondary": "vaibhav25006@iiitd.ac.in",
+                    }
+                ]
+            }
+        })
+    }
+
+    assert _format_answer_for_transcript(
+        ClarificationAnswer(
+            selected_option_ids=["vaibhav25006@iiitd.ac.in"],
+            free_text=None,
+        ),
+        run,
+    ) == "Vaibhav Tripathi (vaibhav25006@iiitd.ac.in)"
+
+
 # ---------------------------------------------------------------------------
 # Codex #8: planner-originated confirmation message dedupe
 # ---------------------------------------------------------------------------

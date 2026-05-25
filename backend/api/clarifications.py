@@ -122,6 +122,18 @@ def _validate_clarification_answer(planner_run: dict, payload: "ClarificationAns
             )
 
 
+def _pending_clarification_metadata(planner_run: dict) -> dict[str, Any]:
+    raw_meta = planner_run.get("metadata_json")
+    if not raw_meta:
+        return {}
+    try:
+        meta = json.loads(str(raw_meta))
+    except (json.JSONDecodeError, TypeError):
+        return {}
+    pending = (meta or {}).get("pending_clarification")
+    return pending if isinstance(pending, dict) else {}
+
+
 class ClarificationResumeResponse(BaseModel):
     """Response shape after a clarification answer resumes the planner.
 
@@ -136,12 +148,29 @@ class ClarificationResumeResponse(BaseModel):
     tool_calls: list[ToolCallRecord]
 
 
-def _format_answer_for_transcript(answer: "ClarificationAnswer") -> str:
+def _format_answer_for_transcript(
+    answer: "ClarificationAnswer",
+    planner_run: dict | None = None,
+) -> str:
     """Turn the typed answer payload into a short text line suitable for
     a user message in the chat transcript."""
     parts: list[str] = []
     if answer.selected_option_ids:
-        parts.append(", ".join(str(s) for s in answer.selected_option_ids))
+        option_labels: dict[str, str] = {}
+        if planner_run is not None:
+            pending = _pending_clarification_metadata(planner_run)
+            for option in pending.get("options") or []:
+                if not isinstance(option, dict):
+                    continue
+                option_id = str(option.get("id") or "")
+                label = str(option.get("label") or option_id)
+                secondary = str(option.get("secondary") or "")
+                rendered = label
+                if secondary and secondary not in rendered:
+                    rendered = f"{rendered} ({secondary})"
+                if option_id:
+                    option_labels[option_id] = rendered
+        parts.append(", ".join(option_labels.get(str(s), str(s)) for s in answer.selected_option_ids))
     free_text = (answer.free_text or "").strip()
     if free_text:
         parts.append(free_text)
@@ -200,7 +229,7 @@ def submit_clarification_answer(
     # persistence ("answer is a sub-event of the original turn"), so
     # the ClarificationCard's UI disappeared after submit and the user
     # had no record in the chat of what they picked.
-    answer_text = _format_answer_for_transcript(payload)
+    answer_text = _format_answer_for_transcript(payload, target)
     user_answer_message = append_message(
         chat_session_id=session_id,
         role="user",

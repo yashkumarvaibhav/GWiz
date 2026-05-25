@@ -17,6 +17,7 @@ Phase 7 M2.3. Verifies:
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import tempfile
 from datetime import UTC, datetime
@@ -233,11 +234,17 @@ def test_graph_interrupt_converted_to_turn_result_for_clarify(
 
     graph = planner_module._get_graph()
     clarify_payload = {
-        "kind": "free_text",
+        "kind": "single_choice",
         "clarification_id": "clar_abc",
         "question": "Which Priya do you mean?",
         "free_text_allowed": True,
-        "options": [],
+        "options": [
+            {
+                "id": "priya@example.com",
+                "label": "Priya Example",
+                "secondary": "priya@example.com",
+            }
+        ],
     }
     def raise_interrupt(*a, **kw):
         raise GraphInterrupt([{"value": clarify_payload, "resumable": True}])
@@ -260,6 +267,12 @@ def test_graph_interrupt_converted_to_turn_result_for_clarify(
     assert run is not None
     assert run["status"] == "interrupted_clarify"
     assert run["pending_clarification_id"] == "clar_abc"
+    stored_meta = json.loads(run["metadata_json"])
+    assert stored_meta["pending_clarification"]["options"] == [{
+        "id": "priya@example.com",
+        "label": "Priya Example",
+        "secondary": "priya@example.com",
+    }]
 
 
 # ---------------------------------------------------------------------------

@@ -16,12 +16,17 @@ import backend.agents.planner_graph as planner_graph_module
 from backend.agents.planner_graph import (
     Ambiguity,
     AmbiguityOption,
+    PlanOutput,
     PlanStep,
+    PlanStepOutput,
     ProgressClarificationOption,
     ProgressDecisionOutput,
+    _format_clarification_answers,
     _progress_route,
     check_progress,
     clarify,
+    execute_step,
+    plan,
 )
 
 
@@ -220,6 +225,180 @@ def test_progress_route_continue_unchanged() -> None:
     assert _progress_route({"_progress_decision": "replan"}) == "plan"  # type: ignore[arg-type]
     assert _progress_route({"_progress_decision": "synthesize"}) == "synthesize"  # type: ignore[arg-type]
     assert _progress_route({}) == "synthesize"  # safe default unchanged  # type: ignore[arg-type]
+
+
+def test_clarify_resume_records_selected_option_label(monkeypatch: pytest.MonkeyPatch) -> None:
+    """After the user clicks an option, scratchpad should preserve both
+    the id and the human label so planning/execution can use the answer
+    and the transcript can show what the user selected."""
+    import langgraph.types
+
+    monkeypatch.setattr(langgraph.types, "interrupt", lambda payload: {
+        "selected_option_ids": ["vaibhav25006@iiitd.ac.in"],
+        "free_text": None,
+    })
+    result = clarify({  # type: ignore[arg-type]
+        "user_message_id": "msg_v",
+        "scratchpad": {},
+        "ambiguities": [Ambiguity(
+            ambiguity_id="a_progress_1",
+            summary="Which Vaibhav do you mean?",
+            options=[
+                AmbiguityOption(
+                    id="vaibhav25006@iiitd.ac.in",
+                    label="Vaibhav Tripathi",
+                    secondary="vaibhav25006@iiitd.ac.in",
+                ),
+                AmbiguityOption(
+                    id="vaibhav23572@iiitd.ac.in",
+                    label="Vaibhav Kumar",
+                    secondary="vaibhav23572@iiitd.ac.in",
+                ),
+            ],
+        )],
+    })
+
+    answers = result["scratchpad"]["clarification_answers"]
+    assert answers[0]["selected_option_ids"] == ["vaibhav25006@iiitd.ac.in"]
+    assert answers[0]["selected_options"] == [{
+        "id": "vaibhav25006@iiitd.ac.in",
+        "label": "Vaibhav Tripathi",
+        "secondary": "vaibhav25006@iiitd.ac.in",
+    }]
+    rendered = _format_clarification_answers({"scratchpad": result["scratchpad"]})  # type: ignore[arg-type]
+    assert "Vaibhav Tripathi <vaibhav25006@iiitd.ac.in>" in rendered
+
+
+def test_plan_prompt_includes_prior_clarification_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured = {}
+
+    class _PlanProvider:
+        def generate_structured(self, *, schema, system_instruction, contents):
+            captured["contents"] = contents
+            return PlanOutput(steps=[
+                PlanStepOutput(
+                    step_id="s1",
+                    description="send email",
+                    sub_prompt="email Vaibhav Tripathi <vaibhav25006@iiitd.ac.in>",
+                )
+            ])
+
+        def generate_content(self, **kwargs):
+            raise NotImplementedError
+
+    monkeypatch.setattr(planner_graph_module, "_get_planner_provider", lambda: _PlanProvider())
+    scratchpad = {
+        "clarification_answers": [{
+            "clarification_id": "clar_v",
+            "question": "Which Vaibhav do you mean?",
+            "answer": "Vaibhav Tripathi <vaibhav25006@iiitd.ac.in>",
+            "selected_option_ids": ["vaibhav25006@iiitd.ac.in"],
+            "selected_options": [{
+                "id": "vaibhav25006@iiitd.ac.in",
+                "label": "Vaibhav Tripathi",
+                "secondary": "vaibhav25006@iiitd.ac.in",
+            }],
+        }]
+    }
+    result = plan({  # type: ignore[arg-type]
+        "prompt": "email vaibhav about LangGraph",
+        "intent_inventory": [],
+        "conversation_history": [],
+        "scratchpad": scratchpad,
+    })
+
+    prompt_text = captured["contents"][0].parts[0].text
+    assert "USER CLARIFICATION ANSWERS ALREADY PROVIDED" in prompt_text
+    assert "Vaibhav Tripathi <vaibhav25006@iiitd.ac.in>" in prompt_text
+    assert result["scratchpad"] == scratchpad
+
+
+def test_check_progress_does_not_reask_already_selected_option(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    provider = _ScriptedProvider(ProgressDecisionOutput(
+        next_action="needs_clarification",
+        reason="found the same contacts again",
+        clarification_question="Which Vaibhav do you mean?",
+        clarification_options=[
+            ProgressClarificationOption(
+                id="vaibhav25006@iiitd.ac.in",
+                label="Vaibhav Tripathi",
+                secondary="vaibhav25006@iiitd.ac.in",
+            ),
+            ProgressClarificationOption(
+                id="vaibhav23572@iiitd.ac.in",
+                label="Vaibhav Kumar",
+            ),
+        ],
+    ))
+    monkeypatch.setattr(planner_graph_module, "_get_planner_provider", lambda: provider)
+
+    update = check_progress({  # type: ignore[arg-type]
+        "prompt": "email vaibhav",
+        "plan": [
+            PlanStep(step_id="s1", description="resolve Vaibhav", sub_prompt="find Vaibhav"),
+            PlanStep(step_id="s2", description="send email", sub_prompt="send email"),
+        ],
+        "current_step_index": 1,
+        "step_results": [],
+        "ambiguities": [],
+        "scratchpad": {
+            "clarification_answers": [{
+                "selected_option_ids": ["vaibhav25006@iiitd.ac.in"],
+                "selected_options": [{
+                    "id": "vaibhav25006@iiitd.ac.in",
+                    "label": "Vaibhav Tripathi",
+                    "secondary": "vaibhav25006@iiitd.ac.in",
+                }],
+            }]
+        },
+    })
+    assert update["_progress_decision"] == "continue"
+    assert "ambiguities" not in update
+
+
+def test_execute_step_passes_clarification_answer_to_subturn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import backend.chat_engine as chat_engine_module
+    from backend.chat_engine import TurnResult
+
+    captured = {}
+
+    def fake_subturn(**kwargs):
+        captured.update(kwargs)
+        return TurnResult(assistant_content="ok", tool_calls=[])
+
+    monkeypatch.setattr(chat_engine_module, "_run_existing_turn_path", fake_subturn)
+    execute_step({  # type: ignore[arg-type]
+        "user_id": "u",
+        "user_email": "u@example.com",
+        "granted_scopes": [],
+        "session_id": "s",
+        "user_message_id": "m",
+        "plan": [PlanStep(
+            step_id="s1",
+            description="send email",
+            sub_prompt="email Vaibhav about LangGraph",
+        )],
+        "current_step_index": 0,
+        "conversation_history": [],
+        "scratchpad": {
+            "clarification_answers": [{
+                "question": "Which Vaibhav do you mean?",
+                "selected_option_ids": ["vaibhav25006@iiitd.ac.in"],
+                "selected_options": [{
+                    "id": "vaibhav25006@iiitd.ac.in",
+                    "label": "Vaibhav Tripathi",
+                    "secondary": "vaibhav25006@iiitd.ac.in",
+                }],
+            }]
+        },
+    })
+    assert "Vaibhav Tripathi <vaibhav25006@iiitd.ac.in>" in captured["user_message"]
 
 
 # ---------------------------------------------------------------------------

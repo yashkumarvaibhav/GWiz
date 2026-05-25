@@ -288,6 +288,15 @@ def _handle_interrupt(
             "pending_clarification": {
                 "clarification_id": clarification_id,
                 "kind": raw.get("kind"),
+                "options": [
+                    {
+                        "id": str(opt.get("id")),
+                        "label": str(opt.get("label") or opt.get("id")),
+                        "secondary": str(opt.get("secondary") or ""),
+                    }
+                    for opt in (raw.get("options") or [])
+                    if isinstance(opt, dict) and opt.get("id")
+                ],
                 "option_ids": [
                     str(opt.get("id"))
                     for opt in (raw.get("options") or [])

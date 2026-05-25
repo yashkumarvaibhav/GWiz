@@ -325,6 +325,122 @@ def _classify_failure(exc: Exception) -> str:
     return "planner_unexpected"
 
 
+def resume_with_confirmation_decision(
+    *,
+    planner_run_id: str,
+    confirmation_id: str,
+    decision: str,
+    original_argv: list[str],
+    executed_argv: list[str] | None,
+    preview: dict[str, Any],
+    execution: dict[str, Any] | None,
+) -> TurnResult:
+    """Resume a paused planner after a confirmation is approved/edited/cancelled.
+
+    Phase 7 M4.2. PHASE_7_PLAN_V3 §D. Called from POST /confirmations/{id}/
+    approve, /edit, /cancel after the mutation has been executed (or
+    explicitly denied) and the tool_call/execution rows have been persisted.
+
+    The planner graph re-enters execute_step (where it interrupted),
+    receives the typed ExecutionResult via Command(resume=...), captures
+    a StepResult, and check_progress decides the next route.
+
+    Returns the planner's next TurnResult (may itself be another interrupt
+    if there are more clarification/confirmation steps remaining).
+    """
+    from langgraph.types import Command
+
+    run = get_planner_run(planner_run_id)
+    if run is None:
+        raise LookupError(f"planner_run {planner_run_id} not found")
+    if run["status"] != "interrupted_confirm":
+        raise RuntimeError(
+            f"planner_run {planner_run_id} is in status {run['status']!r}, "
+            "not 'interrupted_confirm' — cannot resume with confirmation"
+        )
+
+    try:
+        update_status(
+            run_id=planner_run_id,
+            next_status="running",
+            pending_kind=None,
+            pending_confirmation_id=None,
+        )
+    except (ValueError, RuntimeError, LookupError) as exc:
+        logger.warning("could not mark run %s running before confirm resume: %s", planner_run_id, exc)
+
+    resume_payload = {
+        "kind": "confirmation_result",
+        "confirmation_id": confirmation_id,
+        "decision": decision,
+        "original_argv": original_argv,
+        "executed_argv": executed_argv,
+        "preview": preview,
+        "execution": execution,
+    }
+
+    graph = _get_graph()
+    config = {
+        "configurable": {"thread_id": run["thread_id"]},
+        "recursion_limit": PLANNER_RECURSION_LIMIT,
+    }
+    try:
+        with saver_lock():
+            result = graph.invoke(Command(resume=resume_payload), config=config)
+    except GraphInterrupt as interrupt_exc:
+        return _handle_interrupt(run, _extract_interrupt_payload(interrupt_exc))
+    except Exception as exc:
+        category = _classify_failure(exc)
+        logger.warning(
+            "planner_confirm_resume_fallback category=%s run_id=%s",
+            category, planner_run_id, exc_info=True,
+        )
+        try:
+            update_status(
+                run_id=planner_run_id,
+                next_status="failed",
+                metadata={"failure_category": category, "failure_message": str(exc)[:200],
+                          "failure_context": "resume_with_confirmation_decision"},
+            )
+        except (ValueError, RuntimeError, LookupError):
+            pass
+        return TurnResult(
+            assistant_content=(
+                "I hit an unexpected error after the action ran. Please try "
+                "your request again."
+            ),
+            tool_calls=[],
+            metadata={
+                "_planner_fallback": True,
+                "_planner_fallback_category": category,
+                "_planner_run_id": planner_run_id,
+            },
+        )
+
+    interrupt_payload = result.get("__interrupt__")
+    if interrupt_payload:
+        return _handle_interrupt(run, interrupt_payload)
+
+    final_text = result.get("final_response") or ""
+    try:
+        update_status(
+            run_id=planner_run_id,
+            next_status="completed",
+            metadata={"completion_reason": "resumed_via_confirmation"},
+        )
+    except (ValueError, RuntimeError, LookupError) as exc:
+        logger.warning("could not mark run %s completed after confirm resume: %s", planner_run_id, exc)
+    return TurnResult(
+        assistant_content=final_text,
+        tool_calls=[],
+        metadata={
+            "_planner_used": True,
+            "_planner_run_id": planner_run_id,
+            "_planner_resumed": True,
+        },
+    )
+
+
 def resume_with_clarification_answer(
     *,
     planner_run_id: str,

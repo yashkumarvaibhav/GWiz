@@ -646,8 +646,9 @@ def execute_step(state: PlannerState) -> dict[str, Any]:
         except (ValueError, LookupError, RuntimeError):
             # Status transition may already have happened on replay; ignore.
             pass
-        # interrupt() is control flow — it raises GraphInterrupt, caller
-        # handles via Command(resume=...). Payload must be JSON-serializable.
+        # interrupt() pauses the graph and saves state. On resume, the
+        # API confirmation endpoint passes the ExecutionResult payload
+        # via Command(resume=...); execution_result here holds that dict.
         execution_result = interrupt({
             "kind": "confirmation_request",
             "confirmation_id": confirmation["id"],
@@ -656,12 +657,43 @@ def execute_step(state: PlannerState) -> dict[str, Any]:
             "risk_class": risk_class,
             "step_id": step.step_id,
         })
-        # On resume (M4.2 plumbs this): execution_result is an ExecutionResult dict.
-        # M3.4 captures what we'd do with it but doesn't yet (no resume endpoint).
+
+        # Phase 7 M4.2: build the step result from the actual executed
+        # argv + execution payload. Synthesize will reason from this —
+        # NOT from the originally-planned argv. Edited confirmations
+        # change executed_argv; the planner must reflect what actually
+        # happened, not what was originally planned (PHASE-07.19).
+        decision = "approved"
+        executed_argv = list(argv)
+        execution_payload: dict = {}
+        if isinstance(execution_result, dict):
+            decision = str(execution_result.get("decision") or "approved")
+            executed_argv = (
+                list(execution_result["executed_argv"])
+                if execution_result.get("executed_argv") is not None
+                else list(execution_result.get("original_argv") or argv)
+            )
+            execution_payload = dict(execution_result.get("execution") or {})
+
+        if decision == "denied":
+            final_text = f"User denied: {step.description}"
+            tool_summary = [f"denied:{step.step_id}"]
+        else:
+            result_summary = execution_payload.get("result_summary") or {}
+            tool_call_id = execution_payload.get("tool_call_id") or ""
+            final_text = (
+                f"Executed {step.description}. "
+                f"Result: {str(result_summary)[:300]}"
+                if result_summary
+                else f"Executed {step.description}."
+            )
+            tool_summary = [f"executed:{' '.join(executed_argv[:3])}"]
+            if tool_call_id:
+                tool_summary.append(f"tool_call_id:{tool_call_id}")
         step_result = StepResult(
             step_id=step.step_id,
-            final_text=turn_result.assistant_content,
-            tool_calls_summary=[f"confirmed:{c.tool}" for c in turn_result.tool_calls],
+            final_text=final_text,
+            tool_calls_summary=tool_summary,
             pending_confirmation_id=confirmation["id"],
         )
         return {

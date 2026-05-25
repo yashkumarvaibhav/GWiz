@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
@@ -12,6 +13,90 @@ from backend.models.schemas import EditConfirmationRequest, ResolveConfirmationR
 
 
 router = APIRouter(prefix="/confirmations", tags=["confirmations"])
+
+
+def _planner_run_id_for(confirmation_row) -> str | None:
+    """Phase 7 M4.2: if a confirmation was created by a planner step,
+    its metadata_json carries planner_run_id. Returns None for non-planner
+    (existing simple-loop) confirmations."""
+    raw = confirmation_row["metadata_json"]
+    if not raw:
+        return None
+    try:
+        md = json.loads(str(raw))
+    except (json.JSONDecodeError, TypeError):
+        return None
+    if not isinstance(md, dict):
+        return None
+    return md.get("planner_run_id")
+
+
+def _maybe_resume_planner(
+    *,
+    confirmation_row,
+    decision: str,
+    original_argv: list[str],
+    executed_argv: list[str] | None,
+    preview: dict,
+    execution_payload: dict[str, Any] | None,
+    session_id: str,
+) -> tuple[list, list[ToolCallRecord]]:
+    """If the confirmation was planner-originated, resume the graph.
+
+    Returns (extra_assistant_messages, extra_tool_calls) to append AFTER
+    the existing resolution/cancel message. The frontend renders both.
+    """
+    planner_run_id = _planner_run_id_for(confirmation_row)
+    if planner_run_id is None:
+        return [], []
+
+    # Lazy import — planner module owns the SqliteSaver lifecycle.
+    from backend.agents.planner import resume_with_confirmation_decision
+
+    try:
+        turn_result = resume_with_confirmation_decision(
+            planner_run_id=planner_run_id,
+            confirmation_id=str(confirmation_row["id"]),
+            decision=decision,
+            original_argv=original_argv,
+            executed_argv=executed_argv,
+            preview=preview,
+            execution=execution_payload,
+        )
+    except (LookupError, RuntimeError) as exc:
+        # Run was already resolved / abandoned / wrong state. Don't fail
+        # the confirmation flow; just skip the continuation.
+        from backend.agents.planner import logger as planner_logger
+        planner_logger.warning(
+            "could not resume planner_run %s after confirmation decision: %s",
+            planner_run_id, exc,
+        )
+        return [], []
+
+    metadata_json = (
+        json.dumps(turn_result.metadata, ensure_ascii=False)
+        if turn_result.metadata
+        else None
+    )
+    follow_up = append_message(
+        chat_session_id=session_id,
+        role="assistant",
+        content=turn_result.assistant_content or "Continuing...",
+        metadata_json=metadata_json,
+    )
+    extra_tool_calls: list[ToolCallRecord] = []
+    for tool_call in turn_result.tool_calls:
+        tool_call_row = create_tool_call(
+            message_id=follow_up["id"],
+            tool=tool_call.tool,
+            argv=tool_call.argv,
+            result_json=tool_call.result_json,
+            exit_code=tool_call.exit_code,
+            duration_ms=tool_call.duration_ms,
+            metadata=tool_call.metadata,
+        )
+        extra_tool_calls.append(_serialize_tool_call(tool_call_row))
+    return [follow_up], extra_tool_calls
 
 
 def _require_pending_confirmation(current_user: CurrentUser, confirmation_id: str):
@@ -88,10 +173,33 @@ def approve_confirmation(
     )
     tool_calls: list[ToolCallRecord] = [_serialize_tool_call(tool_call_row)]
 
+    # Phase 7 M4.2: if this confirmation was created by a planner step,
+    # resume the graph with the executed argv + execution result so
+    # synthesize can produce a coherent final response.
+    extra_messages, extra_tool_calls = _maybe_resume_planner(
+        confirmation_row=confirmation_row,
+        decision="approved",
+        original_argv=argv,
+        executed_argv=execution.argv,
+        preview=preview,
+        execution_payload={
+            "exit_code": execution.exit_code,
+            "result_summary": execution.result_json or {},
+            "tool_call_id": tool_call_row["id"],
+            "duration_ms": execution.duration_ms,
+        },
+        session_id=str(session_row["id"]),
+    )
+    tool_calls.extend(extra_tool_calls)
+
     refreshed_session = _resolve_session(current_user, confirmation_row)
+    # The frontend renders the original assistant_message as the resolution
+    # banner; if planner resume produced a follow-up, it lives in the
+    # session history as a subsequent assistant message that the next
+    # GET /sessions/{sid} will surface.
     return ResolveConfirmationResponse(
         session=_serialize_session(refreshed_session),
-        assistant_message=_serialize_message(assistant_message),
+        assistant_message=_serialize_message(extra_messages[0] if extra_messages else assistant_message),
         tool_calls=tool_calls,
         confirmation=_serialize_confirmation(updated_confirmation),
     )
@@ -138,10 +246,31 @@ def edit_confirmation(
     )
     tool_calls: list[ToolCallRecord] = [_serialize_tool_call(tool_call_row)]
 
+    # Phase 7 M4.2: planner resume. Pass executed_argv (the edited form)
+    # so the planner reasons from the ACTUAL action, not what was
+    # originally planned. PHASE-07.19 contract: synthesize must say
+    # "I emailed <executed_recipient>", never "<planned_recipient>".
+    original_argv = json.loads(str(confirmation_row["argv_json"]))
+    extra_messages, extra_tool_calls = _maybe_resume_planner(
+        confirmation_row=confirmation_row,
+        decision="edited_and_approved",
+        original_argv=original_argv,
+        executed_argv=execution.argv,
+        preview=merged_preview,
+        execution_payload={
+            "exit_code": execution.exit_code,
+            "result_summary": execution.result_json or {},
+            "tool_call_id": tool_call_row["id"],
+            "duration_ms": execution.duration_ms,
+        },
+        session_id=str(session_row["id"]),
+    )
+    tool_calls.extend(extra_tool_calls)
+
     refreshed_session = _resolve_session(current_user, confirmation_row)
     return ResolveConfirmationResponse(
         session=_serialize_session(refreshed_session),
-        assistant_message=_serialize_message(assistant_message),
+        assistant_message=_serialize_message(extra_messages[0] if extra_messages else assistant_message),
         tool_calls=tool_calls,
         confirmation=_serialize_confirmation(updated_confirmation),
     )
@@ -163,10 +292,24 @@ def cancel_confirmation(
         content=confirmation_cancel_message(preview),
     )
 
+    # Phase 7 M4.2: planner resume on cancel. The planner is told
+    # decision='denied', execution is None — synthesize will explain
+    # that the user declined this step.
+    original_argv = json.loads(str(confirmation_row["argv_json"]))
+    extra_messages, extra_tool_calls = _maybe_resume_planner(
+        confirmation_row=confirmation_row,
+        decision="denied",
+        original_argv=original_argv,
+        executed_argv=None,
+        preview=preview,
+        execution_payload=None,
+        session_id=str(session_row["id"]),
+    )
+
     refreshed_session = _resolve_session(current_user, confirmation_row)
     return ResolveConfirmationResponse(
         session=_serialize_session(refreshed_session),
-        assistant_message=_serialize_message(assistant_message),
-        tool_calls=[],
+        assistant_message=_serialize_message(extra_messages[0] if extra_messages else assistant_message),
+        tool_calls=extra_tool_calls,
         confirmation=_serialize_confirmation(updated_confirmation),
     )

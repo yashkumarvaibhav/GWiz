@@ -82,6 +82,53 @@ export type MessageMetadata = {
     query?: string;
     options: PromptOptionChip[];
   };
+  // Phase 7 M4.3: planner clarification payload surfaced on an
+  // assistant message when the LangGraph planner pauses on clarify.
+  _planner_clarification?: PlannerClarification;
+  _planner_run_id?: string;
+  _planner_resumed?: boolean;
+  _planner_pending_confirmation_id?: string;
+  _planner_fallback?: boolean;
+  _planner_fallback_category?: string;
+};
+
+// Phase 7 M4.3 — typed clarification payload from the planner.
+// See backend/agents/planner_graph.py:clarify().
+export type PlannerClarificationKind =
+  | "single_choice"
+  | "multi_choice"
+  | "free_text"
+  | "confirm_danger";
+
+export type PlannerClarificationOption = {
+  id: string;
+  label: string;
+  secondary?: string;
+};
+
+export type PlannerClarification = {
+  clarification_id: string;
+  kind: PlannerClarificationKind;
+  question: string;
+  secondary?: string;
+  options?: PlannerClarificationOption[];
+  free_text_allowed: boolean;
+  validation?: {
+    min_selections?: number;
+    max_selections?: number | null;
+    require_free_text_if_other?: boolean;
+  };
+};
+
+export type ClarificationAnswerPayload = {
+  selected_option_ids: string[];
+  free_text?: string | null;
+};
+
+export type ClarificationResumeResponse = {
+  session: ChatSessionSummary;
+  assistant_message: StoredMessage;
+  tool_calls: ToolCallRecord[];
 };
 
 export type ToolCallMetadata = {

@@ -3,6 +3,8 @@ import type {
   CalendarEventDetail,
   CalendarEventListResponse,
   ChatSessionSummary,
+  ClarificationAnswerPayload,
+  ClarificationResumeResponse,
   DriveFileDetail,
   DriveFileListResponse,
   EditConfirmationRequest,
@@ -287,6 +289,24 @@ export async function cancelConfirmation(confirmationId: string): Promise<Resolv
   return requestJson<ResolveConfirmationResponse>(`/confirmations/${confirmationId}/cancel`, {
     method: "POST",
   });
+}
+
+// Phase 7 M4.3 — answer a planner clarification by POSTing to the resume
+// endpoint. Returns the planner's next assistant message (or another
+// clarification card if the planner produced a chain of ambiguities).
+export async function submitClarificationAnswer(
+  sessionId: string,
+  clarificationId: string,
+  payload: ClarificationAnswerPayload,
+): Promise<ClarificationResumeResponse> {
+  return requestJson<ClarificationResumeResponse>(
+    `/sessions/${sessionId}/clarifications/${clarificationId}/answer`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
 }
 
 export async function logout(): Promise<void> {

@@ -23,7 +23,9 @@ import {
   renameSession,
   startScopeUpgrade,
   startGoogleLogin,
+  submitClarificationAnswer,
 } from "./api";
+import { ClarificationCard } from "./components/ClarificationCard";
 import { DismissibleBanner } from "./components/DismissibleBanner";
 import { MarkdownMessage } from "./components/MarkdownMessage";
 import { SettingsPanel } from "./components/SettingsPanel";
@@ -981,6 +983,9 @@ export default function App() {
   const [calendarView, setCalendarView] = useState<CalendarViewMode>("agenda");
   const [chatBootstrapping, setChatBootstrapping] = useState(false);
   const [chatBusy, setChatBusy] = useState(false);
+  // Phase 7 M4.3: clarification card state. Only one card visible at a time
+  // (on the last assistant message); error string surfaces submit failures.
+  const [clarificationError, setClarificationError] = useState<string | undefined>(undefined);
   const [chatError, setChatError] = useState<string | null>(null);
   const [confirmationBusy, setConfirmationBusy] = useState<ConfirmationAction | null>(null);
   const [destructiveConfirmed, setDestructiveConfirmed] = useState(false);
@@ -2166,6 +2171,40 @@ export default function App() {
     }
   };
 
+  // Phase 7 M4.3 — submit a clarification answer and append the planner's
+  // continuation to the visible transcript. POSTs to
+  // /sessions/{sid}/clarifications/{cid}/answer.
+  const handleClarificationSubmit = async (
+    sessionId: string,
+    clarificationId: string,
+    answer: { selected_option_ids: string[]; free_text: string | null },
+  ) => {
+    setChatBusy(true);
+    setClarificationError(undefined);
+    try {
+      const response = await submitClarificationAnswer(sessionId, clarificationId, answer);
+      syncSessionSummary(response.session);
+      setActiveSession((currentSession) => {
+        if (!currentSession || currentSession.session.id !== response.session.id) {
+          return currentSession;
+        }
+        return {
+          session: response.session,
+          messages: [...currentSession.messages, response.assistant_message],
+          tool_calls: [...currentSession.tool_calls, ...response.tool_calls],
+          pending_confirmation: currentSession.pending_confirmation ?? null,
+        };
+      });
+    } catch (requestError) {
+      const message = requestError instanceof Error
+        ? requestError.message
+        : "Unable to submit the answer.";
+      setClarificationError(message);
+    } finally {
+      setChatBusy(false);
+    }
+  };
+
   const pendingConfirmationPanel = pendingConfirmation ? (
     <aside className="confirmation-drawer inline-confirmation-drawer">
       <div className="confirmation-header">
@@ -2709,6 +2748,9 @@ export default function App() {
                               const isLastAssistant =
                                 message.role === "assistant" &&
                                 messageIndex === activeSession.messages.length - 1;
+                              const clarification = metadata?._planner_clarification;
+                              const showClarification =
+                                Boolean(clarification) && isLastAssistant && !pendingConfirmation;
                               return (
                                 <article className={`message-card ${message.role === "user" ? "user" : "assistant"}`} key={message.id}>
                                   <span className="message-role">{message.role === "user" ? "You" : "Assistant"}</span>
@@ -2717,7 +2759,21 @@ export default function App() {
                                   ) : (
                                     <p className="message-body">{message.content}</p>
                                   )}
-                                  {isLastAssistant && promptOptions.length > 0 && !pendingConfirmation ? (
+                                  {showClarification && clarification && activeSession ? (
+                                    <ClarificationCard
+                                      clarification={clarification}
+                                      disabled={chatBusy}
+                                      errorMessage={clarificationError}
+                                      onSubmit={async (answer) => {
+                                        await handleClarificationSubmit(
+                                          activeSession.session.id,
+                                          clarification.clarification_id,
+                                          answer,
+                                        );
+                                      }}
+                                    />
+                                  ) : null}
+                                  {isLastAssistant && promptOptions.length > 0 && !pendingConfirmation && !showClarification ? (
                                     <div className="prompt-option-chips">
                                       {promptOptions.map((option) => (
                                         <button

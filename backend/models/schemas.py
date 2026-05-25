@@ -110,6 +110,12 @@ class ResolveConfirmationResponse(BaseModel):
     assistant_message: StoredMessage
     tool_calls: list[ToolCallRecord]
     confirmation: ConfirmationRecord
+    # Bug 2 follow-up: additional assistant messages persisted in this
+    # operation but distinct from the primary assistant_message.
+    # Currently used for "action receipt" cards that show what was
+    # actually sent (recipient, subject, body) so the chat transcript
+    # records the action details. Empty list when none.
+    additional_messages: list[StoredMessage] = []
 
 
 class GwsStatus(BaseModel):

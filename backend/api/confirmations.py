@@ -7,6 +7,77 @@ from fastapi import APIRouter, Depends, HTTPException, status
 
 from backend.chat_engine import build_confirmation_argv, confirmation_cancel_message, confirmation_resolution_message, execute_confirmed_mutation
 from backend.persistence.db import append_message, claim_pending_confirmation, create_execution, create_tool_call, get_chat_session, get_confirmation, update_confirmation
+
+
+def _build_action_receipt(preview: dict, original_preview: dict, was_edited: bool) -> str:
+    """Bug-2 follow-up: render an 'action receipt' markdown that shows what
+    was actually sent (and the draft, if the user edited before approving).
+    Persisted as an extra assistant message so the chat transcript records
+    the action details (recipient, subject, body) instead of just 'I sent
+    the email'.
+    """
+    kind = str(preview.get("kind") or "")
+
+    def _fmt_gmail(p: dict) -> list[str]:
+        lines: list[str] = []
+        to = p.get("to") or p.get("recipient") or ""
+        if isinstance(to, list):
+            to = ", ".join(str(t) for t in to)
+        subject = p.get("subject") or ""
+        body = (p.get("body") or p.get("body_preview") or "").strip()
+        if to:
+            lines.append(f"- **To:** {to}")
+        if subject:
+            lines.append(f"- **Subject:** {subject}")
+        if body:
+            # Render body as a blockquote for readability
+            quoted = "\n".join(f"  > {line}" for line in body.splitlines() or [body])
+            lines.append(f"- **Body:**\n{quoted}")
+        return lines
+
+    def _fmt_calendar(p: dict) -> list[str]:
+        lines: list[str] = []
+        if title := p.get("title") or p.get("subject"):
+            lines.append(f"- **Title:** {title}")
+        if when := p.get("when_label") or p.get("start"):
+            lines.append(f"- **When:** {when}")
+        if attendees := p.get("to") or p.get("attendees"):
+            if isinstance(attendees, list):
+                attendees = ", ".join(str(a) for a in attendees)
+            lines.append(f"- **Attendees:** {attendees}")
+        return lines
+
+    if kind in ("gmail.send", "gmail.draft"):
+        action_label = "Sent email" if kind == "gmail.send" else "Drafted email"
+        formatter = _fmt_gmail
+    elif kind in ("calendar.event_invite", "calendar.event_update", "calendar.event_cancel"):
+        action_label = {
+            "calendar.event_invite": "Sent calendar invite",
+            "calendar.event_update": "Updated calendar event",
+            "calendar.event_cancel": "Cancelled calendar event",
+        }[kind]
+        formatter = _fmt_calendar
+    else:
+        # Unknown kind — fall back to a generic dump of the preview minus kind
+        action_label = f"Executed action"
+        formatter = lambda p: [f"- **{k}:** {v}" for k, v in p.items() if k != "kind"]
+
+    sent_lines = formatter(preview)
+    sections = [f"**{action_label}:**", *sent_lines] if sent_lines else [f"**{action_label}.**"]
+
+    if was_edited:
+        draft_lines = formatter(original_preview)
+        if draft_lines:
+            sections = [
+                f"**{action_label}** *(edited from draft)*",
+                "",
+                "**You sent:**",
+                *sent_lines,
+                "",
+                "**Originally suggested:**",
+                *draft_lines,
+            ]
+    return "\n".join(sections)
 from backend.dependencies import CurrentUser, get_current_user
 from backend.api.sessions import _serialize_confirmation, _serialize_message, _serialize_session, _serialize_tool_call
 from backend.models.schemas import EditConfirmationRequest, ResolveConfirmationResponse, ToolCallRecord
@@ -41,7 +112,7 @@ def _finalize_confirmation_messages(
     original_argv: list[str],
     preview: dict,
     is_planner: bool,
-) -> tuple[Any, list[ToolCallRecord]]:
+) -> tuple[Any, list[ToolCallRecord], list]:
     """Phase 7 Codex #8 fix: write the right message(s) per confirmation kind.
 
     Non-planner (simple loop): keep existing behavior — one assistant
@@ -61,6 +132,26 @@ def _finalize_confirmation_messages(
         "duration_ms": execution.duration_ms,
     }
 
+    # Helper deferred until AFTER the primary assistant message is written
+    # so the chat timeline reads: synthesis/resolution → receipt.
+    def _append_receipt_if_applicable() -> list:
+        if execution.exit_code != 0:
+            return []
+        original_preview = json.loads(str(confirmation_row["preview_json"]))
+        was_edited = decision == "edited_and_approved"
+        receipt_content = _build_action_receipt(preview, original_preview, was_edited)
+        if not receipt_content:
+            return []
+        return [append_message(
+            chat_session_id=session_id,
+            role="assistant",
+            content=receipt_content,
+            metadata_json=json.dumps({
+                "_action_receipt_for_confirmation": str(confirmation_row["id"]),
+                "_action_receipt_decision": decision,
+            }, ensure_ascii=False),
+        )]
+
     if not is_planner:
         # Existing simple-loop flow, unchanged from M4.1 era.
         assistant_message = append_message(
@@ -77,7 +168,8 @@ def _finalize_confirmation_messages(
             duration_ms=execution.duration_ms,
             metadata=execution.metadata,
         )
-        return assistant_message, [_serialize_tool_call(tool_call_row)]
+        receipt_messages = _append_receipt_if_applicable()
+        return assistant_message, [_serialize_tool_call(tool_call_row)], receipt_messages
 
     # Planner-originated path: produce the synthesized continuation first,
     # then link the tool_call to that follow-up message. No duplicate
@@ -112,7 +204,9 @@ def _finalize_confirmation_messages(
         duration_ms=execution.duration_ms,
         metadata=execution.metadata,
     )
-    return target_message, [_serialize_tool_call(tool_call_row), *extra_tool_calls]
+
+    receipt_messages = _append_receipt_if_applicable()
+    return target_message, [_serialize_tool_call(tool_call_row), *extra_tool_calls], receipt_messages
 
 
 def _maybe_resume_planner(
@@ -251,7 +345,7 @@ def approve_confirmation(
     session_row = _resolve_session(current_user, confirmation_row)
     is_planner = _planner_run_id_for(confirmation_row) is not None
 
-    assistant_message, tool_calls = _finalize_confirmation_messages(
+    assistant_message, tool_calls, receipt_messages = _finalize_confirmation_messages(
         session_id=str(session_row["id"]),
         confirmation_row=confirmation_row,
         execution=execution,
@@ -268,6 +362,7 @@ def approve_confirmation(
         assistant_message=_serialize_message(assistant_message),
         tool_calls=tool_calls,
         confirmation=_serialize_confirmation(updated_confirmation),
+        additional_messages=[_serialize_message(m) for m in receipt_messages],
     )
 
 
@@ -305,7 +400,7 @@ def edit_confirmation(
     is_planner = _planner_run_id_for(confirmation_row) is not None
     original_argv = json.loads(str(confirmation_row["argv_json"]))
 
-    assistant_message, tool_calls = _finalize_confirmation_messages(
+    assistant_message, tool_calls, receipt_messages = _finalize_confirmation_messages(
         session_id=str(session_row["id"]),
         confirmation_row=confirmation_row,
         execution=execution,
@@ -322,6 +417,7 @@ def edit_confirmation(
         assistant_message=_serialize_message(assistant_message),
         tool_calls=tool_calls,
         confirmation=_serialize_confirmation(updated_confirmation),
+        additional_messages=[_serialize_message(m) for m in receipt_messages],
     )
 
 

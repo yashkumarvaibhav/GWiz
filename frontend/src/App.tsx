@@ -1596,9 +1596,17 @@ export default function App() {
         return currentSession;
       }
 
+      // Bug 2 follow-up: append the action-receipt assistant messages
+      // returned in additional_messages alongside the primary
+      // assistant_message. They record what was actually sent (recipient,
+      // subject, body, and any edit diff).
+      const newMessages = [
+        response.assistant_message,
+        ...(response.additional_messages ?? []),
+      ];
       return {
         session: response.session,
-        messages: [...currentSession.messages, response.assistant_message],
+        messages: [...currentSession.messages, ...newMessages],
         tool_calls: [...currentSession.tool_calls, ...response.tool_calls],
         pending_confirmation: response.confirmation.status === "pending" ? response.confirmation : null,
       };

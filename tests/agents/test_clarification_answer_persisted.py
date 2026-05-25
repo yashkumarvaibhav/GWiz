@@ -298,12 +298,21 @@ def test_planner_confirmation_does_not_persist_duplicate_resolution_message(
         finally:
             conn.close()
         contents = [m["content"] for m in assistant_msgs]
-        assert len(assistant_msgs) == 1, (
-            f"expected exactly 1 assistant message after planner-originated "
-            f"approval; got {len(assistant_msgs)}: {contents}"
+        # Codex #8 + Bug 2 follow-up: exactly TWO assistant messages
+        # are now expected:
+        # 1. The planner's synthesis ("I sent the email. Done.")
+        # 2. The action receipt with the structured details
+        # The OLD bug was THREE: synthesis + resolution + (no receipt then).
+        # The current contract is ZERO duplicates (no canned 'sent the email
+        # to X with subject Y' resolution) PLUS the new receipt.
+        assert len(assistant_msgs) == 2, (
+            f"expected planner synthesis + action receipt; got {len(assistant_msgs)}: {contents}"
         )
-        # And that message is the planner's synthesis, not the canned
-        # "I sent the email" resolution.
+        # First message is the planner's synthesis (NOT the canned resolution)
         assert "I sent the email. Done." in contents[0]
+        # Second message is the action receipt with structured details
+        assert "Sent email" in contents[1]
+        # Recipient surfaced in the receipt body
+        assert "x@y.com" in contents[1]
     finally:
         app.dependency_overrides.pop(get_current_user, None)

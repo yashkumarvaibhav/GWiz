@@ -55,6 +55,18 @@ export type GenericPanelDetailResponse = {
   item: GenericPanelRow;
 };
 
+export type ResolveConfirmationResponse = {
+  session: ChatSessionSummary;
+  assistant_message: StoredMessage;
+  tool_calls: ToolCallRecord[];
+  confirmation: ConfirmationRecord;
+  // Bug 2 follow-up: additional assistant messages (e.g. action
+  // receipts showing exactly what was sent) persisted alongside the
+  // primary assistant_message.
+  additional_messages?: StoredMessage[];
+};
+
+
 export type ChatSessionSummary = {
   id: string;
   title?: string | null;
@@ -220,13 +232,6 @@ export type EditConfirmationRequest = {
 
 export type UpdateSessionRequest = {
   title: string;
-};
-
-export type ResolveConfirmationResponse = {
-  session: ChatSessionSummary;
-  assistant_message: StoredMessage;
-  tool_calls: ToolCallRecord[];
-  confirmation: ConfirmationRecord;
 };
 
 export type GwsStatus = {

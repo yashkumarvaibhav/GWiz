@@ -31,6 +31,90 @@ def _planner_run_id_for(confirmation_row) -> str | None:
     return md.get("planner_run_id")
 
 
+def _finalize_confirmation_messages(
+    *,
+    session_id: str,
+    confirmation_row,
+    execution,
+    executed_argv: list[str],
+    decision: str,
+    original_argv: list[str],
+    preview: dict,
+    is_planner: bool,
+) -> tuple[Any, list[ToolCallRecord]]:
+    """Phase 7 Codex #8 fix: write the right message(s) per confirmation kind.
+
+    Non-planner (simple loop): keep existing behavior — one assistant
+    message with the canned 'I sent the email' resolution text, tool_call
+    linked to it. Return that message.
+
+    Planner-originated: SKIP the resolution message (would duplicate the
+    planner's synthesis), call _maybe_resume_planner to produce the
+    follow-up message, link the tool_call to THAT message, return it.
+    Falls back to creating a minimal placeholder if the resume produces
+    no message (e.g., legacy run state).
+    """
+    execution_payload = {
+        "exit_code": execution.exit_code,
+        "result_summary": execution.result_json or {},
+        "tool_call_id": "",  # filled in after we create the row
+        "duration_ms": execution.duration_ms,
+    }
+
+    if not is_planner:
+        # Existing simple-loop flow, unchanged from M4.1 era.
+        assistant_message = append_message(
+            chat_session_id=session_id,
+            role="assistant",
+            content=confirmation_resolution_message(preview, execution),
+        )
+        tool_call_row = create_tool_call(
+            message_id=assistant_message["id"],
+            tool=execution.tool,
+            argv=execution.argv,
+            result_json=execution.result_json,
+            exit_code=execution.exit_code,
+            duration_ms=execution.duration_ms,
+            metadata=execution.metadata,
+        )
+        return assistant_message, [_serialize_tool_call(tool_call_row)]
+
+    # Planner-originated path: produce the synthesized continuation first,
+    # then link the tool_call to that follow-up message. No duplicate
+    # "I sent the email" — synthesize covers it.
+    extra_messages, extra_tool_calls = _maybe_resume_planner(
+        confirmation_row=confirmation_row,
+        decision=decision,
+        original_argv=original_argv,
+        executed_argv=executed_argv,
+        preview=preview,
+        execution_payload=execution_payload,
+        session_id=session_id,
+    )
+    if extra_messages:
+        target_message = extra_messages[0]
+    else:
+        # Resume produced no follow-up (planner_run abandoned / wrong
+        # status / etc). Fall back to the resolution message so the
+        # tool_call still has a parent.
+        target_message = append_message(
+            chat_session_id=session_id,
+            role="assistant",
+            content=confirmation_resolution_message(preview, execution),
+        )
+
+    tool_call_row = create_tool_call(
+        message_id=target_message["id"],
+        tool=execution.tool,
+        argv=execution.argv,
+        result_json=execution.result_json,
+        exit_code=execution.exit_code,
+        duration_ms=execution.duration_ms,
+        metadata=execution.metadata,
+    )
+    return target_message, [_serialize_tool_call(tool_call_row), *extra_tool_calls]
+
+
 def _maybe_resume_planner(
     *,
     confirmation_row,
@@ -165,49 +249,23 @@ def approve_confirmation(
     updated_confirmation = update_confirmation(confirmation_id=confirmation_id, status="approved")
 
     session_row = _resolve_session(current_user, confirmation_row)
-    assistant_message = append_message(
-        chat_session_id=str(session_row["id"]),
-        role="assistant",
-        content=confirmation_resolution_message(preview, execution),
-    )
-    tool_call_row = create_tool_call(
-        message_id=assistant_message["id"],
-        tool=execution.tool,
-        argv=execution.argv,
-        result_json=execution.result_json,
-        exit_code=execution.exit_code,
-        duration_ms=execution.duration_ms,
-        metadata=execution.metadata,
-    )
-    tool_calls: list[ToolCallRecord] = [_serialize_tool_call(tool_call_row)]
+    is_planner = _planner_run_id_for(confirmation_row) is not None
 
-    # Phase 7 M4.2: if this confirmation was created by a planner step,
-    # resume the graph with the executed argv + execution result so
-    # synthesize can produce a coherent final response.
-    extra_messages, extra_tool_calls = _maybe_resume_planner(
+    assistant_message, tool_calls = _finalize_confirmation_messages(
+        session_id=str(session_row["id"]),
         confirmation_row=confirmation_row,
+        execution=execution,
+        executed_argv=execution.argv,
         decision="approved",
         original_argv=argv,
-        executed_argv=execution.argv,
         preview=preview,
-        execution_payload={
-            "exit_code": execution.exit_code,
-            "result_summary": execution.result_json or {},
-            "tool_call_id": tool_call_row["id"],
-            "duration_ms": execution.duration_ms,
-        },
-        session_id=str(session_row["id"]),
+        is_planner=is_planner,
     )
-    tool_calls.extend(extra_tool_calls)
 
     refreshed_session = _resolve_session(current_user, confirmation_row)
-    # The frontend renders the original assistant_message as the resolution
-    # banner; if planner resume produced a follow-up, it lives in the
-    # session history as a subsequent assistant message that the next
-    # GET /sessions/{sid} will surface.
     return ResolveConfirmationResponse(
         session=_serialize_session(refreshed_session),
-        assistant_message=_serialize_message(extra_messages[0] if extra_messages else assistant_message),
+        assistant_message=_serialize_message(assistant_message),
         tool_calls=tool_calls,
         confirmation=_serialize_confirmation(updated_confirmation),
     )
@@ -244,47 +302,24 @@ def edit_confirmation(
     updated_confirmation = update_confirmation(confirmation_id=confirmation_id, status="approved", edited_argv=argv)
 
     session_row = _resolve_session(current_user, confirmation_row)
-    assistant_message = append_message(
-        chat_session_id=str(session_row["id"]),
-        role="assistant",
-        content=confirmation_resolution_message(merged_preview, execution),
-    )
-    tool_call_row = create_tool_call(
-        message_id=assistant_message["id"],
-        tool=execution.tool,
-        argv=execution.argv,
-        result_json=execution.result_json,
-        exit_code=execution.exit_code,
-        duration_ms=execution.duration_ms,
-        metadata=execution.metadata,
-    )
-    tool_calls: list[ToolCallRecord] = [_serialize_tool_call(tool_call_row)]
-
-    # Phase 7 M4.2: planner resume. Pass executed_argv (the edited form)
-    # so the planner reasons from the ACTUAL action, not what was
-    # originally planned. PHASE-07.19 contract: synthesize must say
-    # "I emailed <executed_recipient>", never "<planned_recipient>".
+    is_planner = _planner_run_id_for(confirmation_row) is not None
     original_argv = json.loads(str(confirmation_row["argv_json"]))
-    extra_messages, extra_tool_calls = _maybe_resume_planner(
+
+    assistant_message, tool_calls = _finalize_confirmation_messages(
+        session_id=str(session_row["id"]),
         confirmation_row=confirmation_row,
+        execution=execution,
+        executed_argv=execution.argv,
         decision="edited_and_approved",
         original_argv=original_argv,
-        executed_argv=execution.argv,
         preview=merged_preview,
-        execution_payload={
-            "exit_code": execution.exit_code,
-            "result_summary": execution.result_json or {},
-            "tool_call_id": tool_call_row["id"],
-            "duration_ms": execution.duration_ms,
-        },
-        session_id=str(session_row["id"]),
+        is_planner=is_planner,
     )
-    tool_calls.extend(extra_tool_calls)
 
     refreshed_session = _resolve_session(current_user, confirmation_row)
     return ResolveConfirmationResponse(
         session=_serialize_session(refreshed_session),
-        assistant_message=_serialize_message(extra_messages[0] if extra_messages else assistant_message),
+        assistant_message=_serialize_message(assistant_message),
         tool_calls=tool_calls,
         confirmation=_serialize_confirmation(updated_confirmation),
     )

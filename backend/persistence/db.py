@@ -831,7 +831,7 @@ def create_confirmation(
         connection.commit()
         row = connection.execute(
             """
-            SELECT id, chat_session_id, argv_json, preview_json, risk_class, status, edited_argv_json, created_at, resolved_at
+            SELECT id, chat_session_id, argv_json, preview_json, risk_class, status, edited_argv_json, created_at, resolved_at, metadata_json, planner_confirmation_nonce
             FROM confirmations
             WHERE id = ?
             """,
@@ -848,7 +848,7 @@ def get_confirmation(user_id: str, confirmation_id: str) -> sqlite3.Row | None:
     with connect() as connection:
         row = connection.execute(
             """
-            SELECT id, chat_session_id, argv_json, preview_json, risk_class, status, edited_argv_json, created_at, resolved_at
+            SELECT id, chat_session_id, argv_json, preview_json, risk_class, status, edited_argv_json, created_at, resolved_at, metadata_json, planner_confirmation_nonce
             FROM confirmations
             WHERE id = ? AND user_id = ?
             """,
@@ -862,7 +862,7 @@ def get_pending_confirmation(user_id: str, chat_session_id: str) -> sqlite3.Row 
     with connect() as connection:
         row = connection.execute(
             """
-            SELECT id, chat_session_id, argv_json, preview_json, risk_class, status, edited_argv_json, created_at, resolved_at
+            SELECT id, chat_session_id, argv_json, preview_json, risk_class, status, edited_argv_json, created_at, resolved_at, metadata_json, planner_confirmation_nonce
             FROM confirmations
             WHERE user_id = ? AND chat_session_id = ? AND status = 'pending'
             ORDER BY created_at DESC
@@ -897,6 +897,19 @@ def update_confirmation(
             ),
         )
         connection.commit()
+        row = connection.execute(
+            """
+            SELECT id, chat_session_id, argv_json, preview_json, risk_class, status, edited_argv_json, created_at, resolved_at, metadata_json, planner_confirmation_nonce
+            FROM confirmations
+            WHERE id = ?
+            """,
+            (confirmation_id,),
+        ).fetchone()
+
+    if row is None:
+        raise ValueError("Confirmation was not updated")
+
+    return row
 
 
 def claim_pending_confirmation(
@@ -929,19 +942,6 @@ def claim_pending_confirmation(
         )
         connection.commit()
         return cursor.rowcount == 1
-        row = connection.execute(
-            """
-            SELECT id, chat_session_id, argv_json, preview_json, risk_class, status, edited_argv_json, created_at, resolved_at
-            FROM confirmations
-            WHERE id = ?
-            """,
-            (confirmation_id,),
-        ).fetchone()
-
-    if row is None:
-        raise ValueError("Confirmation was not updated")
-
-    return row
 
 
 def create_execution(

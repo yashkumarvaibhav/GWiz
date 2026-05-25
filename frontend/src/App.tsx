@@ -2188,9 +2188,17 @@ export default function App() {
         if (!currentSession || currentSession.session.id !== response.session.id) {
           return currentSession;
         }
+        // Bug 2 fix: append the user's persisted answer message AND
+        // the planner's continuation, so the transcript records what
+        // the user picked instead of going silent between question
+        // and continuation.
         return {
           session: response.session,
-          messages: [...currentSession.messages, response.assistant_message],
+          messages: [
+            ...currentSession.messages,
+            response.user_message,
+            response.assistant_message,
+          ],
           tool_calls: [...currentSession.tool_calls, ...response.tool_calls],
           pending_confirmation: currentSession.pending_confirmation ?? null,
         };

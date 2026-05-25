@@ -127,6 +127,9 @@ export type ClarificationAnswerPayload = {
 
 export type ClarificationResumeResponse = {
   session: ChatSessionSummary;
+  // Bug 2 fix: the user's answer is now persisted as a real user
+  // message so the transcript shows what they picked.
+  user_message: StoredMessage;
   assistant_message: StoredMessage;
   tool_calls: ToolCallRecord[];
 };

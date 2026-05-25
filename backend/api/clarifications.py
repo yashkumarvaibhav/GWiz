@@ -125,13 +125,27 @@ def _validate_clarification_answer(planner_run: dict, payload: "ClarificationAns
 class ClarificationResumeResponse(BaseModel):
     """Response shape after a clarification answer resumes the planner.
 
-    Distinct from PostMessageResponse because no NEW user_message is
-    created — the answer is a sub-event of the original turn. We surface
-    the new assistant message + any tool calls + session state.
+    Now (Bug 2 fix) returns the user's answer as a real user_message in
+    addition to the planner's continuation assistant_message — so the
+    frontend can append both to the transcript and the conversation
+    history shows what the user actually picked.
     """
     session: ChatSessionSummary
+    user_message: StoredMessage
     assistant_message: StoredMessage
     tool_calls: list[ToolCallRecord]
+
+
+def _format_answer_for_transcript(answer: "ClarificationAnswer") -> str:
+    """Turn the typed answer payload into a short text line suitable for
+    a user message in the chat transcript."""
+    parts: list[str] = []
+    if answer.selected_option_ids:
+        parts.append(", ".join(str(s) for s in answer.selected_option_ids))
+    free_text = (answer.free_text or "").strip()
+    if free_text:
+        parts.append(free_text)
+    return " — ".join(parts) if parts else "(no answer)"
 
 
 @router.post(
@@ -181,6 +195,23 @@ def submit_clarification_answer(
     # malicious user posts forged ids, we reject with 400.
     _validate_clarification_answer(target, payload)
 
+    # Bug 2 fix: persist the user's answer as a user message in the
+    # transcript BEFORE resuming the planner. Earlier code skipped
+    # persistence ("answer is a sub-event of the original turn"), so
+    # the ClarificationCard's UI disappeared after submit and the user
+    # had no record in the chat of what they picked.
+    answer_text = _format_answer_for_transcript(payload)
+    user_answer_message = append_message(
+        chat_session_id=session_id,
+        role="user",
+        content=answer_text,
+        metadata_json=json.dumps({
+            "_clarification_answer_for": clarification_id,
+            "selected_option_ids": list(payload.selected_option_ids or []),
+            "free_text": payload.free_text,
+        }, ensure_ascii=False),
+    )
+
     # 3. Resume the graph. resume_with_clarification_answer handles
     #    saver_lock + status transitions + downstream interrupts.
     turn_result: TurnResult = resume_with_clarification_answer(
@@ -219,12 +250,13 @@ def submit_clarification_answer(
         )
         persisted_tool_calls.append(_serialize_tool_call(tool_call_row))
 
-    # 5. Return ClarificationResumeResponse (no user_message — the
-    #    clarification answer is a sub-event of the original turn, not
-    #    a new turn).
+    # 5. Return ClarificationResumeResponse with both the user's persisted
+    #    answer message AND the planner's continuation. Frontend appends
+    #    both to the transcript so the user sees their answer in chat.
     session_row = get_chat_session(current_user.id, session_id)
     return ClarificationResumeResponse(
         session=_serialize_session(session_row),
+        user_message=_serialize_message(user_answer_message),
         assistant_message=_serialize_message(assistant_message),
         tool_calls=persisted_tool_calls,
     )

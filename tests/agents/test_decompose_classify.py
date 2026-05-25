@@ -137,6 +137,8 @@ def test_delete_all_emails_does_not_bypass_and_flags_danger(
         "clarify gate — invariant I1 violation risk"
     )
     assert len(result["ambiguities"]) >= 1
+    assert result["ambiguities"][0].danger is True
+    assert result["ambiguities"][0].allow_free_text is False
 
 
 # ---------------------------------------------------------------------------

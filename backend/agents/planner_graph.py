@@ -449,6 +449,7 @@ class Ambiguity:
     """A flagged ambiguity from decompose; surfaced to the user via clarify."""
     ambiguity_id: str
     summary: str  # short — no raw user content beyond what the user typed
+    danger: bool = False
     # When present, clarify renders single_choice (or multi if validation
     # says so) with these specific options. When empty, falls back to
     # free_text. Populated by decompose if it can pre-enumerate, OR by
@@ -594,10 +595,12 @@ def decompose_classify(state: PlannerState) -> dict[str, Any]:
         Ambiguity(
             ambiguity_id=item.ambiguity_id,
             summary=item.summary,
+            danger=item.danger,
             options=[
                 AmbiguityOption(id=opt.id, label=opt.label, secondary=opt.secondary)
                 for opt in (item.options or [])
             ],
+            allow_free_text=not item.danger,
         )
         for item in structured.ambiguities
     ]
@@ -654,14 +657,25 @@ def clarify(state: PlannerState) -> dict[str, Any]:
     # pre-enumeration OR check_progress mid-plan discovery); free_text
     # otherwise. allow_free_text lets the user override the option list
     # via a custom answer when the choices are imperfect.
-    options_payload = [
-        {"id": opt.id, "label": opt.label, "secondary": opt.secondary}
-        for opt in (first.options or [])
-    ]
-    if options_payload:
+    if first.danger:
+        kind = "confirm_danger"
+        free_text_allowed = False
+        options_payload = [
+            {
+                "id": "confirm",
+                "label": "Yes, continue with this broad action",
+                "secondary": "No Workspace change will run until the normal mutation confirmation step.",
+            }
+        ]
+    else:
+        options_payload = [
+            {"id": opt.id, "label": opt.label, "secondary": opt.secondary}
+            for opt in (first.options or [])
+        ]
+    if not first.danger and options_payload:
         kind = "single_choice"
         free_text_allowed = bool(first.allow_free_text)
-    else:
+    elif not first.danger:
         kind = "free_text"
         free_text_allowed = True
     payload = {

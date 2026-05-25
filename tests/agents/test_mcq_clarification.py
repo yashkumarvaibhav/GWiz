@@ -96,6 +96,29 @@ def test_clarify_falls_back_to_free_text_without_options(fake_interrupt) -> None
     assert payload["free_text_allowed"] is True
 
 
+def test_clarify_uses_confirm_danger_for_dangerous_ambiguity(fake_interrupt) -> None:
+    """Destructive under-specified prompts must not degrade to free-text
+    clarification. They need an explicit danger acknowledgement."""
+    state = {
+        "user_message_id": "msg_danger",
+        "ambiguities": [Ambiguity(
+            ambiguity_id="a1",
+            summary="Confirm whether to delete all email.",
+            danger=True,
+        )],
+    }
+    payload = _run_clarify(state)
+    assert payload["kind"] == "confirm_danger"
+    assert payload["free_text_allowed"] is False
+    assert payload["options"] == [
+        {
+            "id": "confirm",
+            "label": "Yes, continue with this broad action",
+            "secondary": "No Workspace change will run until the normal mutation confirmation step.",
+        }
+    ]
+
+
 # ---------------------------------------------------------------------------
 # check_progress routes to clarify on needs_clarification
 # ---------------------------------------------------------------------------

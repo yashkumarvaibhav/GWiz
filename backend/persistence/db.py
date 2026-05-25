@@ -10,6 +10,17 @@ from backend.persistence.crypto import encrypt_refresh_token
 from backend.persistence.ids import new_ulid
 
 
+def _delete_checkpoint_rows_for_thread(connection: sqlite3.Connection, thread_id: str) -> None:
+    """Delete LangGraph checkpoint rows across supported sqlite schemas."""
+    connection.execute("DELETE FROM checkpoints WHERE thread_id = ?", (thread_id,))
+    for table in ("writes", "checkpoint_writes"):
+        try:
+            connection.execute(f"DELETE FROM {table} WHERE thread_id = ?", (thread_id,))
+        except sqlite3.OperationalError as exc:
+            if "no such table" not in str(exc).lower():
+                raise
+
+
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY,
@@ -592,14 +603,7 @@ def delete_chat_session(user_id: str, chat_session_id: str) -> bool:
                         # Older langgraph versions may not have delete_thread;
                         # fall back to direct DELETE on the checkpoint tables.
                         with connect() as inner:
-                            inner.execute(
-                                "DELETE FROM checkpoints WHERE thread_id = ?",
-                                (thread_id,),
-                            )
-                            inner.execute(
-                                "DELETE FROM checkpoint_writes WHERE thread_id = ?",
-                                (thread_id,),
-                            )
+                            _delete_checkpoint_rows_for_thread(inner, thread_id)
                             inner.commit()
         except (RuntimeError, ImportError):
             # SqliteSaver not initialized (e.g., this is being called from

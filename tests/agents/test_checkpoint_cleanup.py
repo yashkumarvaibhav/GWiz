@@ -12,6 +12,7 @@ from __future__ import annotations
 import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
+from contextlib import contextmanager
 
 import pytest
 from langchain_core.messages import AIMessage
@@ -139,3 +140,65 @@ def test_abandon_handles_missing_saver_gracefully(monkeypatch: pytest.MonkeyPatc
     planner_module._reset_for_tests()
     # Should not raise
     planner_module._drop_checkpoint_for_thread("nonexistent_thread")
+
+
+def test_drop_checkpoint_fallback_deletes_writes_table(
+    temp_db_and_saver,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """If saver.delete_thread fails, the fallback must delete LangGraph's
+    current sqlite tables. This version uses ``writes``, not the older
+    ``checkpoint_writes`` name.
+    """
+    thread_id = "fallback-thread"
+    conn = connect()
+    try:
+        conn.execute(
+            """
+            INSERT INTO checkpoints (
+                thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id,
+                type, checkpoint, metadata
+            ) VALUES (?, '', 'cp1', NULL, 'msgpack', X'', X'')
+            """,
+            (thread_id,),
+        )
+        conn.execute(
+            """
+            INSERT INTO writes (
+                thread_id, checkpoint_ns, checkpoint_id, task_id, idx,
+                channel, type, value
+            ) VALUES (?, '', 'cp1', 'task1', 0, 'state', 'msgpack', X'')
+            """,
+            (thread_id,),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    class _FailingSaver:
+        def delete_thread(self, _thread_id: str) -> None:
+            raise RuntimeError("force fallback")
+
+    @contextmanager
+    def _lock():
+        yield
+
+    monkeypatch.setattr(planner_module, "get_checkpointer", lambda: _FailingSaver())
+    monkeypatch.setattr(planner_module, "saver_lock", _lock)
+
+    planner_module._drop_checkpoint_for_thread(thread_id)
+
+    conn = connect()
+    try:
+        checkpoint_count = conn.execute(
+            "SELECT COUNT(*) FROM checkpoints WHERE thread_id = ?",
+            (thread_id,),
+        ).fetchone()[0]
+        writes_count = conn.execute(
+            "SELECT COUNT(*) FROM writes WHERE thread_id = ?",
+            (thread_id,),
+        ).fetchone()[0]
+    finally:
+        conn.close()
+    assert checkpoint_count == 0
+    assert writes_count == 0

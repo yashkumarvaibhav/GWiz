@@ -63,6 +63,19 @@ PLANNER_RECURSION_LIMIT = 25
 _graph: Any | None = None
 
 
+def _delete_checkpoint_rows_for_thread(connection: Any, thread_id: str) -> None:
+    """Delete LangGraph checkpoint rows across supported sqlite schemas."""
+    import sqlite3
+
+    connection.execute("DELETE FROM checkpoints WHERE thread_id = ?", (thread_id,))
+    for table in ("writes", "checkpoint_writes"):
+        try:
+            connection.execute(f"DELETE FROM {table} WHERE thread_id = ?", (thread_id,))
+        except sqlite3.OperationalError as exc:
+            if "no such table" not in str(exc).lower():
+                raise
+
+
 def _get_graph() -> Any:
     global _graph
     if _graph is None:
@@ -638,8 +651,7 @@ def _drop_checkpoint_for_thread(thread_id: str) -> None:
             # on the saver's connection to be the shared one.
             from backend.persistence.db import connect
             with connect() as conn:
-                conn.execute("DELETE FROM checkpoints WHERE thread_id = ?", (thread_id,))
-                conn.execute("DELETE FROM checkpoint_writes WHERE thread_id = ?", (thread_id,))
+                _delete_checkpoint_rows_for_thread(conn, thread_id)
                 conn.commit()
     except Exception as exc:  # pragma: no cover — defensive
         logger.warning("could not drop checkpoints for thread %s: %s", thread_id, exc)

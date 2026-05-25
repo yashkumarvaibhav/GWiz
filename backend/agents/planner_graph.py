@@ -519,7 +519,7 @@ def clarify(state: PlannerState) -> dict[str, Any]:
     plan/decompose to read on the next iteration.
     """
     from langgraph.types import interrupt
-    import uuid
+    import hashlib
 
     ambiguities: list[Ambiguity] = state.get("ambiguities") or []
     if not ambiguities:
@@ -529,7 +529,15 @@ def clarify(state: PlannerState) -> dict[str, Any]:
     # Take the first ambiguity. Multi-ambiguity flow (chain of clarifications)
     # is a future enhancement; M4 ships single-question UX.
     first = ambiguities[0]
-    clarification_id = f"clar_{uuid.uuid4().hex[:16]}"
+    # Codex #5: clarification_id must be DETERMINISTIC. LangGraph re-runs
+    # the node from the top on resume; uuid4() would generate a fresh id
+    # each replay, leading to scratchpad recording the wrong id (different
+    # from what the user actually answered against). Derive from inputs
+    # that are stable across replays.
+    planner_run_id = state.get("user_message_id", "")
+    ambiguity_count = len(state.get("scratchpad", {}).get("clarification_answers", []))
+    id_seed = f"{planner_run_id}|{first.ambiguity_id}|{ambiguity_count}".encode("utf-8")
+    clarification_id = f"clar_{hashlib.sha256(id_seed).hexdigest()[:16]}"
 
     # Build the typed payload the frontend will render. Single-choice +
     # free_text are the cheap defaults; M4.3 expands richer kinds.

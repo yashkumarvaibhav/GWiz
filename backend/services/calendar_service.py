@@ -5,7 +5,7 @@ from datetime import date, datetime, time, timedelta, timezone
 
 from langsmith import traceable
 
-    from backend.models.models import AvailabilityBlock, CommandResult
+from backend.models.models import AvailabilityBlock, CommandResult
 from backend.services.base import WorkspaceServiceBase
 
 

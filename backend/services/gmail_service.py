@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from backend.mock_data import sample_inbox
-    from backend.models.models import WorkspaceEmail
+from backend.models.models import WorkspaceEmail
 from backend.services.base import WorkspaceServiceBase
 
 

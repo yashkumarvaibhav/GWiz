@@ -12,8 +12,6 @@ snapshots) and is not joined directly from the chat UI.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable
-from datetime import UTC, datetime
 from typing import Any, Literal, TypedDict
 
 from backend.persistence.db import connect, utc_now

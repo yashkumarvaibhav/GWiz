@@ -7,8 +7,9 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import dataclass, field
 from functools import lru_cache
-from typing import Any, Mapping, Protocol, Sequence, TypeVar
+from typing import Any, Mapping, Protocol, Sequence
 
 import httpx
 from google import genai
@@ -17,9 +18,6 @@ from pydantic import BaseModel, ValidationError
 
 from backend.config.config import get_settings
 from backend.utils.text import clean_text
-
-
-T = TypeVar("T", bound=BaseModel)
 
 
 # -- Phase 7 M3.2: structured-output exceptions --------------------------------
@@ -35,12 +33,6 @@ class PlannerStructuredOutputError(Exception):
 
 class ProviderUnavailableError(Exception):
     """Raised when ProviderChain exhausts all providers without success."""
-
-
-# -- LLM response dataclasses --------------------------------------------------
-
-
-from dataclasses import dataclass, field
 
 
 @dataclass
@@ -169,7 +161,7 @@ class GeminiProvider:
                     contents=contents,
                     config=config,
                 )
-            except Exception as exc:
+            except Exception:
                 # Transport error — bubble up so ProviderChain can try
                 # the next provider. NOT a PlannerStructuredOutputError.
                 raise

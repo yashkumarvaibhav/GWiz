@@ -221,6 +221,72 @@ def test_compute_tool_grounded_gws_schema_is_false():
     assert compute_tool_grounded([call]) is False
 
 
+# -- A3: truncation hard-stop --------------------------------------------------
+
+
+def test_tool_payload_for_model_passes_small_payloads_through():
+    """Below the truncation threshold the payload is sent intact."""
+    from backend.chat_engine import _tool_payload_for_model
+
+    call = ToolExecution(
+        tool="gws_exec",
+        argv=["classroom", "courses", "list"],
+        result_json={"courses": [{"id": "abc", "name": "GRS"}]},
+        exit_code=0,
+        duration_ms=12,
+    )
+    payload = _tool_payload_for_model(call)
+    assert payload["result"] == {"courses": [{"id": "abc", "name": "GRS"}]}
+    assert "truncated" not in str(payload["result"])  # not a truncation shape
+
+
+def test_tool_payload_for_model_truncates_without_preview():
+    """Above the threshold, the payload returned to the model carries
+    `truncated: True` and an `instruction` to re-query but NO `preview`.
+    The preview is what tempts the model to fabricate values past the cut
+    (HALLUCINATION_MITIGATION_PLAN.md §5 A3)."""
+    from backend.chat_engine import MAX_TOOL_RESULT_CHARS, _tool_payload_for_model
+
+    huge_payload = {"items": [{"x": "value-" + str(i)} for i in range(MAX_TOOL_RESULT_CHARS)]}
+    call = ToolExecution(
+        tool="gws_exec",
+        argv=["classroom", "courses", "courseWork", "studentSubmissions", "list"],
+        result_json=huge_payload,
+        exit_code=0,
+        duration_ms=42,
+    )
+    payload = _tool_payload_for_model(call)
+    result = payload["result"]
+    assert isinstance(result, dict)
+    assert result.get("truncated") is True
+    assert "preview" not in result, (
+        "Truncated payload must NOT include a preview — the preview is what "
+        "tempts the model to fabricate cells past the cut."
+    )
+    assert "instruction" in result
+    assert "forbidden" in result["instruction"].lower() or "narrower" in result["instruction"].lower()
+    assert isinstance(result.get("original_length"), int) and result["original_length"] > 0
+
+
+def test_tool_payload_for_model_truncation_carries_exit_code_and_argv():
+    """The truncation shape is on `result` only; other top-level fields stay intact."""
+    from backend.chat_engine import MAX_TOOL_RESULT_CHARS, _tool_payload_for_model
+
+    huge_payload = {"items": ["x" * 100 for _ in range(MAX_TOOL_RESULT_CHARS)]}
+    call = ToolExecution(
+        tool="gws_exec",
+        argv=["gmail", "users", "messages", "list"],
+        result_json=huge_payload,
+        exit_code=0,
+        duration_ms=10,
+    )
+    payload = _tool_payload_for_model(call)
+    assert payload["tool"] == "gws_exec"
+    assert payload["argv"] == ["gmail", "users", "messages", "list"]
+    assert payload["exit_code"] == 0
+    assert payload["duration_ms"] == 10
+
+
 # -- Function declarations schema ----------------------------------------------
 
 

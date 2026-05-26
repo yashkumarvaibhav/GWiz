@@ -744,20 +744,30 @@ def _history_to_contents(conversation_history: Sequence[Mapping[str, Any]]) -> l
 # moved to backend.llm.providers (phase 4b); re-imported at module top.
 
 
-def _truncate_text(value: str, limit: int = MAX_TOOL_RESULT_CHARS) -> str:
-    if len(value) <= limit:
-        return value
-    return value[: limit - 15].rstrip() + " ...[truncated]"
+_TRUNCATION_INSTRUCTION = (
+    "Re-call with narrower params (filter by id, smaller pageSize, specific "
+    "resource id, or use the matching gws_compose helper if one exists) — "
+    "answering from a truncated payload is forbidden."
+)
 
 
 def _tool_payload_for_model(tool_call: ToolExecution) -> dict[str, Any]:
+    """Serialize a ToolExecution for the LLM's function-response part.
+
+    HALLUCINATION_MITIGATION_PLAN.md §5 A3: when the result JSON exceeds
+    MAX_TOOL_RESULT_CHARS the payload returned to the model contains
+    `truncated: True` and an `instruction` to re-query, but **no preview**.
+    The preview was what tempted the model to fabricate values past the cut
+    — removing it forces the model to either issue a narrower call or
+    refuse, instead of completing from partial data.
+    """
     result_payload = tool_call.result_json
     if result_payload is not None:
         serialized = json.dumps(result_payload, ensure_ascii=False)
         if len(serialized) > MAX_TOOL_RESULT_CHARS:
             result_payload = {
                 "truncated": True,
-                "preview": _truncate_text(serialized),
+                "instruction": _TRUNCATION_INSTRUCTION,
                 "original_length": len(serialized),
             }
 

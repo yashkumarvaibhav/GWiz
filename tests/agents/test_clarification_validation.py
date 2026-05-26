@@ -96,6 +96,22 @@ def test_partial_forgery_rejected() -> None:
     assert exc_info.value.status_code == 400
 
 
+def test_option_selection_rejected_when_allowlist_empty() -> None:
+    run = _run_with_pending({
+        "clarification_id": "clar_x",
+        "kind": "free_text",
+        "option_ids": [],
+        "free_text_allowed": True,
+    })
+    answer = ClarificationAnswer(selected_option_ids=["forged_xyz"], free_text="typed answer")
+
+    with pytest.raises(HTTPException) as exc_info:
+        _validate_clarification_answer(run, answer)
+
+    assert exc_info.value.status_code == 400
+    assert "does not accept option selections" in exc_info.value.detail
+
+
 # ---------------------------------------------------------------------------
 # Kind-specific shape rules
 # ---------------------------------------------------------------------------
@@ -133,6 +149,7 @@ def test_single_choice_zero_without_free_text_rejects() -> None:
 def test_multi_choice_respects_min_selections() -> None:
     run = _run_with_pending({
         "kind": "multi_choice", "option_ids": ["a", "b", "c"],
+        "free_text_allowed": False,
         "validation": {"min_selections": 2},
     })
     answer = ClarificationAnswer(selected_option_ids=["a"], free_text=None)
@@ -143,6 +160,7 @@ def test_multi_choice_respects_min_selections() -> None:
 def test_multi_choice_respects_max_selections() -> None:
     run = _run_with_pending({
         "kind": "multi_choice", "option_ids": ["a", "b", "c"],
+        "free_text_allowed": False,
         "validation": {"min_selections": 1, "max_selections": 2},
     })
     answer = ClarificationAnswer(selected_option_ids=["a", "b", "c"], free_text=None)
@@ -225,3 +243,68 @@ def test_present_metadata_without_pending_block_rejected_with_409() -> None:
 
     assert exc_info.value.status_code == 409
     assert "metadata is missing" in exc_info.value.detail
+
+
+def test_unknown_clarification_kind_rejected_with_409() -> None:
+    run = _run_with_pending({
+        "clarification_id": "clar_x",
+        "kind": "mystery_choice",
+        "option_ids": ["a"],
+        "free_text_allowed": False,
+    })
+    answer = ClarificationAnswer(selected_option_ids=["a"], free_text=None)
+
+    with pytest.raises(HTTPException) as exc_info:
+        _validate_clarification_answer(run, answer)
+
+    assert exc_info.value.status_code == 409
+    assert "unknown kind" in exc_info.value.detail
+
+
+def test_malformed_option_ids_rejected_with_409() -> None:
+    run = _run_with_pending({
+        "clarification_id": "clar_x",
+        "kind": "single_choice",
+        "option_ids": "not-a-list",
+        "free_text_allowed": False,
+    })
+    answer = ClarificationAnswer(selected_option_ids=["a"], free_text=None)
+
+    with pytest.raises(HTTPException) as exc_info:
+        _validate_clarification_answer(run, answer)
+
+    assert exc_info.value.status_code == 409
+    assert "invalid option IDs" in exc_info.value.detail
+
+
+def test_non_string_option_ids_rejected_with_409() -> None:
+    run = _run_with_pending({
+        "clarification_id": "clar_x",
+        "kind": "single_choice",
+        "option_ids": ["valid", 123],
+        "free_text_allowed": False,
+    })
+    answer = ClarificationAnswer(selected_option_ids=["valid"], free_text=None)
+
+    with pytest.raises(HTTPException) as exc_info:
+        _validate_clarification_answer(run, answer)
+
+    assert exc_info.value.status_code == 409
+    assert "invalid option IDs" in exc_info.value.detail
+
+
+def test_malformed_multi_choice_validation_rejected_with_409() -> None:
+    run = _run_with_pending({
+        "clarification_id": "clar_x",
+        "kind": "multi_choice",
+        "option_ids": ["a", "b"],
+        "free_text_allowed": False,
+        "validation": {"min_selections": "many"},
+    })
+    answer = ClarificationAnswer(selected_option_ids=["a"], free_text=None)
+
+    with pytest.raises(HTTPException) as exc_info:
+        _validate_clarification_answer(run, answer)
+
+    assert exc_info.value.status_code == 409
+    assert "metadata is invalid" in exc_info.value.detail

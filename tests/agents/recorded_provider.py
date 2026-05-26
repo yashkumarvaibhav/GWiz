@@ -20,8 +20,8 @@ recorded_at (ISO timestamp). The harness is *append-only* in record mode —
 existing entries are never overwritten, so a re-record requires deleting the
 tape first.
 
-In M3 we'll extend this to cover generate_structured(...) once that protocol
-method exists. For now, RecordedProvider implements generate_content only.
+RecordedProvider supports both generate_content(...) and
+generate_structured(...) calls for deterministic record/replay tests.
 """
 
 from __future__ import annotations

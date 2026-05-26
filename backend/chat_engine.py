@@ -1049,13 +1049,14 @@ def remember_fact(*, user_id: str, key: str, value: str, pinned: bool = False) -
     """
     started = time.perf_counter()
     argv_repr = [key, value, "pinned=true" if pinned else "pinned=false"]
-    # Span argv passes only the key + pinned flag (NOT the value, which is
-    # arbitrary user content). Falls inside the parent turn_span via
+    # Span argv passes only structural tokens. Memory keys and values can
+    # contain user content, so they stay out of trace argv summaries.
+    # Falls inside the parent turn_span via
     # langsmith's contextvar tracking.
     with tool_span(
         tool="remember",
-        argv=[key, "pinned=true" if pinned else "pinned=false"],
-        metadata={"pinned": pinned},
+        argv=["remember", "pinned=true" if pinned else "pinned=false"],
+        metadata={"pinned": pinned, "key_len": len(key)},
     ) as _span:
         try:
             row = upsert_memory_entry(

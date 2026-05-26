@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
+
 import pytest
 
+import backend.chat_engine as chat_engine_module
 from backend.chat_engine import _build_system_instruction, _estimate_tokens, _render_memory_snapshot, remember_fact
 from backend.persistence.db import (
     MEMORY_MAX_ENTRIES_PER_USER,
@@ -213,6 +216,39 @@ def test_remember_fact_writes_with_llm_source() -> None:
         assert row is not None
         assert row["source"] == "llm"
         assert row["value"] == "Yash"
+    finally:
+        _purge(uid)
+
+
+def test_remember_fact_trace_argv_excludes_memory_key_and_value(monkeypatch: pytest.MonkeyPatch) -> None:
+    uid = "p6_remember_trace"
+    sensitive_key = "passport_number_for_vaibhav"
+    sensitive_value = "A1234567"
+    captured: dict = {}
+
+    class _Span:
+        def __init__(self) -> None:
+            self.metadata = {}
+
+    @contextmanager
+    def fake_tool_span(**kwargs):
+        captured.update(kwargs)
+        yield _Span()
+
+    monkeypatch.setattr(chat_engine_module, "tool_span", fake_tool_span)
+    _create_test_user(uid, f"{uid}@test.local")
+    try:
+        execution = remember_fact(
+            user_id=uid,
+            key=sensitive_key,
+            value=sensitive_value,
+            pinned=True,
+        )
+
+        assert execution.exit_code == 0
+        assert sensitive_key not in captured["argv"]
+        assert sensitive_value not in captured["argv"]
+        assert captured["metadata"] == {"pinned": True, "key_len": len(sensitive_key)}
     finally:
         _purge(uid)
 

@@ -83,14 +83,53 @@ def _validate_clarification_answer(planner_run: dict, payload: "ClarificationAns
             detail="Pending clarification metadata is missing; please retry the request.",
         )
     kind = str(pending.get("kind") or "")
-    allowlist = set(pending.get("option_ids") or [])
-    free_text_allowed = bool(pending.get("free_text_allowed", False))
+    if kind not in {"single_choice", "multi_choice", "free_text", "confirm_danger"}:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Pending clarification metadata has an unknown kind; please retry the request.",
+        )
+
+    if "option_ids" not in pending:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Pending clarification metadata has invalid option IDs; please retry the request.",
+        )
+    raw_option_ids = pending["option_ids"]
+    if not isinstance(raw_option_ids, list):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Pending clarification metadata has invalid option IDs; please retry the request.",
+        )
+    if any(not isinstance(option_id, str) or not option_id for option_id in raw_option_ids):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Pending clarification metadata has invalid option IDs; please retry the request.",
+        )
+    allowlist = set(raw_option_ids)
+
+    if "free_text_allowed" not in pending:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Pending clarification metadata is invalid; please retry the request.",
+        )
+    raw_free_text_allowed = pending["free_text_allowed"]
+    if not isinstance(raw_free_text_allowed, bool):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Pending clarification metadata is invalid; please retry the request.",
+        )
+    free_text_allowed = raw_free_text_allowed
 
     submitted_ids = set(payload.selected_option_ids or [])
     free_text = (payload.free_text or "").strip()
 
     # Reject forged option IDs (the load-bearing safety check)
-    if allowlist and submitted_ids and not submitted_ids.issubset(allowlist):
+    if submitted_ids and not allowlist:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This clarification does not accept option selections.",
+        )
+    if submitted_ids and not submitted_ids.issubset(allowlist):
         forged = submitted_ids - allowlist
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -112,17 +151,34 @@ def _validate_clarification_answer(planner_run: dict, payload: "ClarificationAns
             )
     elif kind == "multi_choice":
         validation = pending.get("validation") or {}
-        min_sel = int(validation.get("min_selections", 1))
-        max_sel = validation.get("max_selections")
+        if not isinstance(validation, dict):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Pending clarification metadata is invalid; please retry the request.",
+            )
+        try:
+            min_sel = int(validation.get("min_selections", 1))
+            max_sel = validation.get("max_selections")
+            max_sel_int = int(max_sel) if max_sel is not None else None
+        except (TypeError, ValueError):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Pending clarification metadata is invalid; please retry the request.",
+            ) from None
+        if min_sel < 0 or (max_sel_int is not None and max_sel_int < min_sel):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Pending clarification metadata is invalid; please retry the request.",
+            )
         if len(submitted_ids) < min_sel:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"multi_choice requires at least {min_sel} selection(s); got {len(submitted_ids)}.",
             )
-        if max_sel is not None and len(submitted_ids) > int(max_sel):
+        if max_sel_int is not None and len(submitted_ids) > max_sel_int:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"multi_choice allows at most {max_sel} selection(s); got {len(submitted_ids)}.",
+                detail=f"multi_choice allows at most {max_sel_int} selection(s); got {len(submitted_ids)}.",
             )
     elif kind == "free_text":
         if not free_text:

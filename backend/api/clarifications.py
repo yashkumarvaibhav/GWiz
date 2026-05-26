@@ -138,6 +138,11 @@ def _validate_clarification_answer(planner_run: dict, payload: "ClarificationAns
 
     # Kind-specific shape rules
     if kind == "single_choice":
+        if submitted_ids and free_text:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="single_choice accepts either one selected_option_id or free_text, not both.",
+            )
         if submitted_ids:
             if len(submitted_ids) != 1:
                 raise HTTPException(

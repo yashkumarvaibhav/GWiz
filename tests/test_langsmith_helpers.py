@@ -11,7 +11,6 @@ Phase 7 M0.3. Verifies:
 from __future__ import annotations
 
 import os
-from unittest import mock
 
 import pytest
 
@@ -107,6 +106,20 @@ def test_secret_field_names_redacted_case_insensitively() -> None:
     result = redact_for_trace({"Access_Token": "x", "ID_TOKEN": "y", "Authorization": "Bearer z"})
     for v in result.values():
         assert v == "<redacted: secret field>"
+
+
+def test_redaction_handles_non_string_dict_keys() -> None:
+    os.environ["TRACE_CONTENT"] = "full"
+    result = redact_for_trace({
+        1: "one",
+        ("tuple", "key"): "two",
+        "nested": {2: "three", "access_token": "secret"},
+    })
+
+    assert result[1] == "one"
+    assert result[("tuple", "key")] == "two"
+    assert result["nested"][2] == "three"
+    assert result["nested"]["access_token"] == "<redacted: secret field>"
 
 
 def test_secret_pattern_strings_are_redacted_in_full_mode() -> None:

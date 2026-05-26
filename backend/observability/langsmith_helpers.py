@@ -111,9 +111,9 @@ _REDACTED_STRING_CAP = 400
 _BYTES_REDACTION = "<redacted: binary content>"
 
 
-def _redact_secret_fields(value: Any, key: str | None = None) -> Any:
+def _redact_secret_fields(value: Any, key: Any | None = None) -> Any:
     """Recursively replace SECRET_FIELD_NAMES values and pattern-matched strings."""
-    if key is not None and key.lower() in SECRET_FIELD_NAMES:
+    if isinstance(key, str) and key.lower() in SECRET_FIELD_NAMES:
         return "<redacted: secret field>"
     if isinstance(value, (bytes, bytearray, memoryview)):
         return _BYTES_REDACTION

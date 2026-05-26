@@ -39,6 +39,14 @@ export function ClarificationCard({
 
   const toggleSingle = (id: string) => {
     setSelectedIds([id]);
+    setFreeText("");
+  };
+
+  const updateSingleFreeText = (nextValue: string) => {
+    setFreeText(nextValue);
+    if (nextValue.trim().length > 0) {
+      setSelectedIds([]);
+    }
   };
 
   const toggleMulti = (id: string) => {
@@ -56,7 +64,9 @@ export function ClarificationCard({
   const canSubmit = (() => {
     if (disabled || submitting) return false;
     if (kind === "single_choice") {
-      return selectedIds.length === 1 || (clarification.free_text_allowed && freeText.trim().length > 0);
+      const hasSelectedOption = selectedIds.length === 1;
+      const hasFreeText = clarification.free_text_allowed && freeText.trim().length > 0;
+      return hasSelectedOption !== hasFreeText;
     }
     if (kind === "multi_choice") {
       const min = clarification.validation?.min_selections ?? 1;
@@ -118,7 +128,7 @@ export function ClarificationCard({
           {kind === "single_choice" && clarification.free_text_allowed ? (
             <FreeTextRow
               value={freeText}
-              onChange={setFreeText}
+              onChange={updateSingleFreeText}
               disabled={disabled || submitting}
               placeholder="Or type your own answer..."
               ariaLabel="Type a different clarification answer"

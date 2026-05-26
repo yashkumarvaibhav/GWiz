@@ -136,6 +136,16 @@ def test_single_choice_zero_with_free_text_allowed_accepts_free_text() -> None:
     _validate_clarification_answer(run, answer)
 
 
+def test_single_choice_rejects_selection_plus_free_text() -> None:
+    run = _run_with_pending({
+        "kind": "single_choice", "option_ids": ["a", "b"],
+        "free_text_allowed": True,
+    })
+    answer = ClarificationAnswer(selected_option_ids=["a"], free_text="my custom answer")
+    with pytest.raises(HTTPException, match="not both"):
+        _validate_clarification_answer(run, answer)
+
+
 def test_single_choice_zero_without_free_text_rejects() -> None:
     run = _run_with_pending({
         "kind": "single_choice", "option_ids": ["a", "b"],

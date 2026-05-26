@@ -983,9 +983,13 @@ export default function App() {
   const [calendarView, setCalendarView] = useState<CalendarViewMode>("agenda");
   const [chatBootstrapping, setChatBootstrapping] = useState(false);
   const [chatBusy, setChatBusy] = useState(false);
-  // Phase 7 M4.3: clarification card state. Only one card visible at a time
-  // (on the last assistant message); error string surfaces submit failures.
-  const [clarificationError, setClarificationError] = useState<string | undefined>(undefined);
+  // Phase 7 M4.3: clarification submit errors are scoped to the card that
+  // produced them so a later/session-switched card does not inherit stale text.
+  const [clarificationError, setClarificationError] = useState<{
+    sessionId: string;
+    clarificationId: string;
+    message: string;
+  } | null>(null);
   const [chatError, setChatError] = useState<string | null>(null);
   const [confirmationBusy, setConfirmationBusy] = useState<ConfirmationAction | null>(null);
   const [destructiveConfirmed, setDestructiveConfirmed] = useState(false);
@@ -1530,6 +1534,7 @@ export default function App() {
     setSessionTitleDraft(activeSession?.session.title ?? "");
     setSessionRenameOpen(false);
     setSessionDeleteConfirming(false);
+    setClarificationError(null);
   }, [activeSession?.session.id, activeSession?.session.title]);
 
   const query = new URLSearchParams(window.location.search);
@@ -2188,7 +2193,7 @@ export default function App() {
     answer: { selected_option_ids: string[]; free_text: string | null },
   ) => {
     setChatBusy(true);
-    setClarificationError(undefined);
+    setClarificationError(null);
     try {
       const response = await submitClarificationAnswer(sessionId, clarificationId, answer);
       syncSessionSummary(response.session);
@@ -2215,7 +2220,7 @@ export default function App() {
       const message = requestError instanceof Error
         ? requestError.message
         : "Unable to submit the answer.";
-      setClarificationError(message);
+      setClarificationError({ sessionId, clarificationId, message });
     } finally {
       setChatBusy(false);
     }
@@ -2767,6 +2772,13 @@ export default function App() {
                               const clarification = metadata?._planner_clarification;
                               const showClarification =
                                 Boolean(clarification) && isLastAssistant && !pendingConfirmation;
+                              const clarificationErrorMessage =
+                                clarificationError &&
+                                clarification &&
+                                clarificationError.sessionId === activeSession.session.id &&
+                                clarificationError.clarificationId === clarification.clarification_id
+                                  ? clarificationError.message
+                                  : undefined;
                               return (
                                 <article className={`message-card ${message.role === "user" ? "user" : "assistant"}`} key={message.id}>
                                   <span className="message-role">{message.role === "user" ? "You" : "Assistant"}</span>
@@ -2779,7 +2791,7 @@ export default function App() {
                                     <ClarificationCard
                                       clarification={clarification}
                                       disabled={chatBusy}
-                                      errorMessage={clarificationError}
+                                      errorMessage={clarificationErrorMessage}
                                       onSubmit={async (answer) => {
                                         await handleClarificationSubmit(
                                           activeSession.session.id,

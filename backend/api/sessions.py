@@ -2,11 +2,10 @@ from __future__ import annotations
 
 import json
 import re
-import threading
-from weakref import WeakValueDictionary
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
+from backend.api.session_locks import get_session_lock as _get_session_lock
 from backend.chat_engine import handle_chat_turn
 from backend.observability.langsmith_helpers import redact_for_trace, turn_span
 from backend.config.config import get_settings as _get_settings_for_planner
@@ -16,41 +15,6 @@ from backend.models.schemas import ChatSessionSummary, ConfirmationRecord, Creat
 
 
 router = APIRouter(prefix="/sessions", tags=["sessions"])
-
-
-class _SessionLock:
-    """Weakrefable context manager around an RLock."""
-
-    __slots__ = ("_lock", "__weakref__")
-
-    def __init__(self) -> None:
-        self._lock = threading.RLock()
-
-    def __enter__(self):
-        return self._lock.__enter__()
-
-    def __exit__(self, exc_type, exc, tb):
-        return self._lock.__exit__(exc_type, exc, tb)
-
-
-# Phase 7 M2.4 (PHASE-07.20): per-session re-entrant lock so concurrent
-# POSTs to the same session serialize cleanly. RLock because a planner
-# step that calls back through code holding the same lock should not
-# self-deadlock. WeakValueDictionary so lock wrappers are GC'd when no
-# thread holds them — no manual cleanup. _session_locks_creation_lock
-# protects the dict's own first-insert race.
-_session_locks: WeakValueDictionary[str, _SessionLock] = WeakValueDictionary()
-_session_locks_creation_lock = threading.Lock()
-
-
-def _get_session_lock(session_id: str) -> _SessionLock:
-    with _session_locks_creation_lock:
-        lock = _session_locks.get(session_id)
-        if lock is None:
-            lock = _SessionLock()
-            _session_locks[session_id] = lock
-        return lock
-
 
 def _derive_session_title(text: str) -> str:
     cleaned = re.sub(r"\s+", " ", text).strip()

@@ -178,9 +178,12 @@ class RecordedProvider:
         if not self._tape_path.exists():
             return []
         try:
-            return json.loads(self._tape_path.read_text(encoding="utf-8"))
+            entries = json.loads(self._tape_path.read_text(encoding="utf-8"))
         except json.JSONDecodeError as exc:
             raise RuntimeError(f"Tape file is not valid JSON: {self._tape_path}") from exc
+        if not isinstance(entries, list):
+            raise RuntimeError(f"Tape file must contain a JSON list: {self._tape_path}")
+        return [_normalize_tape_entry(entry) for entry in entries]
 
     def _save_tape(self) -> None:
         self._tape_path.parent.mkdir(parents=True, exist_ok=True)
@@ -197,6 +200,10 @@ class RecordedProvider:
 def _normalize_content(content: Any) -> dict[str, Any]:
     """Coerce a google.genai types.Content (or already-dict shape) to plain dict."""
     if isinstance(content, dict):
+        try:
+            return types.Content.model_validate(content).model_dump(mode="json")
+        except (TypeError, ValueError):
+            pass
         return content
     if hasattr(content, "model_dump"):
         return content.model_dump(mode="json")
@@ -230,6 +237,51 @@ def _normalize_structured_request(
         "system_instruction": system_instruction,
         "contents": [_normalize_content(c) for c in contents],
     }
+
+
+def _normalize_loaded_request(entry: dict[str, Any]) -> dict[str, Any]:
+    request = dict(entry.get("request") or {})
+    response = dict(entry.get("response") or {})
+    kind = request.get("kind")
+    if not kind:
+        kind = "structured" if request.get("schema_name") or response.get("kind") == "structured" else "content"
+
+    contents = [_normalize_content(c) for c in request.get("contents", [])]
+    if kind == "structured":
+        response_payload = response.get("payload") if isinstance(response.get("payload"), dict) else {}
+        schema_fields = request.get("schema_fields")
+        if schema_fields is None:
+            schema_fields = sorted(response_payload.keys())
+        return {
+            "kind": "structured",
+            "schema_name": str(request.get("schema_name") or ""),
+            "schema_fields": sorted(schema_fields),
+            "system_instruction": str(request.get("system_instruction") or ""),
+            "contents": contents,
+        }
+
+    return {
+        "kind": "content",
+        "system_instruction": str(request.get("system_instruction") or ""),
+        "contents": contents,
+        "function_declarations": request.get("function_declarations") or [],
+    }
+
+
+def _normalize_tape_entry(entry: Any) -> dict[str, Any]:
+    if not isinstance(entry, dict):
+        raise RuntimeError("Tape entries must be JSON objects")
+
+    normalized = dict(entry)
+    normalized_request = _normalize_loaded_request(normalized)
+    normalized["request"] = normalized_request
+
+    request_hash = str(normalized.get("request_hash") or "")
+    expected_hash = _hash_request(normalized_request)
+    if not request_hash or request_hash.startswith("PLACEHOLDER") or request_hash != expected_hash:
+        normalized["request_hash"] = expected_hash
+
+    return normalized
 
 
 def _hash_request(normalized: dict[str, Any]) -> str:

@@ -15,6 +15,7 @@ Phase 7 M4.1. Verifies end-to-end:
 
 from __future__ import annotations
 
+import threading
 import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -38,7 +39,7 @@ from backend.agents.saver import setup_saver
 from backend.chat_engine import TurnResult
 from backend.config.config import get_settings
 from backend.persistence.db import connect, initialize_database
-from backend.persistence.planner_runs import get_planner_run
+from backend.persistence.planner_runs import create_planner_run, get_planner_run, update_status
 
 
 @pytest.fixture
@@ -246,6 +247,71 @@ def test_endpoint_returns_409_for_unknown_clarification(
         )
         assert response.status_code == 409
         assert "abandoned" in response.json()["detail"].lower() or "stale" in response.json()["detail"].lower() or "no matching" in response.json()["detail"].lower()
+    finally:
+        from backend.dependencies import get_current_user
+        from backend.main import app
+        app.dependency_overrides.pop(get_current_user, None)
+
+
+def test_clarification_endpoint_uses_session_lock(
+    temp_db_and_saver, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _seed()
+    create_planner_run(
+        run_id="run_lock",
+        user_id="u_c",
+        chat_session_id="s_c",
+        user_message_id="m_c",
+    )
+    update_status(
+        run_id="run_lock",
+        next_status="interrupted_clarify",
+        pending_kind="clarify",
+        pending_clarification_id="clar_lock",
+        metadata={
+            "pending_clarification": {
+                "clarification_id": "clar_lock",
+                "kind": "free_text",
+                "option_ids": [],
+                "free_text_allowed": True,
+                "validation": {},
+            }
+        },
+    )
+
+    monkeypatch.setattr(
+        planner_module,
+        "resume_with_clarification_answer",
+        lambda **kwargs: TurnResult(assistant_content="resumed under lock", tool_calls=[]),
+    )
+
+    from backend.api.session_locks import get_session_lock
+
+    client = _make_test_client(temp_db_and_saver, monkeypatch)
+    started = threading.Event()
+    finished = threading.Event()
+    result: dict[str, int] = {}
+
+    def post_answer() -> None:
+        started.set()
+        response = client.post(
+            "/sessions/s_c/clarifications/clar_lock/answer",
+            json={"free_text": "answer", "selected_option_ids": []},
+        )
+        result["status_code"] = response.status_code
+        finished.set()
+
+    try:
+        lock = get_session_lock("s_c")
+        with lock:
+            thread = threading.Thread(target=post_answer)
+            thread.start()
+            assert started.wait(timeout=1.0)
+            assert not finished.wait(timeout=0.1)
+
+        thread.join(timeout=2.0)
+        assert not thread.is_alive()
+        assert result["status_code"] == 200
     finally:
         from backend.dependencies import get_current_user
         from backend.main import app

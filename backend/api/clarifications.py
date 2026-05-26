@@ -23,6 +23,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 
+from backend.api.session_locks import get_session_lock
 from backend.api.sessions import (
     _serialize_confirmation,
     _serialize_message,
@@ -191,6 +192,22 @@ def submit_clarification_answer(
     clarification_id: str,
     payload: ClarificationAnswer,
     current_user: CurrentUser = Depends(get_current_user),
+) -> ClarificationResumeResponse:
+    with get_session_lock(session_id):
+        return _submit_clarification_answer_locked(
+            session_id=session_id,
+            clarification_id=clarification_id,
+            payload=payload,
+            current_user=current_user,
+        )
+
+
+def _submit_clarification_answer_locked(
+    *,
+    session_id: str,
+    clarification_id: str,
+    payload: ClarificationAnswer,
+    current_user: CurrentUser,
 ) -> ClarificationResumeResponse:
     # Lazy import — planner module owns the SqliteSaver lifecycle.
     from backend.agents.planner import resume_with_clarification_answer

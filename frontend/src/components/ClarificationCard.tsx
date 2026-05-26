@@ -29,6 +29,9 @@ export function ClarificationCard({
   const options = clarification.options ?? [];
   const questionId = `clarification-${clarification.clarification_id}-question`;
   const optionGroupName = `clarification-${clarification.clarification_id}-options`;
+  const maxSelections = kind === "multi_choice"
+    ? clarification.validation?.max_selections ?? null
+    : null;
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [freeText, setFreeText] = useState<string>("");
@@ -39,9 +42,15 @@ export function ClarificationCard({
   };
 
   const toggleMulti = (id: string) => {
-    setSelectedIds((prev) =>
-      prev.includes(id) ? prev.filter((existing) => existing !== id) : [...prev, id],
-    );
+    setSelectedIds((prev) => {
+      if (prev.includes(id)) {
+        return prev.filter((existing) => existing !== id);
+      }
+      if (maxSelections !== null && prev.length >= maxSelections) {
+        return prev;
+      }
+      return [...prev, id];
+    });
   };
 
   const canSubmit = (() => {
@@ -51,7 +60,7 @@ export function ClarificationCard({
     }
     if (kind === "multi_choice") {
       const min = clarification.validation?.min_selections ?? 1;
-      return selectedIds.length >= min;
+      return selectedIds.length >= min && (maxSelections === null || selectedIds.length <= maxSelections);
     }
     if (kind === "free_text") {
       return freeText.trim().length > 0;
@@ -120,17 +129,21 @@ export function ClarificationCard({
 
       {kind === "multi_choice" ? (
         <div className="clarification-card__options" role="group" aria-labelledby={questionId}>
-          {options.map((opt) => (
-            <OptionRow
-              key={opt.id}
-              option={opt}
-              checked={selectedIds.includes(opt.id)}
-              kind="checkbox"
-              name={optionGroupName}
-              disabled={disabled || submitting}
-              onChange={() => toggleMulti(opt.id)}
-            />
-          ))}
+          {options.map((opt) => {
+            const checked = selectedIds.includes(opt.id);
+            const maxReached = maxSelections !== null && selectedIds.length >= maxSelections;
+            return (
+              <OptionRow
+                key={opt.id}
+                option={opt}
+                checked={checked}
+                kind="checkbox"
+                name={optionGroupName}
+                disabled={disabled || submitting || (!checked && maxReached)}
+                onChange={() => toggleMulti(opt.id)}
+              />
+            );
+          })}
           {clarification.free_text_allowed ? (
             <FreeTextRow
               value={freeText}

@@ -12,10 +12,10 @@ from pathlib import Path
 
 import pytest
 from google.genai import types
+from pydantic import BaseModel
 
 from backend.llm.providers import (
     LLMFunctionCallRequest,
-    LLMProvider,
     LLMResponse,
 )
 from tests.agents.recorded_provider import (
@@ -51,6 +51,10 @@ class _StubProvider:
 
 def _text_content(role: str, text: str) -> types.Content:
     return types.Content(role=role, parts=[types.Part(text=text)])
+
+
+class _StructuredDemo(BaseModel):
+    answer: str
 
 
 # ---------------------------------------------------------------------------
@@ -199,6 +203,71 @@ def test_example_tape_fixtures_are_well_formed(fixture_name: str) -> None:
     assert "function_declarations" in entry["request"]
     assert "text" in entry["response"]
     assert "function_calls" in entry["response"]
+
+
+def test_example_text_tape_replays_without_manual_hash_fixup() -> None:
+    fixture_path = Path(__file__).parent / "tapes" / "example_text_only.json"
+    replayer = RecordedProvider(fixture_path, mode="replay")
+
+    out = replayer.generate_content(
+        contents=[_text_content("user", "What time is it in Tokyo?")],
+        system_instruction="You are a helpful assistant.",
+        function_declarations=[],
+    )
+
+    assert "Tokyo" in out.text
+    assert out.function_calls == []
+
+
+def test_example_function_call_tape_replays_without_manual_hash_fixup() -> None:
+    fixture_path = Path(__file__).parent / "tapes" / "example_with_function_call.json"
+    replayer = RecordedProvider(fixture_path, mode="replay")
+
+    out = replayer.generate_content(
+        contents=[_text_content("user", "Show my unread emails.")],
+        system_instruction="You can call gws_exec to run Google Workspace commands.",
+        function_declarations=[
+            {
+                "name": "gws_exec",
+                "description": "Execute a gws CLI command.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"argv": {"type": "array", "items": {"type": "string"}}},
+                    "required": ["argv"],
+                },
+            }
+        ],
+    )
+
+    assert len(out.function_calls) == 1
+    assert out.function_calls[0].name == "gws_exec"
+
+
+def test_legacy_structured_tape_replays_without_kind_or_hash(tmp_path: Path) -> None:
+    tape = tmp_path / "structured_legacy.json"
+    tape.write_text(
+        json.dumps([
+            {
+                "request_hash": "PLACEHOLDER_WILL_BE_RECOMPUTED_AT_TEST_TIME",
+                "request": {
+                    "schema_name": "_StructuredDemo",
+                    "system_instruction": "Return structured data.",
+                    "contents": [{"role": "user", "parts": [{"text": "ping"}]}],
+                },
+                "response": {"kind": "structured", "payload": {"answer": "pong"}},
+                "recorded_at": "2026-05-24T10:00:00+00:00",
+            }
+        ])
+    )
+
+    replayer = RecordedProvider(tape, mode="replay")
+    out = replayer.generate_structured(
+        schema=_StructuredDemo,
+        system_instruction="Return structured data.",
+        contents=[_text_content("user", "ping")],
+    )
+
+    assert out.answer == "pong"
 
 
 # ---------------------------------------------------------------------------

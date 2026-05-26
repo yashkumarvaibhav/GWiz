@@ -230,14 +230,21 @@ def get_or_create_confirmation_for_planner_step(
             )
             connection.commit()
         except sqlite3.IntegrityError:
-            # Concurrent insert raced us; the unique index caught it.
-            # Re-fetch the row that won.
-            pass
+            # Expected only when a concurrent replay inserted the same nonce
+            # first. Preserve unrelated integrity failures, such as FK errors.
+            fetched = connection.execute(
+                "SELECT * FROM confirmations WHERE planner_confirmation_nonce = ?",
+                (nonce,),
+            ).fetchone()
+            if fetched is None:
+                raise
+            return dict(fetched)
         fetched = connection.execute(
             "SELECT * FROM confirmations WHERE planner_confirmation_nonce = ?",
             (nonce,),
         ).fetchone()
-    assert fetched is not None  # we either inserted or someone else did
+    if fetched is None:
+        raise RuntimeError("Confirmation insert succeeded but row could not be fetched by nonce")
     return dict(fetched)
 
 

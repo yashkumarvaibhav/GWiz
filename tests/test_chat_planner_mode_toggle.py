@@ -19,6 +19,7 @@ during M2 (planner always bypasses).
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import tempfile
 import threading
 import time
@@ -180,6 +181,44 @@ def test_default_mode_uses_simple_loop_not_planner(
     # No planner_run row created
     runs = list_runs_for_session(session_id)
     assert runs == []
+
+
+def test_assistant_preview_trace_metadata_is_hard_capped(
+    authed_session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, user_id, session_id = authed_session
+    settings = get_settings()
+    monkeypatch.setattr(settings, "chat_planner_mode", "off", raising=True)
+    monkeypatch.setenv("TRACE_CONTENT", "full")
+
+    import backend.api.sessions as sessions_module
+
+    long_response = "A" * 1200
+    monkeypatch.setattr(
+        sessions_module,
+        "handle_chat_turn",
+        lambda **kwargs: TurnResult(assistant_content=long_response, tool_calls=[]),
+    )
+
+    captured_metadata: dict = {}
+
+    class FakeSpan:
+        def __init__(self) -> None:
+            self.metadata: dict = {}
+
+    @contextmanager
+    def fake_turn_span(**kwargs):
+        span = FakeSpan()
+        yield span
+        captured_metadata.update(span.metadata)
+
+    monkeypatch.setattr(sessions_module, "turn_span", fake_turn_span)
+
+    response = client.post(f"/sessions/{session_id}/messages", json={"text": "hello"})
+
+    assert response.status_code == 200, response.text
+    assert captured_metadata["assistant_preview"] == "A" * 800
 
 
 # ---------------------------------------------------------------------------

@@ -27,11 +27,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from google.genai import types
 
 import backend.agents.planner_graph as planner_graph_module
 from backend.agents.planner_graph import (
-    DecomposeIntent,
     IntentItem,
     MAX_PLANNER_STEPS,
     PlanOutput,
@@ -43,7 +41,6 @@ from backend.agents.planner_graph import (
     check_progress,
     execute_step,
     plan,
-    synthesize,
 )
 from backend.chat_engine import TurnResult, ToolExecution
 from backend.config.config import get_settings
@@ -53,7 +50,6 @@ from backend.persistence.db import (
     get_or_create_confirmation_for_planner_step,
     initialize_database,
 )
-from backend.persistence.planner_runs import create_planner_run, get_planner_run
 
 
 @pytest.fixture
@@ -368,3 +364,20 @@ def test_get_or_create_returns_same_id_on_replay(temp_db: Path) -> None:
     md = json.loads(second["metadata_json"])
     assert md["planner_run_id"] == "m1"
     assert md["step_id"] == "s1"
+
+
+def test_get_or_create_reraises_non_nonce_integrity_errors(temp_db: Path) -> None:
+    """Only the expected unique-nonce replay race is swallowed."""
+    with pytest.raises(sqlite3.IntegrityError):
+        get_or_create_confirmation_for_planner_step(
+            nonce="not-a-race",
+            planner_run_id="missing-message",
+            thread_id="missing-session:missing-message",
+            step_id="s1",
+            chat_session_id="missing-session",
+            user_id="missing-user",
+            argv=["gmail", "users", "messages", "send"],
+            preview={"to": "a@b.c"},
+            risk_class="mutation",
+            created_from_node="execute_step",
+        )

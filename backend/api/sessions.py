@@ -348,9 +348,10 @@ def _post_message_locked(
         # Attach minimal structural metadata to the span (no user content).
         _span.metadata["had_pending_confirmation"] = pending_confirmation is not None
         _span.metadata["tool_call_count"] = len(persisted_tool_calls)
-        # Truncated assistant preview for trace UX; redact_for_trace enforces
-        # the hard secret blocklist + truncation policy.
-        _span.metadata["assistant_preview"] = redact_for_trace(turn_result.assistant_content)
+        # Bounded assistant preview for trace UX; redact_for_trace still
+        # enforces the hard secret blocklist/content policy.
+        preview_text = turn_result.assistant_content or ""
+        _span.metadata["assistant_preview"] = redact_for_trace(preview_text[:800])
 
         return PostMessageResponse(
             session=_serialize_session(session_row),

@@ -7,13 +7,12 @@ the user can answer. The card POSTs here with the typed ClarificationAnswer.
 This endpoint:
 - Validates the user owns the session.
 - Locates the corresponding planner_run in 'interrupted_clarify' state.
-- Validates option IDs against the saved clarification payload
-  (M4.1 ships free_text + simple option lists; multi_choice/danger
-  validation rounds out in M4.3 when the schema gets richer).
+- Validates option IDs and kind-specific answer rules against the saved
+  clarification payload.
 - Resumes the graph via planner.resume_with_clarification_answer().
-- Persists the assistant message and returns the same PostMessageResponse
-  shape the chat turn endpoint uses, so the frontend can treat it as a
-  normal turn completion.
+- Persists both the user's answer and the planner continuation, then returns
+  a ClarificationResumeResponse that includes any pending confirmation
+  produced while resuming the planner.
 """
 
 from __future__ import annotations
@@ -39,7 +38,6 @@ from backend.persistence.db import (
     get_confirmation,
     get_chat_session,
 )
-from backend.persistence.planner_runs import get_planner_run
 
 
 router = APIRouter(prefix="/sessions", tags=["clarifications"])
@@ -193,7 +191,7 @@ def submit_clarification_answer(
     clarification_id: str,
     payload: ClarificationAnswer,
     current_user: CurrentUser = Depends(get_current_user),
-) -> PostMessageResponse:
+) -> ClarificationResumeResponse:
     # Lazy import — planner module owns the SqliteSaver lifecycle.
     from backend.agents.planner import resume_with_clarification_answer
 
@@ -259,9 +257,9 @@ def submit_clarification_answer(
         },
     )
 
-    # 4. Persist the assistant message just like api/sessions.post_message
-    #    does. The clarification answer itself is NOT persisted as a user
-    #    message — it's metadata on the existing turn, not a new turn.
+    # 4. Persist the planner's continuation assistant message just like
+    #    api/sessions.post_message does. The user's answer was already
+    #    persisted above as user_answer_message.
     assistant_metadata_json = (
         json.dumps(turn_result.metadata, ensure_ascii=False)
         if turn_result.metadata
@@ -297,6 +295,8 @@ def submit_clarification_answer(
     #    answer message AND the planner's continuation. Frontend appends
     #    both to the transcript so the user sees their answer in chat.
     session_row = get_chat_session(current_user.id, session_id)
+    if session_row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
     return ClarificationResumeResponse(
         session=_serialize_session(session_row),
         user_message=_serialize_message(user_answer_message),

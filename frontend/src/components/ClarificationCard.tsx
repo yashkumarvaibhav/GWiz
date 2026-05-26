@@ -27,6 +27,8 @@ export function ClarificationCard({
 }: ClarificationCardProps) {
   const kind = clarification.kind;
   const options = clarification.options ?? [];
+  const questionId = `clarification-${clarification.clarification_id}-question`;
+  const optionGroupName = `clarification-${clarification.clarification_id}-options`;
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [freeText, setFreeText] = useState<string>("");
@@ -78,24 +80,27 @@ export function ClarificationCard({
     <div
       className={`clarification-card clarification-card--${kind}`}
       role="region"
-      aria-label="Clarification needed"
+      aria-labelledby={questionId}
     >
       <div className="clarification-card__header">
         <span className="clarification-card__badge">Clarification</span>
-        <p className="clarification-card__question">{clarification.question}</p>
+        <p className="clarification-card__question" id={questionId}>
+          {clarification.question}
+        </p>
         {clarification.secondary ? (
           <p className="clarification-card__secondary">{clarification.secondary}</p>
         ) : null}
       </div>
 
       {kind === "single_choice" || kind === "confirm_danger" ? (
-        <div className="clarification-card__options" role="radiogroup">
+        <div className="clarification-card__options" role="radiogroup" aria-labelledby={questionId}>
           {options.map((opt) => (
             <OptionRow
               key={opt.id}
               option={opt}
               checked={selectedIds.includes(opt.id)}
               kind="radio"
+              name={optionGroupName}
               danger={kind === "confirm_danger" && opt.id === "confirm"}
               disabled={disabled || submitting}
               onChange={() => toggleSingle(opt.id)}
@@ -107,19 +112,21 @@ export function ClarificationCard({
               onChange={setFreeText}
               disabled={disabled || submitting}
               placeholder="Or type your own answer..."
+              ariaLabel="Type a different clarification answer"
             />
           ) : null}
         </div>
       ) : null}
 
       {kind === "multi_choice" ? (
-        <div className="clarification-card__options" role="group">
+        <div className="clarification-card__options" role="group" aria-labelledby={questionId}>
           {options.map((opt) => (
             <OptionRow
               key={opt.id}
               option={opt}
               checked={selectedIds.includes(opt.id)}
               kind="checkbox"
+              name={optionGroupName}
               disabled={disabled || submitting}
               onChange={() => toggleMulti(opt.id)}
             />
@@ -130,6 +137,7 @@ export function ClarificationCard({
               onChange={setFreeText}
               disabled={disabled || submitting}
               placeholder="Add a note (optional)..."
+              ariaLabel="Add clarification note"
             />
           ) : null}
         </div>
@@ -141,6 +149,7 @@ export function ClarificationCard({
           onChange={setFreeText}
           disabled={disabled || submitting}
           placeholder="Type your answer..."
+          ariaLabel="Type your clarification answer"
           autoFocus
         />
       ) : null}
@@ -175,6 +184,7 @@ function OptionRow({
   option,
   checked,
   kind,
+  name,
   danger,
   disabled,
   onChange,
@@ -182,6 +192,7 @@ function OptionRow({
   option: PlannerClarificationOption;
   checked: boolean;
   kind: "radio" | "checkbox";
+  name: string;
   danger?: boolean;
   disabled: boolean;
   onChange: () => void;
@@ -194,6 +205,7 @@ function OptionRow({
     >
       <input
         type={kind}
+        name={name}
         checked={checked}
         onChange={onChange}
         disabled={disabled}
@@ -211,12 +223,14 @@ function FreeTextRow({
   onChange,
   disabled,
   placeholder,
+  ariaLabel,
   autoFocus,
 }: {
   value: string;
   onChange: (next: string) => void;
   disabled: boolean;
   placeholder: string;
+  ariaLabel: string;
   autoFocus?: boolean;
 }) {
   return (
@@ -225,6 +239,7 @@ function FreeTextRow({
       value={value}
       onChange={(event) => onChange(event.target.value)}
       placeholder={placeholder}
+      aria-label={ariaLabel}
       disabled={disabled}
       rows={2}
       autoFocus={autoFocus}

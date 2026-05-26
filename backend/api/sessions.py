@@ -7,7 +7,7 @@ from weakref import WeakValueDictionary
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
-from backend.chat_engine import TurnResult, handle_chat_turn
+from backend.chat_engine import handle_chat_turn
 from backend.observability.langsmith_helpers import redact_for_trace, turn_span
 from backend.config.config import get_settings as _get_settings_for_planner
 from backend.persistence.db import append_message, create_chat_session, create_confirmation, create_tool_call, delete_chat_session, get_chat_session, get_pending_confirmation, list_chat_sessions, list_messages, list_tool_calls, update_chat_session_title

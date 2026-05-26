@@ -37,6 +37,23 @@ DOC_ID_PATTERN = re.compile(r"\b[A-Za-z0-9_-]{20,}\b")
 EMAIL_PATTERN = re.compile(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}")
 
 
+def _preserve_document_reference(text: str, parsed: ParsedIntent) -> ParsedIntent:
+    """Keep exact Google Doc references even when an LLM returns a short label."""
+    if parsed.intent_type != "summarize_document":
+        return parsed
+
+    doc_url_match = DOC_URL_PATTERN.search(text)
+    if doc_url_match and doc_url_match.group(0) not in (parsed.task_name or ""):
+        parsed.task_name = doc_url_match.group(0).strip()
+        return parsed
+
+    doc_id_match = DOC_ID_PATTERN.search(text)
+    if doc_id_match and doc_id_match.group(0) not in (parsed.task_name or ""):
+        parsed.task_name = doc_id_match.group(0).strip()
+
+    return parsed
+
+
 def _extract_participants(text: str) -> list[str]:
     participants: list[str] = []
 
@@ -58,11 +75,11 @@ def _extract_participants(text: str) -> list[str]:
 def parse_email(text: str) -> ParsedIntent:
     llm_result = OpenAIIntentExtractor().extract(text)
     if llm_result is not None:
-        return llm_result
+        return _preserve_document_reference(text, llm_result)
 
     gemini_result = GeminiIntentExtractor().extract(text)
     if gemini_result is not None:
-        return gemini_result
+        return _preserve_document_reference(text, gemini_result)
 
     # Regex fallback (always reachable)
     lowered = text.lower()

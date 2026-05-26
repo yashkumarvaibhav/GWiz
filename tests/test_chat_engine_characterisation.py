@@ -268,6 +268,102 @@ def test_tool_payload_for_model_truncates_without_preview():
     assert isinstance(result.get("original_length"), int) and result["original_length"] > 0
 
 
+# -- R1: verification-intent detector ------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("recheck", True),
+        ("RECHECK!", True),
+        ("can you re-check that?", True),
+        ("Verify the grade for PA01", True),
+        ("are you sure those are right?", True),
+        ("Is that right", True),
+        ("is that accurate?", True),
+        ("double check please", True),
+        ("Double-check please", True),
+        ("check again", True),
+        ("confirm the time", True),
+        ("is that correct?", True),  # matches "that correct?"
+        ("hello there", False),
+        ("what are my marks", False),
+        ("recheckEnabled flag", False),  # phrase inside identifier
+        ("Conference is confirmed", False),  # "confirmed" ≠ "confirm"; lookahead rejects
+        ("verifying things", False),  # "verifying" ≠ "verify"
+        ("", False),
+    ],
+)
+def test_is_verification_intent(text, expected):
+    from backend.chat_engine import is_verification_intent
+
+    assert is_verification_intent(text) is expected
+
+
+# -- R1: prior-assistant tool-grounded inspector -------------------------------
+
+
+def test_prior_assistant_tool_grounded_true():
+    from backend.chat_engine import prior_assistant_was_tool_grounded
+
+    history = [
+        {"role": "user", "content": "marks?"},
+        {"role": "assistant", "content": "table", "metadata_json": '{"tool_grounded": true}'},
+        {"role": "user", "content": "recheck"},
+    ]
+    assert prior_assistant_was_tool_grounded(history) is True
+
+
+def test_prior_assistant_tool_grounded_false_when_flag_absent():
+    from backend.chat_engine import prior_assistant_was_tool_grounded
+
+    history = [
+        {"role": "user", "content": "marks?"},
+        {"role": "assistant", "content": "table", "metadata_json": '{}'},
+        {"role": "user", "content": "recheck"},
+    ]
+    assert prior_assistant_was_tool_grounded(history) is False
+
+
+def test_prior_assistant_tool_grounded_false_when_no_prior_assistant():
+    from backend.chat_engine import prior_assistant_was_tool_grounded
+
+    history = [{"role": "user", "content": "first message"}]
+    assert prior_assistant_was_tool_grounded(history) is False
+
+
+def test_prior_assistant_tool_grounded_walks_backwards():
+    """If the most recent assistant message lacks the flag but an earlier
+    one had it, we only consult the MOST RECENT assistant message — older
+    state is not what R1 needs."""
+    from backend.chat_engine import prior_assistant_was_tool_grounded
+
+    history = [
+        {"role": "user", "content": "first"},
+        {"role": "assistant", "content": "first", "metadata_json": '{"tool_grounded": true}'},
+        {"role": "user", "content": "casual"},
+        {"role": "assistant", "content": "casual reply", "metadata_json": '{"tool_grounded": false}'},
+        {"role": "user", "content": "recheck"},
+    ]
+    assert prior_assistant_was_tool_grounded(history) is False
+
+
+def test_prior_assistant_tool_grounded_handles_dict_metadata():
+    """Some callers pass already-parsed dicts (e.g. tests construct history
+    in-memory); the helper must accept either form."""
+    from backend.chat_engine import prior_assistant_was_tool_grounded
+
+    history = [{"role": "assistant", "content": "x", "metadata_json": {"tool_grounded": True}}]
+    assert prior_assistant_was_tool_grounded(history) is True
+
+
+def test_prior_assistant_tool_grounded_handles_malformed_json():
+    from backend.chat_engine import prior_assistant_was_tool_grounded
+
+    history = [{"role": "assistant", "content": "x", "metadata_json": "{not json"}]
+    assert prior_assistant_was_tool_grounded(history) is False
+
+
 def test_tool_payload_for_model_truncation_carries_exit_code_and_argv():
     """The truncation shape is on `result` only; other top-level fields stay intact."""
     from backend.chat_engine import MAX_TOOL_RESULT_CHARS, _tool_payload_for_model

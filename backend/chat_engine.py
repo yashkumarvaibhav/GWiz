@@ -60,12 +60,46 @@ from backend.llm.providers import (
 
 # Text helpers moved to backend.utils.text in phase 4b.
 from backend.utils.text import clean_text as _clean_text, shorten_for_prompt as _shorten_for_prompt
-from backend.observability.langsmith_helpers import tool_span
+from backend.observability.langsmith_helpers import emit_event, tool_span
 
 
 MAX_LLM_HISTORY_MESSAGES = 12
 MAX_LLM_TOOL_STEPS = 8
+# HALLUCINATION_MITIGATION_PLAN.md §5 R1: when the verification-intent gate
+# fires, one additional LLM pass is reserved beyond the regular step cap so
+# the model can re-issue a fresh read-only call without being denied by the
+# loop's normal exhaustion. The bonus iteration is consumed only when the
+# gate explicitly arms it; the regular tool loop sees no change to its cap.
+VERIFICATION_RETRY_EXTRA = 1
 MAX_TOOL_RESULT_CHARS = 12000
+
+# HALLUCINATION_MITIGATION_PLAN.md §5 R1: closed, lexical phrase set.
+# Whole-word/phrase, case-insensitive. Fuzzy matching is an explicit
+# follow-up after trace evidence (Codex amendment #1).
+VERIFICATION_INTENT_PHRASES: tuple[str, ...] = (
+    "recheck",
+    "re-check",
+    "verify",
+    "are you sure",
+    "is that right",
+    "is that accurate",
+    "double check",
+    "double-check",
+    "check again",
+    "confirm",
+    "that correct?",
+)
+
+R1_RETRY_PROMPT_TEXT = (
+    "You must call gws_exec for tool-grounded data on a verification intent. "
+    "Re-issue the appropriate read-only call before answering."
+)
+
+R1_REFUSAL_TEXT = (
+    "I can only verify this by re-querying the source, but my last attempt "
+    "didn't make the tool call. Try the question again, or rephrase what you "
+    "want me to verify."
+)
 FALLBACK_ONLY_PREFIX = "This M4 preview currently supports"
 DEFAULT_CALENDAR_TIME_ZONE = "Asia/Kolkata"
 TIME_TOKEN_PATTERN = r"\d{1,2}(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)?"
@@ -821,6 +855,73 @@ def compute_tool_grounded(tool_calls: Sequence[ToolExecution]) -> bool:
     return False
 
 
+_VERIFICATION_INTENT_RE = re.compile(
+    r"(?<![A-Za-z0-9])(?:"
+    + "|".join(re.escape(phrase) for phrase in VERIFICATION_INTENT_PHRASES)
+    + r")(?![A-Za-z0-9])",
+    flags=re.IGNORECASE,
+)
+
+
+def is_verification_intent(text: str) -> bool:
+    """Lexical detector for R1 (HALLUCINATION_MITIGATION_PLAN.md §5 R1).
+
+    Whole-word/phrase match, case-insensitive, against the closed set in
+    `VERIFICATION_INTENT_PHRASES`. No fuzzy matching, no near-restatement
+    detection — explicit follow-up after trace evidence (Codex amendment #1).
+
+    Phrase boundaries use a non-letter/digit lookbehind/lookahead rather than
+    `\\b` so phrases like "is that right" still match in "Wait — is that
+    right?" without false-matching "recheck" inside an identifier like
+    `recheckEnabled`.
+    """
+    if not text:
+        return False
+    return bool(_VERIFICATION_INTENT_RE.search(text))
+
+
+def prior_assistant_was_tool_grounded(history: Sequence[Mapping[str, Any]]) -> bool:
+    """Walk history backward; return the most recent assistant message's
+    `metadata.tool_grounded` flag (persisted by PR-1 #1's plumbing).
+
+    Returns False if there is no prior assistant message, if metadata is
+    missing or malformed, or if the flag is absent / false. Safe to call on
+    an empty or new conversation.
+    """
+    for message in reversed(list(history)):
+        if str(message.get("role") or "") != "assistant":
+            continue
+        metadata_raw = _row_value(message, "metadata_json")
+        if metadata_raw is None:
+            return False
+        if isinstance(metadata_raw, str):
+            try:
+                metadata = json.loads(metadata_raw)
+            except json.JSONDecodeError:
+                return False
+        elif isinstance(metadata_raw, dict):
+            metadata = metadata_raw
+        else:
+            return False
+        if not isinstance(metadata, dict):
+            return False
+        return bool(metadata.get("tool_grounded"))
+    return False
+
+
+def _current_user_message_text(history: Sequence[Mapping[str, Any]]) -> str:
+    """Extract the latest user-role message text from `history`. Empty
+    string if the last message is not from the user (defensive — the
+    caller is expected to have appended the user turn before invoking
+    `_handle_llm_turn`)."""
+    if not history:
+        return ""
+    last = history[-1]
+    if str(last.get("role") or "") != "user":
+        return ""
+    return str(_row_value(last, "content") or "").strip()
+
+
 def _tool_error(tool: str, argv: list[str], message: str) -> ToolExecution:
     return ToolExecution(
         tool=tool,
@@ -889,7 +990,31 @@ def _handle_llm_turn(
     system_instruction = _build_system_instruction(user_email, granted_scopes, user_id=user_id)
     declarations = _function_declarations()
 
-    for _ in range(MAX_LLM_TOOL_STEPS):
+    # HALLUCINATION_MITIGATION_PLAN.md §5 R1: verification-intent gate.
+    # Preconditions computed once. The gate arms iff the current user message
+    # carries verification intent AND the prior assistant turn was
+    # tool-grounded. When armed, final-text emission without a fresh
+    # read-only call triggers ONE retry (consuming the reserved
+    # VERIFICATION_RETRY_EXTRA budget). Failure of that retry returns
+    # R1_REFUSAL_TEXT and emits a langsmith event.
+    settings = get_settings()
+    gate_enabled = str(getattr(settings, "verification_intent_gate", "on") or "on").lower() == "on"
+    gate_armed = False
+    if gate_enabled:
+        current_user_text = _current_user_message_text(conversation_history)
+        if current_user_text and is_verification_intent(current_user_text):
+            if prior_assistant_was_tool_grounded(conversation_history):
+                gate_armed = True
+    gate_retry_used = False
+
+    total_step_budget = MAX_LLM_TOOL_STEPS + VERIFICATION_RETRY_EXTRA
+    for step_index in range(total_step_budget):
+        # The bonus iteration past MAX_LLM_TOOL_STEPS is reserved exclusively
+        # for the verification-intent retry. Without an armed retry, the
+        # original step cap applies unchanged.
+        if step_index >= MAX_LLM_TOOL_STEPS and not gate_retry_used:
+            break
+
         response = provider.generate_content(
             contents=contents,
             system_instruction=system_instruction,
@@ -902,6 +1027,32 @@ def _handle_llm_turn(
         if not response.function_calls:
             assistant_text = _clean_text(response.text)
             if assistant_text:
+                # Gate fires only when the LLM is about to commit final text
+                # without a fresh read-only call on a verification-intent
+                # turn whose precondition was already armed.
+                if gate_armed and not compute_tool_grounded(tool_calls):
+                    if not gate_retry_used:
+                        gate_retry_used = True
+                        contents.append(
+                            types.Content(
+                                role="user",
+                                parts=[types.Part(text=R1_RETRY_PROMPT_TEXT)],
+                            )
+                        )
+                        emit_event(
+                            "verification_intent_gate.retry",
+                            metadata={"step_index": step_index},
+                        )
+                        continue
+                    emit_event(
+                        "verification_intent_gate.refused",
+                        metadata={"step_index": step_index},
+                    )
+                    return TurnResult(
+                        assistant_content=R1_REFUSAL_TEXT,
+                        tool_calls=tool_calls,
+                        metadata={"verification_intent_refusal": True},
+                    )
                 return TurnResult(assistant_content=assistant_text, tool_calls=tool_calls)
             break
 

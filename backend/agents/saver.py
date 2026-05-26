@@ -76,8 +76,7 @@ def setup_saver() -> SqliteSaver:
         conn.execute("PRAGMA foreign_keys=ON")
 
         saver = SqliteSaver(conn)
-        saver.setup()  # creates checkpoints + checkpoint_writes tables
-
+        saver.setup()  # creates checkpoints + writes tables (older versions used checkpoint_writes)
         _conn = conn
         _saver = saver
         return saver

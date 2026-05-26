@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from backend.api.session_locks import get_session_lock as _get_session_lock
 from backend.chat_engine import compute_tool_grounded, handle_chat_turn
+from backend.observability.grounding import emit_grounding_telemetry
 from backend.observability.langsmith_helpers import redact_for_trace, turn_span
 from backend.config.config import get_settings as _get_settings_for_planner
 from backend.persistence.db import append_message, create_chat_session, create_confirmation, create_tool_call, delete_chat_session, get_chat_session, get_pending_confirmation, list_chat_sessions, list_messages, list_tool_calls, update_chat_session_title
@@ -308,6 +309,16 @@ def _post_message_locked(
             role="assistant",
             content=turn_result.assistant_content,
             metadata_json=assistant_metadata_json,
+        )
+
+        # R6: per-turn numeric grounding telemetry. Log-only in PR-1;
+        # alert condition lands in PR-3 #20. structured_blocks=None until
+        # PR-2 #13 wires that channel.
+        emit_grounding_telemetry(
+            session_id=session_id,
+            assistant_content=turn_result.assistant_content,
+            tool_calls=turn_result.tool_calls,
+            structured_blocks=assistant_metadata.get("structured_blocks"),
         )
         pending_confirmation = None
 

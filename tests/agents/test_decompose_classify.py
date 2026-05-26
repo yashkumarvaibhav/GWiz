@@ -18,7 +18,6 @@ from typing import Any
 
 import pytest
 from google.genai import types
-from pydantic import BaseModel
 
 from backend.agents import planner_graph as planner_graph_module
 from backend.agents.planner_graph import (

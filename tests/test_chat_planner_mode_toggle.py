@@ -335,6 +335,23 @@ def test_chat_input_does_not_bypass_option_only_clarification_validation(
 # ---------------------------------------------------------------------------
 
 
+def test_session_lock_wrapper_is_weakrefable_and_reentrant() -> None:
+    """The session lock cache stores weak values, so the cached object must
+    support weak references while still behaving like an RLock context manager."""
+    import weakref
+
+    import backend.api.sessions as sessions_module
+
+    first = sessions_module._get_session_lock("weakref-contract")
+    second = sessions_module._get_session_lock("weakref-contract")
+
+    assert weakref.ref(first)() is first
+    assert first is second
+    with first:
+        with second:
+            pass
+
+
 def test_per_session_lock_serializes_concurrent_posts_same_session(
     authed_session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -438,8 +455,8 @@ def test_different_sessions_do_not_block_each_other(
 
     # Sessions ran in parallel: total wall time < sum of individual.
     assert "session_a" in start_times and "session_b" in start_times
+    assert "session_a" in end_times and "session_b" in end_times
     a_started, b_started = start_times["session_a"], start_times["session_b"]
-    a_ended, b_ended = end_times["session_a"], end_times["session_b"]
     # Time between the two starts < the sleep duration → parallel
     parallel_gap = abs(a_started - b_started)
     assert parallel_gap < 0.05, (

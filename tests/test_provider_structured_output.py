@@ -17,7 +17,6 @@ planner depends on:
 from __future__ import annotations
 
 from typing import Any
-from unittest.mock import MagicMock
 
 import pytest
 from google.genai import types
@@ -25,7 +24,6 @@ from pydantic import BaseModel, Field
 
 from backend.agents.planner import _classify_failure
 from backend.llm.providers import (
-    LLMProvider,
     PlannerStructuredOutputError,
     ProviderChain,
     ProviderUnavailableError,

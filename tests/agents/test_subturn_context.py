@@ -14,7 +14,6 @@ from typing import Any
 
 import pytest
 
-import backend.agents.planner_graph as planner_graph_module
 import backend.chat_engine as chat_engine_module
 from backend.agents.planner_graph import (
     PlanStep,

@@ -21,7 +21,6 @@ from pathlib import Path
 import pytest
 
 import backend.agents.planner as planner_module
-import backend.agents.planner_graph as planner_graph_module
 from backend.agents.saver import _reset_for_tests as reset_saver
 from backend.agents.saver import setup_saver
 from backend.config.config import get_settings
@@ -34,7 +33,6 @@ from backend.persistence.db import (
 )
 from backend.persistence.planner_runs import (
     create_planner_run,
-    get_planner_run,
     list_runs_for_session,
 )
 

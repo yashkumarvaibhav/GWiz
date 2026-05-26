@@ -133,7 +133,8 @@ def remove_session(
     session_id: str,
     current_user: CurrentUser = Depends(get_current_user),
 ) -> Response:
-    deleted = delete_chat_session(current_user.id, session_id)
+    with _get_session_lock(session_id):
+        deleted = delete_chat_session(current_user.id, session_id)
     if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -164,22 +165,31 @@ def post_message(
     payload: PostMessageRequest,
     current_user: CurrentUser = Depends(get_current_user),
 ) -> PostMessageResponse:
+    with _get_session_lock(session_id):
+        return _post_message_locked(session_id, payload, current_user)
+
+
+def _post_message_locked(
+    session_id: str,
+    payload: PostMessageRequest,
+    current_user: CurrentUser,
+) -> PostMessageResponse:
     row = get_chat_session(current_user.id, session_id)
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
 
     # Phase 7 M2.4 (PHASE-07.24): outer per-session RLock wraps the whole
     # turn critical section so concurrent POSTs to the same session
-    # serialize. Acquire BEFORE persisting the user message so the
-    # second request sees the first's full transcript when it loads
-    # history. The turn_span sits inside this lock; planner spans (when
-    # CHAT_PLANNER_MODE=on) nest under it via langsmith contextvar
-    # tracking.
+    # serialize, including the initial session lookup. Acquire BEFORE
+    # persisting the user message so the second request sees the first's
+    # full transcript when it loads history. The turn_span sits inside this
+    # lock; planner spans (when CHAT_PLANNER_MODE=on) nest under it via
+    # langsmith contextvar tracking.
     settings = _get_settings_for_planner()
     planner_mode = settings.chat_planner_mode.lower()
     span_tags = ["planner" if planner_mode == "on" else "simple_loop"]
 
-    with _get_session_lock(session_id), turn_span(
+    with turn_span(
         session_id=session_id,
         user_id=current_user.id,
         tags=span_tags,

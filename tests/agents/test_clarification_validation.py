@@ -14,23 +14,17 @@ from __future__ import annotations
 
 import json
 import tempfile
-from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
-from fastapi.testclient import TestClient
 
 from backend.api.clarifications import (
     ClarificationAnswer,
     _validate_clarification_answer,
 )
 from backend.config.config import get_settings
-from backend.persistence.db import connect, initialize_database
-from backend.persistence.planner_runs import (
-    create_planner_run,
-    update_status,
-)
+from backend.persistence.db import initialize_database
 
 
 @pytest.fixture
@@ -209,3 +203,25 @@ def test_missing_metadata_permits_legacy_runs() -> None:
     legacy_run = {"id": "m1", "status": "interrupted_clarify", "metadata_json": None}
     answer = ClarificationAnswer(selected_option_ids=["whatever"], free_text=None)
     _validate_clarification_answer(legacy_run, answer)  # no exception
+
+
+def test_malformed_present_metadata_rejected_with_409() -> None:
+    run = {"id": "m1", "status": "interrupted_clarify", "metadata_json": "{not valid json"}
+    answer = ClarificationAnswer(selected_option_ids=["whatever"], free_text=None)
+
+    with pytest.raises(HTTPException) as exc_info:
+        _validate_clarification_answer(run, answer)
+
+    assert exc_info.value.status_code == 409
+    assert "metadata is invalid" in exc_info.value.detail
+
+
+def test_present_metadata_without_pending_block_rejected_with_409() -> None:
+    run = {"id": "m1", "status": "interrupted_clarify", "metadata_json": json.dumps({"other": {}})}
+    answer = ClarificationAnswer(selected_option_ids=["whatever"], free_text=None)
+
+    with pytest.raises(HTTPException) as exc_info:
+        _validate_clarification_answer(run, answer)
+
+    assert exc_info.value.status_code == 409
+    assert "metadata is missing" in exc_info.value.detail

@@ -55,10 +55,11 @@ def _validate_clarification_answer(planner_run: dict, payload: "ClarificationAns
 
     Reads the pending_clarification block we stashed into
     planner_runs.metadata_json when the clarify node interrupted.
-    Raises HTTPException(400) on validation failure.
+    Raises HTTPException(400) on answer validation failure and 409 when a
+    non-legacy pending run has unusable clarification metadata.
 
-    If metadata is missing (legacy runs from before this fix), we fall
-    back to permissive behavior — the legacy contract.
+    If metadata is truly missing (legacy runs from before this fix), we fall
+    back to permissive behavior. Present-but-invalid metadata fails closed.
     """
     raw_meta = planner_run.get("metadata_json")
     if not raw_meta:
@@ -66,10 +67,21 @@ def _validate_clarification_answer(planner_run: dict, payload: "ClarificationAns
     try:
         meta = json.loads(str(raw_meta))
     except (json.JSONDecodeError, TypeError):
-        return
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Pending clarification metadata is invalid; please retry the request.",
+        )
+    if not isinstance(meta, dict):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Pending clarification metadata is invalid; please retry the request.",
+        )
     pending = (meta or {}).get("pending_clarification")
     if not isinstance(pending, dict):
-        return
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Pending clarification metadata is missing; please retry the request.",
+        )
     kind = str(pending.get("kind") or "")
     allowlist = set(pending.get("option_ids") or [])
     free_text_allowed = bool(pending.get("free_text_allowed", False))

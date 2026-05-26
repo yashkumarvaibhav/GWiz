@@ -340,16 +340,91 @@ def test_session_lock_wrapper_is_weakrefable_and_reentrant() -> None:
     support weak references while still behaving like an RLock context manager."""
     import weakref
 
-    import backend.api.sessions as sessions_module
+    from backend.api.session_locks import get_session_lock
 
-    first = sessions_module._get_session_lock("weakref-contract")
-    second = sessions_module._get_session_lock("weakref-contract")
+    first = get_session_lock("weakref-contract")
+    second = get_session_lock("weakref-contract")
 
     assert weakref.ref(first)() is first
     assert first is second
     with first:
         with second:
             pass
+
+
+def test_post_message_lookup_waits_for_session_lock(
+    authed_session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The session existence check must be inside the same lock as transcript
+    writes, otherwise DELETE can race between lookup and append_message."""
+    client, user_id, session_id = authed_session
+    settings = get_settings()
+    monkeypatch.setattr(settings, "chat_planner_mode", "off", raising=True)
+
+    import backend.api.sessions as sessions_module
+    from backend.api.session_locks import get_session_lock
+
+    original_get_chat_session = sessions_module.get_chat_session
+    lookup_started = threading.Event()
+
+    def spy_get_chat_session(*args, **kwargs):
+        lookup_started.set()
+        return original_get_chat_session(*args, **kwargs)
+
+    monkeypatch.setattr(sessions_module, "get_chat_session", spy_get_chat_session)
+    monkeypatch.setattr(
+        sessions_module,
+        "handle_chat_turn",
+        lambda **kwargs: TurnResult(assistant_content="ok", tool_calls=[]),
+    )
+
+    request_started = threading.Event()
+    result: dict[str, int] = {}
+
+    def post_one() -> None:
+        request_started.set()
+        response = client.post(f"/sessions/{session_id}/messages", json={"text": "x"})
+        result["status_code"] = response.status_code
+
+    lock = get_session_lock(session_id)
+    with lock:
+        thread = threading.Thread(target=post_one)
+        thread.start()
+        assert request_started.wait(timeout=1.0)
+        assert not lookup_started.wait(timeout=0.1)
+
+    thread.join(timeout=2.0)
+    assert not thread.is_alive()
+    assert lookup_started.is_set()
+    assert result["status_code"] == 200
+
+
+def test_delete_session_waits_for_session_lock(authed_session) -> None:
+    """Session deletion shares the transcript mutation lock so it cannot race
+    with message append/resume endpoints."""
+    client, user_id, session_id = authed_session
+
+    from backend.api.session_locks import get_session_lock
+
+    request_started = threading.Event()
+    result: dict[str, int] = {}
+
+    def delete_one() -> None:
+        request_started.set()
+        response = client.delete(f"/sessions/{session_id}")
+        result["status_code"] = response.status_code
+
+    lock = get_session_lock(session_id)
+    with lock:
+        thread = threading.Thread(target=delete_one)
+        thread.start()
+        assert request_started.wait(timeout=1.0)
+        time.sleep(0.1)
+        assert "status_code" not in result
+
+    thread.join(timeout=2.0)
+    assert not thread.is_alive()
+    assert result["status_code"] == 204
 
 
 def test_per_session_lock_serializes_concurrent_posts_same_session(

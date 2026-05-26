@@ -6,7 +6,7 @@ import re
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from backend.api.session_locks import get_session_lock as _get_session_lock
-from backend.chat_engine import handle_chat_turn
+from backend.chat_engine import compute_tool_grounded, handle_chat_turn
 from backend.observability.langsmith_helpers import redact_for_trace, turn_span
 from backend.config.config import get_settings as _get_settings_for_planner
 from backend.persistence.db import append_message, create_chat_session, create_confirmation, create_tool_call, delete_chat_session, get_chat_session, get_pending_confirmation, list_chat_sessions, list_messages, list_tool_calls, update_chat_session_title
@@ -294,11 +294,15 @@ def _post_message_locked(
                     user_message=payload.text,
                     conversation_history=conversation_history,
                 )
-        assistant_metadata_json = (
-            json.dumps(turn_result.metadata, ensure_ascii=False)
-            if turn_result.metadata
-            else None
-        )
+        # R1 (verification-intent gate) reads metadata.tool_grounded on the
+        # PRIOR assistant turn to decide whether a subsequent "recheck"-style
+        # message must re-execute a tool. Computing it here — the public-API
+        # boundary — guarantees every turn (simple-loop or planner) is
+        # tagged, without touching the 50+ TurnResult construction sites.
+        assistant_metadata = dict(turn_result.metadata) if turn_result.metadata else {}
+        assistant_metadata["tool_grounded"] = compute_tool_grounded(turn_result.tool_calls)
+        turn_result.metadata = assistant_metadata
+        assistant_metadata_json = json.dumps(assistant_metadata, ensure_ascii=False)
         assistant_message = append_message(
             chat_session_id=session_id,
             role="assistant",

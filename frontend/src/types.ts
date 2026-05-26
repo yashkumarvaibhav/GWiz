@@ -102,6 +102,10 @@ export type MessageMetadata = {
   _planner_pending_confirmation_id?: string;
   _planner_fallback?: boolean;
   _planner_fallback_category?: string;
+  // HALLUCINATION_MITIGATION_PLAN.md PR-1 #1: set on every assistant turn at
+  // answer-assembly time; read on the prior turn by R1's verification-intent
+  // gate (PR-1 #3) and later by the UI provenance work in PR-3.
+  tool_grounded?: boolean;
 };
 
 // Phase 7 M4.3 — typed clarification payload from the planner.

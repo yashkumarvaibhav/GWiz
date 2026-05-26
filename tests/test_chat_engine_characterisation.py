@@ -150,6 +150,77 @@ def test_read_only_argv(argv, expected):
     assert _read_only_argv(argv) is expected
 
 
+# -- tool_grounded flag (R1 precondition signal) -------------------------------
+
+
+def _exec(argv, exit_code=0):
+    return ToolExecution(tool="gws_exec", argv=argv, result_json={}, exit_code=exit_code, duration_ms=1)
+
+
+def test_compute_tool_grounded_empty_list_is_false():
+    from backend.chat_engine import compute_tool_grounded
+
+    assert compute_tool_grounded([]) is False
+
+
+def test_compute_tool_grounded_single_read_only_success_is_true():
+    from backend.chat_engine import compute_tool_grounded
+
+    assert compute_tool_grounded([_exec(["classroom", "courses", "list"])]) is True
+
+
+def test_compute_tool_grounded_read_only_with_failed_exit_is_false():
+    from backend.chat_engine import compute_tool_grounded
+
+    assert compute_tool_grounded([_exec(["classroom", "courses", "list"], exit_code=2)]) is False
+
+
+def test_compute_tool_grounded_mutation_call_is_false():
+    from backend.chat_engine import compute_tool_grounded
+
+    assert compute_tool_grounded([_exec(["gmail", "messages", "send"])]) is False
+
+
+def test_compute_tool_grounded_destructive_call_is_false():
+    from backend.chat_engine import compute_tool_grounded
+
+    assert compute_tool_grounded([_exec(["gmail", "messages", "delete"])]) is False
+
+
+def test_compute_tool_grounded_mixed_read_and_mutation_is_true():
+    """A turn that reads data and also prepares a mutation still counts."""
+    from backend.chat_engine import compute_tool_grounded
+
+    calls = [_exec(["gmail", "messages", "send"]), _exec(["calendar", "events", "list"])]
+    assert compute_tool_grounded(calls) is True
+
+
+def test_compute_tool_grounded_empty_argv_is_false():
+    """Defensive: helper tools like remember have a non-workspace argv shape."""
+    from backend.chat_engine import compute_tool_grounded
+
+    assert compute_tool_grounded([ToolExecution(tool="remember", argv=[], result_json={"ok": True}, exit_code=0, duration_ms=1)]) is False
+
+
+def test_compute_tool_grounded_gws_help_is_false():
+    """gws_help fetches documentation, not user data. Even though its stored
+    argv may tail in a read-only verb (e.g. ['gmail','users','messages','get']),
+    the tool name is gws_help, not gws_exec, so it is excluded from the
+    SOURCE_DATA_TOOLS set and must not trigger the flag."""
+    from backend.chat_engine import compute_tool_grounded
+
+    call = ToolExecution(tool="gws_help", argv=["gmail", "users", "messages", "get"], result_json={"text": "..."}, exit_code=0, duration_ms=1)
+    assert compute_tool_grounded([call]) is False
+
+
+def test_compute_tool_grounded_gws_schema_is_false():
+    """Same reasoning as gws_help: schema lookups are documentation, not source data."""
+    from backend.chat_engine import compute_tool_grounded
+
+    call = ToolExecution(tool="gws_schema", argv=["classroom.courses.list"], result_json={}, exit_code=0, duration_ms=1)
+    assert compute_tool_grounded([call]) is False
+
+
 # -- Function declarations schema ----------------------------------------------
 
 

@@ -779,6 +779,38 @@ def _tool_requests_confirmation(tool_call: ToolExecution) -> bool:
     return tool_call.result_json.get("type") == "confirmation_request"
 
 
+SOURCE_DATA_TOOLS: frozenset[str] = frozenset({"gws_exec"})
+"""Tools whose successful read-only calls fetch user-visible source data.
+
+Used by `compute_tool_grounded` to decide whether a turn's answer materially
+depends on freshly fetched data (the R1 precondition). `gws_help` and
+`gws_schema` are deliberately excluded — they fetch documentation, not user
+data, and their argv shape can otherwise tail in a read-only verb. Future
+data-fetching tools (e.g. `gws_compose` in PR-2) join this set.
+"""
+
+
+def compute_tool_grounded(tool_calls: Sequence[ToolExecution]) -> bool:
+    """True iff this turn's answer materially depends on at least one
+    successful read-only source-data call.
+
+    HALLUCINATION_MITIGATION_PLAN.md §5 R1: the flag is set at answer-assembly
+    time and is read on the *prior* turn by the verification-intent gate to
+    decide whether a "recheck"-style message must re-execute a tool before
+    answering.
+    """
+    for tool_call in tool_calls:
+        if tool_call.tool not in SOURCE_DATA_TOOLS:
+            continue
+        if tool_call.exit_code != 0:
+            continue
+        if not tool_call.argv:
+            continue
+        if _argv_risk_class(tool_call.argv) == "read_only":
+            return True
+    return False
+
+
 def _tool_error(tool: str, argv: list[str], message: str) -> ToolExecution:
     return ToolExecution(
         tool=tool,

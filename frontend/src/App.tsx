@@ -2801,20 +2801,39 @@ export default function App() {
                               const isLastAssistant =
                                 message.role === "assistant" &&
                                 messageIndex === activeSession.messages.length - 1;
-                              // Review fix High #5: "Refresh from source"
-                              // re-asks the user's prior question prefixed
-                              // with a verification phrase so R1 arms AND
-                              // the model still knows WHAT to verify. The
-                              // immediately-preceding user message is the
-                              // question that produced this assistant turn.
-                              const priorUserMessage = (
-                                isLastAssistant && messageIndex > 0
-                                  ? activeSession.messages[messageIndex - 1]
-                                  : undefined
-                              );
+                              // Review fix High #5 + Round 3 Medium C:
+                              // "Refresh from source" re-asks the user's
+                              // ORIGINAL question prefixed with a
+                              // verification phrase. Walking back one
+                              // message is wrong when the immediately-
+                              // preceding user message is a clarification
+                              // answer — that would yield e.g.
+                              // "recheck: GRS" instead of "recheck:
+                              // marks?". We walk past clarification
+                              // answers (which carry _clarification_answer_for
+                              // in metadata_json) to find the original
+                              // user prompt.
+                              const originalUserMessage = (() => {
+                                if (!isLastAssistant) return undefined;
+                                for (let i = messageIndex - 1; i >= 0; i -= 1) {
+                                  const m = activeSession.messages[i];
+                                  if (!m || m.role !== "user") continue;
+                                  const meta = parseMessageMetadata(m.metadata_json);
+                                  // Skip clarification answers — they're
+                                  // not "the question". Use widened
+                                  // index access since the typed
+                                  // MessageMetadata doesn't list this
+                                  // internal-only key.
+                                  if (meta && (meta as unknown as Record<string, unknown>)._clarification_answer_for) {
+                                    continue;
+                                  }
+                                  return m;
+                                }
+                                return undefined;
+                              })();
                               const refreshText = (
-                                priorUserMessage && priorUserMessage.role === "user"
-                                  ? `recheck: ${priorUserMessage.content}`
+                                originalUserMessage
+                                  ? `recheck: ${originalUserMessage.content}`
                                   : "recheck"
                               );
                               const clarification = metadata?._planner_clarification;

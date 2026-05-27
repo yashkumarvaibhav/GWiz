@@ -1364,6 +1364,15 @@ _SYNTHESIZE_TABLE_FALLBACK_PROSE = (
 )
 
 
+_SYNTHESIZE_UNGROUNDED_NUMBER_RETRY_INSTRUCTION = (
+    "Your previous response_prose contained a numeric token that is NOT "
+    "present in any of the validated structured blocks. Do not invent or "
+    "guess numbers. The blocks below carry the only numeric values you "
+    "may reference; everything else must be qualitative prose or the "
+    "block placeholder. Re-issue the response with no ungrounded numbers."
+)
+
+
 _SYNTHESIZE_RETRY_INSTRUCTION = (
     "Your previous response_prose contained a Markdown table. For ANY "
     "tool-grounded tabular data you MUST reference the structured blocks "
@@ -1381,6 +1390,45 @@ def _flatten_blocks(blocks_by_step: dict[str, list[dict[str, Any]]]) -> list[dic
     return out
 
 
+def _extract_block_numeric_tokens(blocks_by_step: dict[str, list[dict[str, Any]]]) -> set[str]:
+    """Union of numeric tokens drawn from validated structured-block cells.
+
+    Reuses the R6 telemetry extractor so the "grounded number" set is
+    defined once. Block titles/notes also feed in — those are model-
+    generated strings that occasionally embed numerals (e.g. "2026
+    Spring Grades") and we want to treat them as grounded since they
+    come from prior validated steps.
+    """
+    from backend.observability.grounding import extract_structured_block_numbers
+    return extract_structured_block_numbers(_flatten_blocks(blocks_by_step))
+
+
+def _ungrounded_prose_numbers(
+    response_prose: str,
+    blocks_by_step: dict[str, list[dict[str, Any]]],
+) -> set[str]:
+    """Return the set of numeric tokens that appear in `response_prose`
+    but are NOT present in any structured block from this turn.
+
+    Review fix Round 3 Blocker B: synthesize's prior gate only checked
+    `contains_markdown_table`. A response like
+    "Your grade appears to be 999 in {{block_s1_0}}." passes the
+    markdown check yet contains a fabricated number (the block says
+    30). This helper catches that: prose 999 not in block tokens →
+    fabricated.
+
+    Placeholders are stripped before the numeric scan so the digits in
+    `{{block_s1_0}}` (the `1` and `0`) don't count as prose numbers.
+    """
+    from backend.observability.grounding import extract_numeric_tokens
+    stripped = _PLACEHOLDER_RE.sub("", response_prose)
+    prose_numbers = extract_numeric_tokens(stripped)
+    if not prose_numbers:
+        return set()
+    block_numbers = _extract_block_numeric_tokens(blocks_by_step)
+    return prose_numbers - block_numbers
+
+
 def _synthesize_with_markdown_gate(
     *,
     provider: LLMProvider,
@@ -1388,27 +1436,44 @@ def _synthesize_with_markdown_gate(
     sampling: SamplingParams | None,
     blocks_by_step: dict[str, list[dict[str, Any]]],
 ) -> "SynthesizeOutput":
-    """Call synthesize; if response_prose contains a Markdown table for
-    tool-grounded data, retry ONCE with an explicit "no tables" override.
-    Returns the final SynthesizeOutput; the caller may still detect a
-    table in the assembled output and fall back further.
+    """Call synthesize; if response_prose violates EITHER the
+    no-Markdown-tables rule OR the numbers-must-be-grounded rule,
+    retry ONCE with an explicit override. Caller still verifies the
+    final output and falls back if the retry also fails.
 
-    Review fix Block #2: tightens the synthesize loop the same way R2's
-    chat-loop gate (chat_engine.py: MAX_MARKDOWN_TABLE_RETRIES) tightens
-    the simple-loop final-text path.
+    Review fix Round 3 Blocker B: extends Block #2's markdown-table
+    gate with a numeric-grounding check. Without this a synthesize
+    response like "Your grade appears to be 999 in {{block_s1_0}}."
+    slips through — the markdown detector ignores prose digits, and
+    the assembled output displays "999" while the validated block
+    still says 30. The fix scans response_prose for numeric tokens
+    not present in any structured-block cell and refuses such prose.
     """
-    # Initial attempt with the default SYNTHESIZE_SYSTEM_PROMPT.
     structured: SynthesizeOutput = provider.generate_structured(  # type: ignore[assignment]
         schema=SynthesizeOutput,
         system_instruction=SYNTHESIZE_SYSTEM_PROMPT,
         contents=contents,
         sampling=sampling,
     )
-    if not blocks_by_step or not contains_markdown_table(structured.response_prose):
+    if not blocks_by_step:
         return structured
 
-    # Retry with the structured-blocks-mandatory override appended.
-    retry_instruction = SYNTHESIZE_SYSTEM_PROMPT + "\n\n" + _SYNTHESIZE_RETRY_INSTRUCTION
+    has_table = contains_markdown_table(structured.response_prose)
+    ungrounded = _ungrounded_prose_numbers(structured.response_prose, blocks_by_step)
+    if not has_table and not ungrounded:
+        return structured
+
+    # Build a retry instruction naming whichever rule(s) was violated.
+    retry_pieces: list[str] = []
+    if has_table:
+        retry_pieces.append(_SYNTHESIZE_RETRY_INSTRUCTION)
+    if ungrounded:
+        retry_pieces.append(
+            _SYNTHESIZE_UNGROUNDED_NUMBER_RETRY_INSTRUCTION
+            + " Specifically, these numeric tokens do not appear in any "
+            + "structured block: " + ", ".join(sorted(ungrounded)) + "."
+        )
+    retry_instruction = SYNTHESIZE_SYSTEM_PROMPT + "\n\n" + "\n\n".join(retry_pieces)
     structured = provider.generate_structured(  # type: ignore[assignment]
         schema=SynthesizeOutput,
         system_instruction=retry_instruction,
@@ -1533,12 +1598,18 @@ def synthesize(state: PlannerState) -> dict[str, Any]:
             structured_block_order=structured.structured_block_order,
             blocks_by_step=blocks_by_step,
         )
-        # Belt-and-suspenders: even after the gate, run the detector on the
-        # ASSEMBLED prose (placeholder substitution can't introduce a
-        # table, but explicit verification keeps the contract clear).
-        if contains_markdown_table(assembled) and blocks_by_step:
+        # Belt-and-suspenders: even after the gate, verify the ASSEMBLED
+        # prose against BOTH rules. Placeholder substitution can't
+        # introduce a Markdown table, but the LLM could still slip
+        # fabricated numbers past the retry — fall back to safe prose +
+        # blocks-only when that happens.
+        if blocks_by_step and (
+            contains_markdown_table(assembled)
+            or _ungrounded_prose_numbers(assembled, blocks_by_step)
+        ):
             logger.warning(
-                "synthesize emitted a markdown table after gate; "
+                "synthesize emitted forbidden content after gate "
+                "(markdown table or ungrounded numbers); "
                 "falling back to structured-blocks-only response"
             )
             return {

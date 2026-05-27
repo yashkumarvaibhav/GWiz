@@ -257,6 +257,62 @@ def test_gate_retry_injects_synthetic_user_prompt(monkeypatch):
 # -- Feature flag off: gate is bypassed ---------------------------------------
 
 
+def test_gate_does_not_accept_panel_snapshot_alone_as_fresh_verification(monkeypatch):
+    """Review fix Round 3 Blocker A: a pre-attached panel_snapshot
+    (synthesised from view_context BEFORE the LLM runs) MUST NOT
+    satisfy R1's "did the model freshly verify?" check.
+
+    Reproduction of Codex's bypass:
+    - prior assistant was tool_grounded=true
+    - user says "recheck" with a fresh panel_snapshot in view_context
+    - model returns prose-only ("Still 999.") with NO tool call
+    - before the fix: compute_tool_grounded was True (snapshot counts),
+      gate did not fire, "Still 999." was returned to the user
+    - after the fix: gate fires, retry also produces no fresh call,
+      R1_REFUSAL_TEXT is returned with verification_intent_refusal=True
+    """
+    import json
+    from datetime import UTC, datetime
+
+    from backend.chat_engine import R1_REFUSAL_TEXT, _handle_llm_turn
+    from backend.llm.providers import LLMResponse
+
+    responses = [
+        LLMResponse(text="Still 999.", function_calls=[]),  # first pass — no tool call
+        LLMResponse(text="Still 999.", function_calls=[]),  # gate retry — still no tool call
+    ]
+    fake = _patch_provider_and_tools(monkeypatch, responses)
+
+    vc = {
+        "panel_snapshot": {
+            "service": "classroom",
+            "fetched_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+            "payload": {"x": 1},
+        }
+    }
+    history = [
+        {"role": "user", "content": "marks?"},
+        {"role": "assistant", "content": "table", "metadata_json": '{"tool_grounded": true}'},
+        {"role": "user", "content": "recheck", "view_context_json": json.dumps(vc)},
+    ]
+    result = _handle_llm_turn(
+        user_id="u1", user_email="u@example.com",
+        granted_scopes=[], conversation_history=history,
+    )
+    # Gate fires AND fallback engages. The fabricated "Still 999." must
+    # NOT reach the user.
+    assert result.assistant_content == R1_REFUSAL_TEXT
+    assert result.metadata is not None
+    assert result.metadata.get("verification_intent_refusal") is True
+    # Gate consumed both the initial pass and the bonus iteration.
+    assert fake.call_count == 2
+    # The synthetic panel_snapshot still rides in tool_calls (so the
+    # NEXT turn's tool_grounded computation still sees it — only the
+    # R1 gate excludes it).
+    snap_calls = [tc for tc in result.tool_calls if tc.tool == "panel_snapshot"]
+    assert len(snap_calls) == 1
+
+
 def test_gate_off_via_settings(monkeypatch):
     """When VERIFICATION_INTENT_GATE='off', the gate must not engage —
     used during soak comparisons."""

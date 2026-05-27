@@ -344,6 +344,100 @@ def test_synthesize_retries_when_response_prose_has_markdown_table(fake_provider
     assert out["final_structured_blocks"][0]["rows"][0]["cells"]["grade"]["value"] == 30
 
 
+def test_synthesize_retries_when_prose_has_ungrounded_number(fake_provider):
+    """Review fix Round 3 Blocker B: synthesize prose with a numeric
+    token NOT present in any structured block MUST trigger a retry,
+    even when no Markdown table is present.
+
+    Reproduction of Codex's bypass:
+    - block carries grade=30
+    - LLM proposes "Your grade appears to be 999 in {{block_s1_0}}."
+    - prior gate (markdown-table only) accepted this → assembled prose
+      shipped "999" alongside the correct block value
+    - new gate detects "999" is not in any block → retries with the
+      ungrounded-number override; the clean retry is used.
+    """
+    block = _block(title="GRS marks", grade=30)
+    cheat = SynthesizeOutput(
+        response_prose="Your grade appears to be 999 in {{block_s1_0}}.",
+        structured_block_order=[StructuredBlockRef(step_id="s1", index=0)],
+    )
+    clean = SynthesizeOutput(
+        response_prose="Your grade is shown in {{block_s1_0}}.",
+        structured_block_order=[StructuredBlockRef(step_id="s1", index=0)],
+    )
+    scripted = _ScriptedProvider([cheat, clean])
+    fake_provider(scripted)
+
+    state = {
+        "prompt": "marks?",
+        "intent_inventory": [],
+        "plan": [PlanStep(step_id="s1", description="grades", sub_prompt="get")],
+        "step_results": [StepResult(step_id="s1", final_text="data", structured_blocks=[block])],
+    }
+    out = synthesize(state)  # type: ignore[arg-type]
+
+    # Retry happened.
+    assert scripted.calls == 2
+    # Retry's system_instruction names the offending token.
+    assert "999" in scripted.system_instructions[1]
+    # 999 is NOT in the final response.
+    assert "999" not in out["final_response"]
+    # The block's grade is preserved.
+    assert out["final_structured_blocks"][0]["rows"][0]["cells"]["grade"]["value"] == 30
+
+
+def test_synthesize_falls_back_when_retry_also_has_ungrounded_number(fake_provider):
+    """Both attempts emit "999" in prose → fall back to safe
+    "Here are the results" text + the validated blocks. The fabricated
+    number must not surface."""
+    block = _block(title="GRS marks", grade=30)
+    cheat = SynthesizeOutput(
+        response_prose="Grade looks like 999 in {{block_s1_0}}.",
+        structured_block_order=[StructuredBlockRef(step_id="s1", index=0)],
+    )
+    scripted = _ScriptedProvider([cheat, cheat])
+    fake_provider(scripted)
+
+    state = {
+        "prompt": "marks?",
+        "intent_inventory": [],
+        "plan": [PlanStep(step_id="s1", description="grades", sub_prompt="get")],
+        "step_results": [StepResult(step_id="s1", final_text="data", structured_blocks=[block])],
+    }
+    out = synthesize(state)  # type: ignore[arg-type]
+    assert "999" not in out["final_response"]
+    # Block is still surfaced.
+    assert len(out["final_structured_blocks"]) == 1
+    assert out["final_structured_blocks"][0]["rows"][0]["cells"]["grade"]["value"] == 30
+
+
+def test_synthesize_allows_grounded_numbers_in_prose(fake_provider):
+    """Sanity: numbers that DO appear in a structured block are allowed
+    in prose without retry. Otherwise legitimate phrasing like
+    "Your grade is 30 (see GRS marks)." would be rejected as
+    ungrounded — which would be a regression."""
+    block = _block(title="GRS marks", grade=30)
+    clean = SynthesizeOutput(
+        response_prose="Your grade is 30 — see {{block_s1_0}}.",
+        structured_block_order=[StructuredBlockRef(step_id="s1", index=0)],
+    )
+    scripted = _ScriptedProvider([clean])
+    fake_provider(scripted)
+
+    state = {
+        "prompt": "marks?",
+        "intent_inventory": [],
+        "plan": [PlanStep(step_id="s1", description="grades", sub_prompt="get")],
+        "step_results": [StepResult(step_id="s1", final_text="data", structured_blocks=[block])],
+    }
+    out = synthesize(state)  # type: ignore[arg-type]
+    # Only one provider call — no retry.
+    assert scripted.calls == 1
+    # Final prose still contains the grounded "30".
+    assert "30" in out["final_response"]
+
+
 def test_synthesize_falls_back_to_structured_only_when_retry_also_emits_table(fake_provider):
     """If both attempts emit Markdown tables, fall back to a safe prose
     + all structured blocks. The fabricated number must not surface."""

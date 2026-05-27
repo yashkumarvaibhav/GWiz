@@ -979,6 +979,40 @@ data-fetching tools (e.g. `gws_compose` in PR-2) join this set.
 """
 
 
+def has_fresh_model_initiated_source_call(tool_calls: Sequence[ToolExecution]) -> bool:
+    """Stricter than compute_tool_grounded — panel_snapshot does NOT count.
+
+    Review fix Round 3 Blocker A: R1's verification gate must check
+    whether the MODEL has issued a fresh read-only call THIS turn, not
+    whether ANY source data is on the table. A panel_snapshot pre-
+    attached by `_extract_fresh_panel_snapshot` was fetched outside the
+    current turn (the freshness window is up to 30 s ago) and was NOT
+    re-issued in response to the user's "recheck"/"verify" intent.
+    Trusting it for the R1 check lets the model answer "Still 999."
+    against a stale snapshot without actually re-querying — that breaks
+    R1's contract.
+
+    Used ONLY by the R1 gate inside `_handle_llm_turn`. Persistence,
+    R6 telemetry, and the "is this turn tool-grounded for the NEXT
+    turn's gate?" computation still go through compute_tool_grounded
+    (which DOES count panel_snapshot — its data is still tool-sourced).
+    """
+    for tool_call in tool_calls:
+        if tool_call.tool == "panel_snapshot":
+            continue  # not a fresh model-initiated call
+        if tool_call.tool not in SOURCE_DATA_TOOLS:
+            continue
+        if tool_call.exit_code != 0:
+            continue
+        if not tool_call.argv:
+            continue
+        if tool_call.tool == "gws_compose":
+            return True
+        if _argv_risk_class(tool_call.argv) == "read_only":
+            return True
+    return False
+
+
 def compute_tool_grounded(tool_calls: Sequence[ToolExecution]) -> bool:
     """True iff this turn's answer materially depends on at least one
     successful read-only source-data call.
@@ -1346,7 +1380,12 @@ def _handle_llm_turn(
                 # Gate fires only when the LLM is about to commit final text
                 # without a fresh read-only call on a verification-intent
                 # turn whose precondition was already armed.
-                if gate_armed and not compute_tool_grounded(tool_calls):
+                # Review fix Round 3 Blocker A: panel_snapshot must NOT
+                # satisfy R1's "did the model freshly verify?" check.
+                # Otherwise a pre-attached snapshot from view_context
+                # silently grounds a "recheck" turn even though the model
+                # never re-issued a read-only call.
+                if gate_armed and not has_fresh_model_initiated_source_call(tool_calls):
                     if not gate_retry_used:
                         gate_retry_used = True
                         contents.append(

@@ -1,0 +1,289 @@
+"""Unit tests for server-side composers (R3).
+
+HALLUCINATION_MITIGATION_PLAN.md §5 R3, §14 PR-2 #8/9/10/11. The composer
+infrastructure plus `classroom.grade_summary` (this commit). Subsequent
+commits add `gmail.thread_summary` (#9), `calendar.day_agenda` (#10), and
+pagination caps (#11).
+
+`execute_workspace_argv` is patched so tests don't depend on the gws CLI
+binary, OAuth tokens, or network. The point of these tests is the
+composer's JOIN logic and argv shape, not the underlying transport.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from backend.services import gws_compose as compose_module
+from backend.services.gws import ExecutionOutcome
+from backend.services.gws_compose import (
+    ComposerError,
+    _parse_flags,
+    execute_compose,
+    known_composer_keys,
+)
+
+
+# -- Flag parsing --------------------------------------------------------------
+
+
+def test_parse_flags_empty():
+    assert _parse_flags([]) == {}
+
+
+def test_parse_flags_single_pair():
+    assert _parse_flags(["--course", "c1"]) == {"course": "c1"}
+
+
+def test_parse_flags_multiple_pairs():
+    assert _parse_flags(["--course", "c1", "--date", "2026-05-26"]) == {
+        "course": "c1",
+        "date": "2026-05-26",
+    }
+
+
+def test_parse_flags_rejects_positional():
+    import pytest
+
+    with pytest.raises(ComposerError, match="positional"):
+        _parse_flags(["positional", "--key", "v"])
+
+
+def test_parse_flags_rejects_dangling_flag():
+    import pytest
+
+    with pytest.raises(ComposerError, match="requires a value"):
+        _parse_flags(["--course"])
+
+
+# -- Dispatcher contract -------------------------------------------------------
+
+
+def test_execute_compose_rejects_short_argv():
+    outcome = execute_compose(["classroom"], access_token="x")
+    assert outcome.exit_code == 2
+    assert "service" in outcome.stderr.lower() and "intent" in outcome.stderr.lower()
+
+
+def test_execute_compose_rejects_unknown_composer():
+    outcome = execute_compose(["foo", "bar"], access_token="x")
+    assert outcome.exit_code == 2
+    assert "unknown composer" in outcome.stderr.lower()
+
+
+def test_known_composer_keys_includes_classroom_grade_summary():
+    assert "classroom.grade_summary" in known_composer_keys()
+
+
+# -- classroom.grade_summary ---------------------------------------------------
+
+
+def _make_outcome(payload: dict[str, Any]) -> ExecutionOutcome:
+    return ExecutionOutcome(
+        source="cli",
+        exit_code=0,
+        stderr="",
+        duration_ms=1,
+        payload=payload,
+        raw_stdout="",
+    )
+
+
+def _stub_execute_workspace_argv(monkeypatch, scripted: list[tuple[list[str], ExecutionOutcome]]) -> list[list[str]]:
+    """Replace execute_workspace_argv with a script that yields outcomes in
+    order. Returns a list capturing the argv each call received."""
+    captured: list[list[str]] = []
+    iterator = iter(scripted)
+
+    def _fake(argv, access_token):
+        captured.append(list(argv))
+        try:
+            expected_prefix, outcome = next(iterator)
+        except StopIteration as exc:
+            raise AssertionError(f"execute_workspace_argv called more times than scripted: argv={argv}") from exc
+        # Sanity-check the argv shape matches what we expected at this step.
+        for token in expected_prefix:
+            assert token in argv, f"expected '{token}' in argv {argv}"
+        return outcome
+
+    monkeypatch.setattr(compose_module, "execute_workspace_argv", _fake)
+    return captured
+
+
+def test_classroom_grade_summary_joins_three_calls(monkeypatch):
+    """Happy path: three underlying calls, all succeed, output joins them
+    by courseWorkId. Mirrors panels.py:1400-1479."""
+    scripted = [
+        (["classroom", "courses", "get"], _make_outcome({"id": "c123", "name": "GRS"})),
+        (["classroom", "courses", "courseWork", "list"], _make_outcome({
+            "courseWork": [
+                {"id": "cw1", "title": "PA01", "maxPoints": 31},
+                {"id": "cw2", "title": "PA02", "maxPoints": 31},
+                {"id": "cw3", "title": "Project", "maxPoints": 100},
+            ],
+        })),
+        (["classroom", "courses", "courseWork", "studentSubmissions", "list"], _make_outcome({
+            "studentSubmissions": [
+                {"courseWorkId": "cw1", "assignedGrade": 30, "state": "RETURNED", "late": False},
+                {"courseWorkId": "cw2", "assignedGrade": 31, "state": "RETURNED"},
+                {"courseWorkId": "cw3", "state": "TURNED_IN"},  # no grade yet
+            ],
+        })),
+    ]
+    _stub_execute_workspace_argv(monkeypatch, scripted)
+
+    outcome = execute_compose(["classroom", "grade_summary", "--course", "c123"], access_token="t")
+    assert outcome.exit_code == 0
+    payload = outcome.payload
+    assert payload is not None
+    assert payload["course"] == {"id": "c123", "name": "GRS"}
+    coursework = payload["coursework"]
+    assert len(coursework) == 3
+
+    # Row 0: PA01, returned with grade 30/31
+    assert coursework[0] == {
+        "id": "cw1",
+        "title": "PA01",
+        "maxPoints": 31,
+        "mySubmission": {"assignedGrade": 30, "state": "RETURNED", "late": False, "turnedIn": True},
+    }
+    # Row 1: PA02, returned with grade 31/31 (no `late` key in source → False)
+    assert coursework[1]["mySubmission"] == {
+        "assignedGrade": 31,
+        "state": "RETURNED",
+        "late": False,
+        "turnedIn": True,
+    }
+    # Row 2: Project, turned in but no grade yet
+    assert coursework[2]["mySubmission"] == {
+        "assignedGrade": None,
+        "state": "TURNED_IN",
+        "late": False,
+        "turnedIn": True,
+    }
+
+
+def test_classroom_grade_summary_unjoined_submission_dropped(monkeypatch):
+    """A studentSubmission with no matching courseWorkId in coursework.list
+    is dropped — it could not be aligned to a row. This is the same defensive
+    behavior as panels.py and prevents the JOIN-in-prose error class."""
+    scripted = [
+        (["classroom", "courses", "get"], _make_outcome({"id": "c1", "name": "GRS"})),
+        (["classroom", "courses", "courseWork", "list"], _make_outcome({
+            "courseWork": [{"id": "cw1", "title": "PA01", "maxPoints": 31}],
+        })),
+        (["classroom", "courses", "courseWork", "studentSubmissions", "list"], _make_outcome({
+            "studentSubmissions": [
+                {"courseWorkId": "cw1", "assignedGrade": 30, "state": "RETURNED"},
+                {"courseWorkId": "cw-orphan", "assignedGrade": 999, "state": "RETURNED"},
+            ],
+        })),
+    ]
+    _stub_execute_workspace_argv(monkeypatch, scripted)
+
+    outcome = execute_compose(["classroom", "grade_summary", "--course", "c1"], access_token="t")
+    assert outcome.exit_code == 0
+    coursework = outcome.payload["coursework"]
+    assert len(coursework) == 1
+    # The orphan grade (999) must not appear anywhere in the joined output.
+    assert "999" not in json.dumps(outcome.payload)
+
+
+def test_classroom_grade_summary_no_submission_yet(monkeypatch):
+    """Coursework with no matching submission gets mySubmission=None."""
+    scripted = [
+        (["classroom", "courses", "get"], _make_outcome({"id": "c1", "name": "GRS"})),
+        (["classroom", "courses", "courseWork", "list"], _make_outcome({
+            "courseWork": [{"id": "cw1", "title": "Future Project", "maxPoints": 100}],
+        })),
+        (["classroom", "courses", "courseWork", "studentSubmissions", "list"], _make_outcome({"studentSubmissions": []})),
+    ]
+    _stub_execute_workspace_argv(monkeypatch, scripted)
+
+    outcome = execute_compose(["classroom", "grade_summary", "--course", "c1"], access_token="t")
+    assert outcome.payload["coursework"][0]["mySubmission"] is None
+
+
+def test_classroom_grade_summary_missing_course_flag():
+    outcome = execute_compose(["classroom", "grade_summary"], access_token="t")
+    assert outcome.exit_code == 2
+    assert "--course" in outcome.stderr
+
+
+def test_classroom_grade_summary_upstream_get_failure(monkeypatch):
+    """If courses.get fails, the composer surfaces the error and does not
+    proceed to the downstream calls."""
+    scripted = [
+        (["classroom", "courses", "get"], ExecutionOutcome(
+            source="cli", exit_code=1, stderr="course not found", duration_ms=1, payload=None, raw_stdout="",
+        )),
+    ]
+    captured = _stub_execute_workspace_argv(monkeypatch, scripted)
+
+    outcome = execute_compose(["classroom", "grade_summary", "--course", "bad"], access_token="t")
+    assert outcome.exit_code == 2
+    assert "course not found" in outcome.stderr
+    # Should NOT have called coursework.list or submissions.list.
+    assert len(captured) == 1
+
+
+def test_classroom_grade_summary_argv_shape_matches_plan(monkeypatch):
+    """The three underlying argv shapes must match panels.py:1400-1479 so
+    composer output is byte-equal to the panel detail for the same course."""
+    scripted = [
+        (["classroom", "courses", "get"], _make_outcome({"id": "c1", "name": "x"})),
+        (["classroom", "courses", "courseWork", "list"], _make_outcome({"courseWork": []})),
+        (["classroom", "courses", "courseWork", "studentSubmissions", "list"], _make_outcome({"studentSubmissions": []})),
+    ]
+    captured = _stub_execute_workspace_argv(monkeypatch, scripted)
+
+    execute_compose(["classroom", "grade_summary", "--course", "c1"], access_token="t")
+
+    # courses.get
+    assert captured[0] == ["classroom", "courses", "get", "--params", json.dumps({"id": "c1"})]
+    # coursework.list
+    assert captured[1] == [
+        "classroom", "courses", "courseWork", "list",
+        "--params", json.dumps({"courseId": "c1", "pageSize": 100}),
+    ]
+    # studentSubmissions.list — matches panels.py:1431
+    assert captured[2] == [
+        "classroom", "courses", "courseWork", "studentSubmissions", "list",
+        "--params", json.dumps({
+            "courseId": "c1", "courseWorkId": "-", "userId": "me", "pageSize": 200,
+        }),
+    ]
+
+
+# -- tool_grounded recognises gws_compose --------------------------------------
+
+
+def test_compute_tool_grounded_recognises_gws_compose():
+    """R1's flag must be set when a composer call succeeded — composers are
+    read-only by construction even though their argv has no traditional verb."""
+    from backend.chat_engine import ToolExecution, compute_tool_grounded
+
+    call = ToolExecution(
+        tool="gws_compose",
+        argv=["classroom", "grade_summary", "--course", "c1"],
+        result_json={"course": {}, "coursework": []},
+        exit_code=0,
+        duration_ms=1,
+    )
+    assert compute_tool_grounded([call]) is True
+
+
+def test_compute_tool_grounded_failed_compose_is_not_grounded():
+    """A failed composer (exit != 0) must not flip the flag — there's no
+    fresh data to verify against."""
+    from backend.chat_engine import ToolExecution, compute_tool_grounded
+
+    call = ToolExecution(
+        tool="gws_compose",
+        argv=["classroom", "grade_summary", "--course", "bad"],
+        result_json={"stderr": "course not found"},
+        exit_code=2,
+        duration_ms=1,
+    )
+    assert compute_tool_grounded([call]) is False

@@ -30,6 +30,7 @@ from backend.persistence.db import (
     upsert_memory_entry,
 )
 from backend.services.gws import ExecutionOutcome, execute_workspace_argv, resolve_gws_binary, run_gws
+from backend.services.gws_compose import execute_compose as _execute_compose, known_composer_keys
 from backend.services.google_oauth import refresh_google_access_token
 
 # Verb sets + risk classification moved to backend.core.confirmation_flow in
@@ -617,6 +618,28 @@ def _function_declarations() -> list[dict[str, Any]]:
             },
         },
         {
+            "name": "gws_compose",
+            "description": (
+                "Run a server-side composer that joins 2-3 read-only gws_exec calls into a single "
+                "deterministic payload. PREFER this over chaining gws_exec calls and joining results "
+                "in prose — server-side composers eliminate the JOIN-in-prose hallucination class. "
+                "Available: " + ", ".join(known_composer_keys()) + ". "
+                "Argv shape: [service, intent, --flag, value, ...]. Example: "
+                "['classroom', 'grade_summary', '--course', '<courseId>']."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "argv": {
+                        "type": "array",
+                        "description": "The composer argv tokens: [service, intent, --flag, value, ...]",
+                        "items": {"type": "string"},
+                    }
+                },
+                "required": ["argv"],
+            },
+        },
+        {
             "name": "remember",
             "description": (
                 "Save a durable fact about the user into their personal memory store. "
@@ -832,7 +855,7 @@ def _tool_requests_confirmation(tool_call: ToolExecution) -> bool:
     return tool_call.result_json.get("type") == "confirmation_request"
 
 
-SOURCE_DATA_TOOLS: frozenset[str] = frozenset({"gws_exec"})
+SOURCE_DATA_TOOLS: frozenset[str] = frozenset({"gws_exec", "gws_compose"})
 """Tools whose successful read-only calls fetch user-visible source data.
 
 Used by `compute_tool_grounded` to decide whether a turn's answer materially
@@ -851,6 +874,11 @@ def compute_tool_grounded(tool_calls: Sequence[ToolExecution]) -> bool:
     time and is read on the *prior* turn by the verification-intent gate to
     decide whether a "recheck"-style message must re-execute a tool before
     answering.
+
+    `gws_compose` calls are read-only by construction (composers only call
+    read-only underlying tools — see backend/services/gws_compose.py). Their
+    argv shape is `[service, intent, --flag, val, ...]` so the `gws_exec`
+    verb classifier does not apply; we recognise them by tool name + exit 0.
     """
     for tool_call in tool_calls:
         if tool_call.tool not in SOURCE_DATA_TOOLS:
@@ -859,6 +887,8 @@ def compute_tool_grounded(tool_calls: Sequence[ToolExecution]) -> bool:
             continue
         if not tool_call.argv:
             continue
+        if tool_call.tool == "gws_compose":
+            return True
         if _argv_risk_class(tool_call.argv) == "read_only":
             return True
     return False
@@ -965,6 +995,12 @@ def _dispatch_tool(function_call: types.FunctionCall | LLMFunctionCallRequest, u
             if not isinstance(argv, list) or not all(isinstance(item, str) for item in argv):
                 return _tool_error(tool_name, [], "The argv argument must be a list of strings.")
             return gws_exec(list(argv), user_id)
+
+        if tool_name == "gws_compose":
+            argv = raw_args.get("argv")
+            if not isinstance(argv, list) or not all(isinstance(item, str) for item in argv):
+                return _tool_error(tool_name, [], "The argv argument must be a list of strings.")
+            return gws_compose(list(argv), user_id)
 
         if tool_name == "remember":
             key = _clean_text(str(raw_args.get("key", "")))
@@ -1239,6 +1275,40 @@ def gws_exec(argv: list[str], user_id: str) -> ToolExecution:
             exit_code=outcome.exit_code,
             duration_ms=outcome.duration_ms,
             metadata=metadata,
+        )
+
+
+def gws_compose(argv: list[str], user_id: str) -> ToolExecution:
+    """Run a server-side composer (R3) for known JOIN-heavy intents.
+
+    HALLUCINATION_MITIGATION_PLAN.md §5 R3 + §14 PR-2 #8. Each composer
+    issues 2-3 read-only gws_exec calls itself and returns one joined
+    payload. The LLM then cites a single tool_call_id with a json_path
+    into that structure (R2 / PR-2 #12) instead of joining arrays by id
+    in prose.
+
+    Read-only by construction — no confirmation flow. The argv shape is
+    validated by `execute_compose`; bad shapes surface as exit_code=2
+    with a descriptive stderr that the LLM sees.
+    """
+    with tool_span(tool="gws_compose", argv=argv) as _span:
+        access_token = _current_access_token(user_id)
+        outcome = _execute_compose(argv, access_token)
+
+        result_json: Any = outcome.payload
+        if result_json is None and outcome.stderr:
+            result_json = {"stderr": outcome.stderr.strip()}
+
+        _span.metadata["exit_code"] = outcome.exit_code
+        _span.metadata["duration_ms"] = outcome.duration_ms
+        _span.metadata["source"] = outcome.source
+
+        return ToolExecution(
+            tool="gws_compose",
+            argv=argv,
+            result_json=result_json,
+            exit_code=outcome.exit_code,
+            duration_ms=outcome.duration_ms,
         )
 
 

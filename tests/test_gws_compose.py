@@ -379,6 +379,108 @@ def test_gmail_thread_summary_argv_shape(monkeypatch):
     ]]
 
 
+# -- calendar.day_agenda -------------------------------------------------------
+
+
+def test_known_composer_keys_includes_calendar_day_agenda():
+    assert "calendar.day_agenda" in known_composer_keys()
+
+
+def test_calendar_day_agenda_normalises_events(monkeypatch):
+    scripted = [
+        (["calendar", "events", "list"], _make_outcome({
+            "items": [
+                {
+                    "id": "ev1",
+                    "summary": "Standup",
+                    "start": {"dateTime": "2026-05-26T09:00:00Z"},
+                    "end": {"dateTime": "2026-05-26T09:30:00Z"},
+                    "location": "Zoom",
+                    "attendees": [{"email": "a@x"}, {"email": "b@x"}],
+                },
+                {
+                    "id": "ev2",
+                    "summary": "All-day workshop",
+                    "start": {"date": "2026-05-26"},
+                    "end": {"date": "2026-05-27"},
+                    # no attendees, no location
+                },
+                {"id": "", "summary": "skipped (no id)"},  # filtered out
+            ],
+        })),
+    ]
+    captured = _stub_execute_workspace_argv(monkeypatch, scripted)
+
+    outcome = execute_compose(["calendar", "day_agenda", "--date", "2026-05-26"], access_token="t")
+    assert outcome.exit_code == 0
+    payload = outcome.payload
+    assert payload["date"] == "2026-05-26"
+    assert payload["timezone"] == "UTC"
+    assert len(payload["events"]) == 2
+    assert payload["events"][0] == {
+        "id": "ev1",
+        "summary": "Standup",
+        "start": "2026-05-26T09:00:00Z",
+        "end": "2026-05-26T09:30:00Z",
+        "location": "Zoom",
+        "attendees_count": 2,
+    }
+    assert payload["events"][1] == {
+        "id": "ev2",
+        "summary": "All-day workshop",
+        "start": "2026-05-26",
+        "end": "2026-05-27",
+        "location": None,
+        "attendees_count": 0,
+    }
+
+    # UTC day bounds: 2026-05-26T00:00Z .. 2026-05-27T00:00Z
+    sent_params = json.loads(captured[0][captured[0].index("--params") + 1])
+    assert sent_params["timeMin"] == "2026-05-26T00:00:00Z"
+    assert sent_params["timeMax"] == "2026-05-27T00:00:00Z"
+    assert sent_params["singleEvents"] is True
+    assert sent_params["orderBy"] == "startTime"
+    assert sent_params["calendarId"] == "primary"
+
+
+def test_calendar_day_agenda_respects_tz_flag(monkeypatch):
+    scripted = [
+        (["calendar", "events", "list"], _make_outcome({"items": []})),
+    ]
+    captured = _stub_execute_workspace_argv(monkeypatch, scripted)
+
+    execute_compose(
+        ["calendar", "day_agenda", "--date", "2026-05-26", "--tz", "Asia/Kolkata"],
+        access_token="t",
+    )
+
+    # IST is UTC+05:30 → 2026-05-26 00:00 IST == 2026-05-25 18:30 UTC
+    sent_params = json.loads(captured[0][captured[0].index("--params") + 1])
+    assert sent_params["timeMin"] == "2026-05-25T18:30:00Z"
+    assert sent_params["timeMax"] == "2026-05-26T18:30:00Z"
+
+
+def test_calendar_day_agenda_invalid_date_format():
+    outcome = execute_compose(["calendar", "day_agenda", "--date", "May 26"], access_token="t")
+    assert outcome.exit_code == 2
+    assert "YYYY-MM-DD" in outcome.stderr
+
+
+def test_calendar_day_agenda_unknown_timezone():
+    outcome = execute_compose(
+        ["calendar", "day_agenda", "--date", "2026-05-26", "--tz", "Mars/Phobos"],
+        access_token="t",
+    )
+    assert outcome.exit_code == 2
+    assert "timezone" in outcome.stderr.lower()
+
+
+def test_calendar_day_agenda_missing_date_flag():
+    outcome = execute_compose(["calendar", "day_agenda"], access_token="t")
+    assert outcome.exit_code == 2
+    assert "--date" in outcome.stderr
+
+
 # -- tool_grounded recognises gws_compose --------------------------------------
 
 

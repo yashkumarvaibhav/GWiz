@@ -21,9 +21,10 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from email.utils import getaddresses
 from typing import Any, Callable
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from backend.services.gws import ExecutionOutcome, execute_workspace_argv
 
@@ -282,6 +283,120 @@ def _gmail_thread_summary(
 
 
 # ---------------------------------------------------------------------------
+# calendar.day_agenda
+# ---------------------------------------------------------------------------
+
+
+def _day_bounds_iso(date_str: str, tz_name: str) -> tuple[str, str]:
+    """Return (timeMin, timeMax) RFC3339 strings for the given calendar
+    date in the given IANA timezone. Range is [00:00 local, 24:00 local),
+    converted to UTC for the Calendar API.
+    """
+    try:
+        tz = ZoneInfo(tz_name)
+    except ZoneInfoNotFoundError as exc:
+        raise ComposerError(f"Unknown timezone '{tz_name}': {exc}") from exc
+    try:
+        day = datetime.strptime(date_str, "%Y-%m-%d").date()
+    except ValueError as exc:
+        raise ComposerError(f"--date must be YYYY-MM-DD; got {date_str!r}") from exc
+    start_local = datetime.combine(day, datetime.min.time(), tzinfo=tz)
+    end_local = start_local + timedelta(days=1)
+    return (
+        start_local.astimezone(UTC).isoformat().replace("+00:00", "Z"),
+        end_local.astimezone(UTC).isoformat().replace("+00:00", "Z"),
+    )
+
+
+def _calendar_event_endpoint(point: Any) -> str:
+    """Calendar event start/end is `{"dateTime": "...", "timeZone": "..."}`
+    or `{"date": "YYYY-MM-DD"}` for all-day events. Return whichever string
+    is present, preferring dateTime."""
+    if not isinstance(point, dict):
+        return ""
+    return str(point.get("dateTime") or point.get("date") or "")
+
+
+def _calendar_day_agenda(
+    flags: dict[str, str],
+    access_token: str | None,
+) -> dict[str, Any]:
+    """Compose calendar.events.list for one day into a normalised agenda.
+
+    HALLUCINATION_MITIGATION_PLAN.md §5 R3 output:
+
+        {
+          "date":     "YYYY-MM-DD",
+          "timezone": "<IANA zone>",
+          "events":   [
+            {
+              "id":              "...",
+              "summary":         "...",
+              "start":           "<RFC3339 or date>",
+              "end":             "<RFC3339 or date>",
+              "location":        "..." | None,
+              "attendees_count": <int>,
+            }
+          ]
+        }
+
+    Required flag: --date YYYY-MM-DD.
+    Optional flag: --tz <IANA zone> (default UTC).
+    """
+    date_str = flags.get("date")
+    if not date_str:
+        raise ComposerError("calendar.day_agenda requires --date YYYY-MM-DD")
+    tz_name = flags.get("tz") or "UTC"
+
+    time_min, time_max = _day_bounds_iso(date_str, tz_name)
+
+    outcome = execute_workspace_argv(
+        [
+            "calendar", "events", "list",
+            "--params", json.dumps({
+                "calendarId": "primary",
+                "timeMin": time_min,
+                "timeMax": time_max,
+                "singleEvents": True,
+                "orderBy": "startTime",
+                "maxResults": 250,
+            }),
+        ],
+        access_token,
+    )
+    if outcome.exit_code != 0:
+        raise ComposerError(
+            f"calendar.events.list failed (exit {outcome.exit_code}): "
+            f"{outcome.stderr.strip() or 'no stderr'}"
+        )
+    payload = outcome.payload if isinstance(outcome.payload, dict) else {}
+    items = payload.get("items") or []
+    if not isinstance(items, list):
+        items = []
+
+    events_out: list[dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, dict) or not item.get("id"):
+            continue
+        attendees = item.get("attendees") or []
+        attendees_count = len(attendees) if isinstance(attendees, list) else 0
+        events_out.append({
+            "id": str(item["id"]),
+            "summary": item.get("summary"),
+            "start": _calendar_event_endpoint(item.get("start")),
+            "end": _calendar_event_endpoint(item.get("end")),
+            "location": item.get("location"),
+            "attendees_count": attendees_count,
+        })
+
+    return {
+        "date": date_str,
+        "timezone": tz_name,
+        "events": events_out,
+    }
+
+
+# ---------------------------------------------------------------------------
 # Composer registry + dispatcher
 # ---------------------------------------------------------------------------
 
@@ -292,7 +407,7 @@ ComposerFn = Callable[[dict[str, str], str | None], dict[str, Any]]
 _COMPOSERS: dict[str, ComposerFn] = {
     "classroom.grade_summary": _classroom_grade_summary,
     "gmail.thread_summary": _gmail_thread_summary,
-    # PR-2 #10 will add "calendar.day_agenda"
+    "calendar.day_agenda": _calendar_day_agenda,
 }
 
 

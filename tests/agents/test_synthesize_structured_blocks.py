@@ -8,7 +8,6 @@ byte-identical across reruns (AC6).
 
 from __future__ import annotations
 
-import re
 from typing import Any
 
 import pytest
@@ -18,7 +17,6 @@ from backend.agents.planner_graph import (
     StepResult,
     StructuredBlockRef,
     SynthesizeOutput,
-    SYNTHESIZE_SYSTEM_PROMPT,
     assemble_synthesized_response,
     synthesize,
 )

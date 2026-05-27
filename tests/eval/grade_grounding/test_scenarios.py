@@ -28,7 +28,6 @@ import json
 from typing import Any
 
 from backend.chat_engine import (
-    R2_REFUSAL_TEXT,
     ToolExecution,
     _handle_llm_turn,
 )
@@ -203,7 +202,7 @@ def test_happy_path_clean_join(monkeypatch):
         {"title": "Project", "grade": 95, "max": 100},
         {"title": "Final", "grade": 88, "max": 100},
     ]
-    fake = _setup_scenario(monkeypatch, responses=[
+    _setup_scenario(monkeypatch, responses=[
         _compose_call("fc1", "c1"),
         _present_table_call("fc2", source_tool_call_id="tc-compose", rows=rows),
         _final("Your GRS grades are above."),
@@ -236,7 +235,7 @@ def test_missing_maxpoints_uses_unknown_cell(monkeypatch):
         {"title": "PA01", "grade": 30, "max": 31},
         {"title": "Project (no max yet)", "grade": None, "max": None},
     ]
-    fake = _setup_scenario(monkeypatch, responses=[
+    _setup_scenario(monkeypatch, responses=[
         _compose_call("fc1", "c1"),
         _present_table_call("fc2", source_tool_call_id="tc-compose", rows=rows),
         _final("Two assignments. Project is ungraded."),
@@ -270,7 +269,7 @@ def test_mixed_returned_and_pending_row_alignment(monkeypatch):
         {"title": "Project", "grade": None, "max": 100},
         {"title": "PA02", "grade": 31, "max": 31},
     ]
-    fake = _setup_scenario(monkeypatch, responses=[
+    _setup_scenario(monkeypatch, responses=[
         _compose_call("fc1", "c1"),
         _present_table_call("fc2", source_tool_call_id="tc-compose", rows=rows),
         _final("Mixed status."),
@@ -300,7 +299,7 @@ def test_wrong_course_pivot_no_cell_leak(monkeypatch):
     course_b = _grade_payload([_row("cw9", "Foo", 50, grade=45, state="RETURNED")])
 
     # Turn 1: course A.
-    fake = _setup_scenario(monkeypatch, responses=[
+    _setup_scenario(monkeypatch, responses=[
         _compose_call("fc1", "A"),
         _present_table_call("fc2", source_tool_call_id="tc-compose", rows=[
             {"title": "PA01", "grade": 30, "max": 31},
@@ -356,7 +355,7 @@ def test_recheck_triggers_fresh_tool_call(monkeypatch):
     payload = _grade_payload([_row("cw1", "PA01", 31, grade=30, state="RETURNED")])
 
     # Turn 1: normal grade table.
-    fake_turn1 = _setup_scenario(monkeypatch, responses=[
+    _setup_scenario(monkeypatch, responses=[
         _compose_call("fc1", "c1"),
         _present_table_call("fc2", source_tool_call_id="tc-compose", rows=[
             {"title": "PA01", "grade": 30, "max": 31},
@@ -437,7 +436,7 @@ def test_grade_turn_is_tool_grounded(monkeypatch):
     from backend.chat_engine import compute_tool_grounded
 
     payload = _grade_payload([_row("cw1", "PA01", 31, grade=30, state="RETURNED")])
-    fake = _setup_scenario(monkeypatch, responses=[
+    _setup_scenario(monkeypatch, responses=[
         _compose_call("fc1", "c1"),
         _present_table_call("fc2", source_tool_call_id="tc-compose", rows=[
             {"title": "PA01", "grade": 30, "max": 31},

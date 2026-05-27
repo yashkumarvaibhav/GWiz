@@ -20,7 +20,7 @@ from __future__ import annotations
 from typing import Any
 
 from backend.agents.planner import _build_planner_turn_result
-from backend.agents.planner_graph import PlanStep, StepResult
+from backend.agents.planner_graph import StepResult
 from backend.chat_engine import ToolExecution, compute_tool_grounded
 
 

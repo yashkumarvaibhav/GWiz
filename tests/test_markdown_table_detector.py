@@ -191,7 +191,7 @@ def test_loop_blocks_markdown_table_and_retries(stub_chat_path):
     """A tool-grounded turn whose final text contains a Markdown table
     triggers the R2 retry path: the synthetic R2 message is appended and
     the loop continues."""
-    from backend.chat_engine import R2_MARKDOWN_TABLE_RETRY_TEXT, _handle_llm_turn
+    from backend.chat_engine import _handle_llm_turn
 
     responses = [
         _gws_call(["classroom", "courses", "list"], "fc-list"),

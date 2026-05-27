@@ -178,7 +178,7 @@ def test_priya_multi_service_search_end_to_end(
         # check_progress after s3 auto-synthesizes (current_step_index >= len(plan))
         # — no LLM call, so no script entry needed here.
         # synthesize
-        SynthesizeOutput(response=(
+        SynthesizeOutput(response_prose=(
             "Found 3 sources mentioning Priya and the conference:\n"
             "- 5 Gmail threads\n- 2 Calendar events next week\n"
             "- 1 Drive doc draft from last month."
@@ -249,7 +249,7 @@ def test_exam_prep_long_horizon_end_to_end(
         ProgressDecisionOutput(next_action="continue", reason="need coursework"),
         ProgressDecisionOutput(next_action="continue", reason="need schedule"),
         # check_progress after s3 auto-synthesizes (end of plan; no LLM call)
-        SynthesizeOutput(response=(
+        SynthesizeOutput(response_prose=(
             "Here is your study plan for next week:\n\n"
             "| Course | Exam Date | Hours | Suggested Slot |\n"
             "|---|---|---|---|\n"

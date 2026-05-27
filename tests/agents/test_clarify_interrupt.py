@@ -182,7 +182,7 @@ def test_resume_endpoint_completes_planner_run(
         )]),
         # check_progress after s1 (auto-synthesize since all steps done — no LLM call)
         # synthesize
-        SynthesizeOutput(response="Here is the answer: 42"),
+        SynthesizeOutput(response_prose="Here is the answer: 42"),
     ])
     monkeypatch.setattr(planner_graph_module, "_get_planner_provider", lambda: provider)
 
@@ -402,7 +402,7 @@ def test_endpoint_resume_via_http_returns_final_response(
             ambiguities=[DecomposeAmbiguity(ambiguity_id="a1", summary="What?")],
         ),
         PlanOutput(steps=[PlanStepOutput(step_id="s1", description="x", sub_prompt="x")]),
-        SynthesizeOutput(response="resolved via http resume"),
+        SynthesizeOutput(response_prose="resolved via http resume"),
     ])
     monkeypatch.setattr(planner_graph_module, "_get_planner_provider", lambda: provider)
 

@@ -188,7 +188,7 @@ def test_edited_confirmation_passes_executed_argv_not_original(
                 seen_synthesize_inputs.append(
                     "".join(p.text or "" for c in contents for p in (c.parts or []))
                 )
-                return SynthesizeOutput(response="OK done")
+                return SynthesizeOutput(response_prose="OK done")
             raise RuntimeError(f"unexpected call to {schema.__name__}")
         def generate_content(self, **kwargs):  # pragma: no cover
             raise NotImplementedError

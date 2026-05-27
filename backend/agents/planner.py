@@ -215,6 +215,13 @@ def process_turn(
     # populates final_response. M2.3 with always-bypass never reaches
     # here, but the structure is in place for M3+.
     final_text = result.get("final_response") or ""
+    # HALLUCINATION_MITIGATION_PLAN.md §5 R4 + §14 PR-2 #17: surface the
+    # code-assembled structured blocks on TurnResult.metadata so the
+    # frontend renders them deterministically below the assistant prose.
+    final_blocks = result.get("final_structured_blocks") or []
+    metadata: dict[str, Any] = {"_planner_used": True}
+    if final_blocks:
+        metadata["structured_blocks"] = list(final_blocks)
     update_status(
         run_id=planner_run["id"],
         next_status="completed",
@@ -223,7 +230,7 @@ def process_turn(
     return TurnResult(
         assistant_content=final_text,
         tool_calls=[],
-        metadata={"_planner_used": True},
+        metadata=metadata,
     )
 
 

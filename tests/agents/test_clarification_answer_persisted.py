@@ -107,7 +107,7 @@ def test_clarification_answer_persisted_as_user_message(
         ),
         PlanOutput(steps=[PlanStepOutput(step_id="s1",
             description="x", sub_prompt="x")]),
-        SynthesizeOutput(response="Found it for you."),
+        SynthesizeOutput(response_prose="Found it for you."),
     ])
     monkeypatch.setattr(planner_graph_module, "_get_planner_provider", lambda: provider)
     monkeypatch.setattr(chat_engine_module, "_run_existing_turn_path",

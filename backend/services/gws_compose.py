@@ -21,6 +21,8 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Sequence
+from datetime import UTC, datetime
+from email.utils import getaddresses
 from typing import Any, Callable
 
 from backend.services.gws import ExecutionOutcome, execute_workspace_argv
@@ -169,6 +171,117 @@ def _classroom_grade_summary(
 
 
 # ---------------------------------------------------------------------------
+# gmail.thread_summary
+# ---------------------------------------------------------------------------
+
+
+def _header_value(headers: Sequence[Any], name: str) -> str:
+    """Find the value of the named header (case-insensitive) in a Gmail
+    payload's headers array. Returns empty string if not present."""
+    name_lower = name.lower()
+    for header in headers or []:
+        if not isinstance(header, dict):
+            continue
+        if str(header.get("name", "")).lower() == name_lower:
+            return str(header.get("value", "") or "")
+    return ""
+
+
+def _gmail_thread_summary(
+    flags: dict[str, str],
+    access_token: str | None,
+) -> dict[str, Any]:
+    """Compose a Gmail thread.get response into a normalised summary.
+
+    HALLUCINATION_MITIGATION_PLAN.md §5 R3 output:
+
+        {
+          "thread_id":       "<id>",
+          "subject":         "...",       # from the first message's Subject header
+          "participants":    [...],       # union of From / To / Cc across messages
+          "message_count":   <int>,
+          "last_message_at": "<ISO8601 UTC>",  # from max internalDate
+          "snippet":         "..."        # last message's snippet
+        }
+
+    Required flag: --thread <threadId>.
+    """
+    thread_id = flags.get("thread")
+    if not thread_id:
+        raise ComposerError("gmail.thread_summary requires --thread <threadId>")
+
+    outcome = execute_workspace_argv(
+        [
+            "gmail", "users", "threads", "get",
+            "--params", json.dumps({"userId": "me", "id": thread_id, "format": "full"}),
+        ],
+        access_token,
+    )
+    if outcome.exit_code != 0:
+        raise ComposerError(
+            f"gmail.threads.get failed (exit {outcome.exit_code}): "
+            f"{outcome.stderr.strip() or 'no stderr'}"
+        )
+    payload = outcome.payload if isinstance(outcome.payload, dict) else {}
+    messages = payload.get("messages") or []
+    if not isinstance(messages, list):
+        messages = []
+
+    subject = ""
+    participants: list[str] = []
+    seen_participants: set[str] = set()
+    last_internal_ms: int | None = None
+    last_snippet = ""
+
+    for index, message in enumerate(messages):
+        if not isinstance(message, dict):
+            continue
+        message_payload = message.get("payload") or {}
+        headers = message_payload.get("headers") or [] if isinstance(message_payload, dict) else []
+
+        if index == 0 and not subject:
+            subject = _header_value(headers, "Subject")
+
+        for header_name in ("From", "To", "Cc"):
+            raw = _header_value(headers, header_name)
+            if not raw:
+                continue
+            for _name, email_addr in getaddresses([raw]):
+                addr = (email_addr or "").strip().lower()
+                if addr and addr not in seen_participants:
+                    seen_participants.add(addr)
+                    participants.append(addr)
+
+        internal_date = message.get("internalDate")
+        if internal_date is not None:
+            try:
+                internal_ms = int(internal_date)
+            except (TypeError, ValueError):
+                internal_ms = None
+            if internal_ms is not None:
+                if last_internal_ms is None or internal_ms > last_internal_ms:
+                    last_internal_ms = internal_ms
+                    last_snippet = str(message.get("snippet", "") or "")
+
+    last_message_at: str | None = None
+    if last_internal_ms is not None:
+        last_message_at = (
+            datetime.fromtimestamp(last_internal_ms / 1000.0, tz=UTC)
+            .isoformat()
+            .replace("+00:00", "Z")
+        )
+
+    return {
+        "thread_id": str(payload.get("id") or thread_id),
+        "subject": subject,
+        "participants": participants,
+        "message_count": len(messages),
+        "last_message_at": last_message_at,
+        "snippet": last_snippet,
+    }
+
+
+# ---------------------------------------------------------------------------
 # Composer registry + dispatcher
 # ---------------------------------------------------------------------------
 
@@ -178,7 +291,7 @@ ComposerFn = Callable[[dict[str, str], str | None], dict[str, Any]]
 
 _COMPOSERS: dict[str, ComposerFn] = {
     "classroom.grade_summary": _classroom_grade_summary,
-    # PR-2 #9 will add "gmail.thread_summary"
+    "gmail.thread_summary": _gmail_thread_summary,
     # PR-2 #10 will add "calendar.day_agenda"
 }
 

@@ -256,6 +256,129 @@ def test_classroom_grade_summary_argv_shape_matches_plan(monkeypatch):
     ]
 
 
+# -- gmail.thread_summary ------------------------------------------------------
+
+
+def _gmail_message(*, message_id: str, subject: str = "", frm: str = "", to: str = "", cc: str = "", internal_ms: int = 0, snippet: str = "") -> dict[str, Any]:
+    """Build a minimal Gmail message payload shaped like threads.get returns."""
+    headers = []
+    if subject:
+        headers.append({"name": "Subject", "value": subject})
+    if frm:
+        headers.append({"name": "From", "value": frm})
+    if to:
+        headers.append({"name": "To", "value": to})
+    if cc:
+        headers.append({"name": "Cc", "value": cc})
+    return {
+        "id": message_id,
+        "internalDate": str(internal_ms),
+        "snippet": snippet,
+        "payload": {"headers": headers},
+    }
+
+
+def test_known_composer_keys_includes_gmail_thread_summary():
+    assert "gmail.thread_summary" in known_composer_keys()
+
+
+def test_gmail_thread_summary_normalises_multi_message_thread(monkeypatch):
+    """A two-message thread → participants union, latest snippet, ISO timestamp."""
+    scripted = [
+        (["gmail", "users", "threads", "get"], _make_outcome({
+            "id": "t1",
+            "messages": [
+                _gmail_message(
+                    message_id="m1",
+                    subject="Project Update",
+                    frm="alice@example.com",
+                    to="bob@example.com",
+                    internal_ms=1_700_000_000_000,
+                    snippet="First note",
+                ),
+                _gmail_message(
+                    message_id="m2",
+                    frm="bob@example.com",
+                    to="alice@example.com",
+                    cc="carol@example.com",
+                    internal_ms=1_700_000_100_000,
+                    snippet="Reply with details",
+                ),
+            ],
+        })),
+    ]
+    _stub_execute_workspace_argv(monkeypatch, scripted)
+
+    outcome = execute_compose(["gmail", "thread_summary", "--thread", "t1"], access_token="t")
+    assert outcome.exit_code == 0
+    payload = outcome.payload
+    assert payload["thread_id"] == "t1"
+    assert payload["subject"] == "Project Update"
+    assert sorted(payload["participants"]) == ["alice@example.com", "bob@example.com", "carol@example.com"]
+    assert payload["message_count"] == 2
+    # last_message_at is from the LATER internalDate (1700000100000)
+    assert payload["last_message_at"] == "2023-11-14T22:15:00Z"
+    assert payload["snippet"] == "Reply with details"
+
+
+def test_gmail_thread_summary_handles_single_message(monkeypatch):
+    scripted = [
+        (["gmail", "users", "threads", "get"], _make_outcome({
+            "id": "t1",
+            "messages": [
+                _gmail_message(
+                    message_id="m1",
+                    subject="Hello",
+                    frm="alice@example.com",
+                    to="bob@example.com",
+                    internal_ms=1_700_000_000_000,
+                    snippet="hi",
+                ),
+            ],
+        })),
+    ]
+    _stub_execute_workspace_argv(monkeypatch, scripted)
+
+    outcome = execute_compose(["gmail", "thread_summary", "--thread", "t1"], access_token="t")
+    assert outcome.payload["message_count"] == 1
+    assert outcome.payload["snippet"] == "hi"
+
+
+def test_gmail_thread_summary_missing_thread_flag():
+    outcome = execute_compose(["gmail", "thread_summary"], access_token="t")
+    assert outcome.exit_code == 2
+    assert "--thread" in outcome.stderr
+
+
+def test_gmail_thread_summary_upstream_failure(monkeypatch):
+    scripted = [
+        (["gmail", "users", "threads", "get"], ExecutionOutcome(
+            source="cli", exit_code=1, stderr="not found", duration_ms=1, payload=None, raw_stdout="",
+        )),
+    ]
+    _stub_execute_workspace_argv(monkeypatch, scripted)
+
+    outcome = execute_compose(["gmail", "thread_summary", "--thread", "bad"], access_token="t")
+    assert outcome.exit_code == 2
+    assert "not found" in outcome.stderr
+
+
+def test_gmail_thread_summary_argv_shape(monkeypatch):
+    """Single underlying threads.get with format=full so headers + snippet are
+    present in the response."""
+    scripted = [
+        (["gmail", "users", "threads", "get"], _make_outcome({"id": "t1", "messages": []})),
+    ]
+    captured = _stub_execute_workspace_argv(monkeypatch, scripted)
+
+    execute_compose(["gmail", "thread_summary", "--thread", "t1"], access_token="t")
+
+    assert captured == [[
+        "gmail", "users", "threads", "get",
+        "--params", json.dumps({"userId": "me", "id": "t1", "format": "full"}),
+    ]]
+
+
 # -- tool_grounded recognises gws_compose --------------------------------------
 
 

@@ -444,6 +444,57 @@ def test_dispatch_present_table_failure_returns_tool_error():
     assert "30" in execution.result_json["error"]
 
 
+def test_dispatch_present_table_rejects_non_source_tool_calls():
+    """Review fix Med #7: only SOURCE_DATA_TOOLS calls qualify as
+    provenance sources. A remember-tool call has a tool_call_id but
+    must NOT be citable from present_table."""
+    from google.genai import types
+
+    from backend.chat_engine import ToolExecution as RealToolExecution
+    from backend.chat_engine import _dispatch_tool
+
+    # A successful `remember` call (NOT a source data fetcher).
+    remember_call = RealToolExecution(
+        tool="remember",
+        argv=[],
+        result_json={"ok": True, "key": "foo"},
+        exit_code=0,
+        duration_ms=1,
+        id="tc-remember",
+    )
+    # A failed gws_exec — has the right tool name but exit_code != 0,
+    # so its result is not trustworthy as a citable source.
+    failed_exec = RealToolExecution(
+        tool="gws_exec",
+        argv=["classroom", "courses", "list"],
+        result_json={"error": "perm denied"},
+        exit_code=2,
+        duration_ms=1,
+        id="tc-failed",
+    )
+    function_call = types.FunctionCall(
+        id="fc1",
+        name="present_table",
+        args={
+            "title": "x",
+            "columns": [{"key": "g", "label": "G"}],
+            # Cite the remember call's id — must fail.
+            "rows": [{"cells": {"g": {"value": True, "source": {"tool_call_id": "tc-remember", "json_path": "$.ok"}}}}],
+        },
+    )
+    execution = _dispatch_tool(
+        function_call,
+        user_id="u1",
+        tool_calls_so_far=[remember_call, failed_exec],
+    )
+    assert execution.exit_code != 0
+    assert isinstance(execution.result_json, dict)
+    # Validator's available-ids list should be EMPTY (neither call
+    # qualifies as a source).
+    assert "tc-remember" in execution.result_json["error"]
+    assert "Available ids: []" in execution.result_json["error"]
+
+
 def test_dispatch_present_table_unknown_tool_call_id_in_args():
     """If the LLM cites a tool_call_id that isn't in tool_calls_so_far,
     the validator must reject and the error must list the available ids."""

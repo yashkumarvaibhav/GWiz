@@ -20,6 +20,7 @@ from google import genai
 from google.genai import types
 
 from backend.config.config import get_settings
+from backend.core.markdown_table_detector import contains_markdown_table
 from backend.core.present_table import validate_present_table
 from backend.persistence.crypto import decrypt_refresh_token
 from backend.persistence.db import (
@@ -103,6 +104,28 @@ R1_REFUSAL_TEXT = (
     "didn't make the tool call. Try the question again, or rephrase what you "
     "want me to verify."
 )
+
+R2_MARKDOWN_TABLE_RETRY_TEXT = (
+    "Your previous response contained a Markdown table. For tool-grounded "
+    "tabular data you MUST use the `present_table` function call — the "
+    "backend renders the validated structured block deterministically. "
+    "Re-issue the answer using `present_table` for any table, or write the "
+    "answer as prose without tables."
+)
+
+R2_REFUSAL_TEXT = (
+    "I tried to assemble this table but every attempt failed grounding. "
+    "Re-issue the question, or open the matching panel for a deterministic view."
+)
+
+# HALLUCINATION_MITIGATION_PLAN.md §5 R2 + §14 PR-2 #15. Retry budgets
+# for the two loop-level R2 enforcement paths:
+# - Markdown-table-in-prose detector: 1 retry (model gets one chance to
+#   re-emit using present_table).
+# - present_table validator failures: 2 retries (initial + 2 retries =
+#   3 attempts; on the third failure the refusal returns).
+MAX_MARKDOWN_TABLE_RETRIES = 1
+MAX_PRESENT_TABLE_FAILURES = 2
 FALLBACK_ONLY_PREFIX = "This M4 preview currently supports"
 DEFAULT_CALENDAR_TIME_ZONE = "Asia/Kolkata"
 TIME_TOKEN_PATTERN = r"\d{1,2}(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)?"
@@ -1178,6 +1201,10 @@ def _handle_llm_turn(
             if prior_assistant_was_tool_grounded(conversation_history):
                 gate_armed = True
     gate_retry_used = False
+    # R2 loop-level enforcement budgets (see HALLUCINATION_MITIGATION_PLAN.md
+    # §5 R2 + §14 PR-2 #15).
+    markdown_table_retries_used = 0
+    present_table_failures = 0
 
     total_step_budget = MAX_LLM_TOOL_STEPS + VERIFICATION_RETRY_EXTRA
     for step_index in range(total_step_budget):
@@ -1197,6 +1224,10 @@ def _handle_llm_turn(
             break
 
         if not response.function_calls:
+            # Keep the raw text around for line-level checks (R2 markdown-
+            # table detector needs newlines preserved); the cleaned form is
+            # what we return to the user.
+            raw_assistant_text = response.text or ""
             assistant_text = _clean_text(response.text)
             if assistant_text:
                 # Gate fires only when the LLM is about to commit final text
@@ -1228,6 +1259,37 @@ def _handle_llm_turn(
                             base={"verification_intent_refusal": True},
                         ),
                     )
+                # R2 markdown-table detector: tool-grounded prose must not
+                # ship a freehand Markdown table. The gate fires only when
+                # the turn is otherwise tool-grounded (the same precondition
+                # R1 uses), so illustrative tables inside non-grounded
+                # turns are unaffected.
+                if compute_tool_grounded(tool_calls) and contains_markdown_table(raw_assistant_text):
+                    if markdown_table_retries_used < MAX_MARKDOWN_TABLE_RETRIES:
+                        markdown_table_retries_used += 1
+                        contents.append(
+                            types.Content(
+                                role="user",
+                                parts=[types.Part(text=R2_MARKDOWN_TABLE_RETRY_TEXT)],
+                            )
+                        )
+                        emit_event(
+                            "markdown_table_gate.retry",
+                            metadata={"step_index": step_index},
+                        )
+                        continue
+                    emit_event(
+                        "markdown_table_gate.refused",
+                        metadata={"step_index": step_index},
+                    )
+                    return TurnResult(
+                        assistant_content=R2_REFUSAL_TEXT,
+                        tool_calls=tool_calls,
+                        metadata=_turn_metadata_with_structured_blocks(
+                            tool_calls,
+                            base={"markdown_table_refusal": True},
+                        ),
+                    )
                 return TurnResult(
                     assistant_content=assistant_text,
                     tool_calls=tool_calls,
@@ -1252,6 +1314,7 @@ def _handle_llm_turn(
         )
 
         function_responses: list[types.Part] = []
+        present_table_refusal_triggered = False
         for function_call in response.function_calls:
             execution = _dispatch_tool(function_call, user_id, tool_calls_so_far=tool_calls)
             tool_calls.append(execution)
@@ -1263,6 +1326,17 @@ def _handle_llm_turn(
                     pending_confirmation=confirmation_request if isinstance(confirmation_request, dict) else None,
                     metadata=_turn_metadata_with_structured_blocks(tool_calls),
                 )
+            # R2 present_table failure cap: 2 retries past the first
+            # attempt (3 attempts total). On the 3rd failure, abandon the
+            # turn with R2_REFUSAL_TEXT.
+            if execution.tool == "present_table" and execution.exit_code != 0:
+                present_table_failures += 1
+                if present_table_failures > MAX_PRESENT_TABLE_FAILURES:
+                    present_table_refusal_triggered = True
+                    emit_event(
+                        "present_table_gate.refused",
+                        metadata={"step_index": step_index, "failures": present_table_failures},
+                    )
             function_responses.append(
                 types.Part(
                     function_response=types.FunctionResponse(
@@ -1271,6 +1345,16 @@ def _handle_llm_turn(
                         response={"result": _tool_payload_for_model(execution)},
                     )
                 )
+            )
+
+        if present_table_refusal_triggered:
+            return TurnResult(
+                assistant_content=R2_REFUSAL_TEXT,
+                tool_calls=tool_calls,
+                metadata=_turn_metadata_with_structured_blocks(
+                    tool_calls,
+                    base={"present_table_refusal": True},
+                ),
             )
 
         contents.append(types.Content(role="user", parts=function_responses))

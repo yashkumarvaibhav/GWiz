@@ -20,6 +20,7 @@ from google import genai
 from google.genai import types
 
 from backend.config.config import get_settings
+from backend.core.present_table import validate_present_table
 from backend.persistence.crypto import decrypt_refresh_token
 from backend.persistence.db import (
     get_user_identity,
@@ -640,6 +641,61 @@ def _function_declarations() -> list[dict[str, Any]]:
             },
         },
         {
+            "name": "present_table",
+            "description": (
+                "Render a tool-grounded table. EVERY numeric cell MUST carry "
+                "provenance citing a ToolExecution from THIS turn. Use this — "
+                "NOT a Markdown table in your prose — whenever you report "
+                "tool-sourced data (grades, agendas, mailbox listings, etc.). "
+                "For each cell: set `value` to the scalar you want to show, and "
+                "`source` to {tool_call_id, json_path} pointing at the exact "
+                "field in the cited ToolExecution's result. If a value is not "
+                "present in any tool result, set value='unknown' and source=null. "
+                "JSONPath subset: `$`, `.field`, `[index]`. No wildcards, no "
+                "recursive descent. The backend validates every cell — a "
+                "fabricated or mismatched cell is rejected."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string"},
+                    "columns": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "key": {"type": "string"},
+                                "label": {"type": "string"},
+                            },
+                            "required": ["key", "label"],
+                        },
+                    },
+                    "rows": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "cells": {
+                                    "type": "object",
+                                    "additionalProperties": {
+                                        "type": "object",
+                                        "properties": {
+                                            "value": {},
+                                            "source": {},
+                                        },
+                                        "required": ["value", "source"],
+                                    },
+                                },
+                            },
+                            "required": ["cells"],
+                        },
+                    },
+                    "notes": {"type": "string"},
+                },
+                "required": ["title", "columns", "rows"],
+            },
+        },
+        {
             "name": "remember",
             "description": (
                 "Save a durable fact about the user into their personal memory store. "
@@ -971,7 +1027,20 @@ def _tool_error(tool: str, argv: list[str], message: str) -> ToolExecution:
     )
 
 
-def _dispatch_tool(function_call: types.FunctionCall | LLMFunctionCallRequest, user_id: str) -> ToolExecution:
+def _dispatch_tool(
+    function_call: types.FunctionCall | LLMFunctionCallRequest,
+    user_id: str,
+    *,
+    tool_calls_so_far: Sequence[ToolExecution] = (),
+) -> ToolExecution:
+    """Dispatch a model function call to the matching backend function.
+
+    `tool_calls_so_far` is the in-progress list of ToolExecutions from
+    this turn. R2's present_table validator needs it to verify that
+    cited tool_call_ids reference real source-data calls *from this turn*
+    (not from history). Defaults to () so callers that don't need the
+    provenance path can omit it.
+    """
     tool_name = function_call.name or "unknown_tool"
     raw_args = function_call.args or {}
     if not isinstance(raw_args, dict):
@@ -1001,6 +1070,28 @@ def _dispatch_tool(function_call: types.FunctionCall | LLMFunctionCallRequest, u
             if not isinstance(argv, list) or not all(isinstance(item, str) for item in argv):
                 return _tool_error(tool_name, [], "The argv argument must be a list of strings.")
             return gws_compose(list(argv), user_id)
+
+        if tool_name == "present_table":
+            tool_calls_by_id = {tc.id: tc for tc in tool_calls_so_far}
+            block, error = validate_present_table(raw_args, tool_calls_by_id)
+            if error is not None:
+                # Validator returned a precise error string — surface it as
+                # a tool error so the LLM can correct on retry. The
+                # _handle_llm_turn loop caps consecutive failures and
+                # ultimately returns R2_REFUSAL_TEXT (PR-2 #15 wires the
+                # cap; this commit ships the validator + dispatcher).
+                return _tool_error("present_table", [], error)
+            # On success, return a ToolExecution whose result_json IS the
+            # validated structured block. PR-2 #13 collects these out of
+            # the tool_calls list and exposes them via
+            # TurnResult.metadata["structured_blocks"].
+            return ToolExecution(
+                tool="present_table",
+                argv=[],
+                result_json=block,
+                exit_code=0,
+                duration_ms=0,
+            )
 
         if tool_name == "remember":
             key = _clean_text(str(raw_args.get("key", "")))
@@ -1119,7 +1210,7 @@ def _handle_llm_turn(
 
         function_responses: list[types.Part] = []
         for function_call in response.function_calls:
-            execution = _dispatch_tool(function_call, user_id)
+            execution = _dispatch_tool(function_call, user_id, tool_calls_so_far=tool_calls)
             tool_calls.append(execution)
             if _tool_requests_confirmation(execution):
                 confirmation_request = execution.result_json.get("confirmation") if isinstance(execution.result_json, dict) else None

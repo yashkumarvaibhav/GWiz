@@ -345,6 +345,9 @@ def _post_message_locked(
 
         persisted_tool_calls: list[ToolCallRecord] = []
         for tool_call in turn_result.tool_calls:
+            # PR-2 #7: pass the in-memory ToolExecution.id so the persisted
+            # row's id matches the value the LLM (and later present_table's
+            # validator) saw at dispatch time.
             tool_call_row = create_tool_call(
                 message_id=assistant_message["id"],
                 tool=tool_call.tool,
@@ -353,6 +356,7 @@ def _post_message_locked(
                 exit_code=tool_call.exit_code,
                 duration_ms=tool_call.duration_ms,
                 metadata=tool_call.metadata,
+                id=tool_call.id,
             )
             persisted_tool_calls.append(_serialize_tool_call(tool_call_row))
 

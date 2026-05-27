@@ -6,6 +6,7 @@ import json
 import re
 import subprocess
 import time
+import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
@@ -122,6 +123,12 @@ class ToolExecution:
     exit_code: int
     duration_ms: int
     metadata: dict[str, Any] | None = None
+    # HALLUCINATION_MITIGATION_PLAN.md §11, §14 PR-2 #7. PR-2 #12's
+    # present_table validator cites a tool_call_id back to a ToolExecution
+    # in the same turn to prove provenance. Default-factory guarantees
+    # every constructed call has one, without forcing every call site
+    # (chat_engine, planner, tests) to pass one explicitly.
+    id: str = field(default_factory=lambda: uuid.uuid4().hex)
 
 
 @dataclass

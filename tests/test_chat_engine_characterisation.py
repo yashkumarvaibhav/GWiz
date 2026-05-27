@@ -83,6 +83,32 @@ def test_dataclasses_shape_unchanged():
     assert call.args == {}
 
 
+# -- PR-2 #7: ToolExecution.id -------------------------------------------------
+
+
+def test_tool_execution_has_auto_generated_id():
+    """Every ToolExecution gets a uuid4 id at construction time, so
+    callers (chat dispatcher, planner, tests) don't need to pass one
+    explicitly. R2's present_table validator (PR-2 #12) cites this id."""
+    a = ToolExecution(tool="gws_exec", argv=["x", "list"], result_json={}, exit_code=0, duration_ms=1)
+    b = ToolExecution(tool="gws_exec", argv=["x", "list"], result_json={}, exit_code=0, duration_ms=1)
+    assert isinstance(a.id, str) and len(a.id) >= 16
+    assert a.id != b.id  # uniqueness
+
+
+def test_tool_execution_id_can_be_overridden():
+    """Tests and replay fixtures that need a stable id can pass one."""
+    call = ToolExecution(
+        tool="gws_exec",
+        argv=["x", "list"],
+        result_json={},
+        exit_code=0,
+        duration_ms=1,
+        id="known-id",
+    )
+    assert call.id == "known-id"
+
+
 # -- Verb-set classification ---------------------------------------------------
 
 

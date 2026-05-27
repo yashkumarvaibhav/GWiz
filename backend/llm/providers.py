@@ -51,6 +51,23 @@ class LLMResponse:
 # -- Provider protocol ---------------------------------------------------------
 
 
+class SamplingParams(BaseModel):
+    """Per-call sampling overrides — HALLUCINATION_MITIGATION_PLAN.md §5 R7
+    + §11 + §14 PR-3 #21.
+
+    Default `None` for each field preserves the provider's own default
+    (e.g. Gemini's typical 0.9 temperature). The two known consumers are
+    scoped in PR-3 #22:
+    1. The synthesize node when step_results carry any structured_blocks
+       — pin to temperature=0 so the same blocks always produce the same
+       prose-ordering decision.
+    2. R1's verification-intent retry — pin to temperature=0 so the
+       retry is as deterministic as possible.
+    """
+    temperature: float | None = None
+    top_p: float | None = None
+
+
 class LLMProvider(Protocol):
     def generate_content(
         self,
@@ -58,6 +75,7 @@ class LLMProvider(Protocol):
         contents: list[types.Content],
         system_instruction: str,
         function_declarations: list[dict[str, Any]],
+        sampling: SamplingParams | None = None,
     ) -> LLMResponse: ...
 
     def generate_structured(
@@ -66,6 +84,7 @@ class LLMProvider(Protocol):
         schema: type[BaseModel],
         system_instruction: str,
         contents: list[types.Content],
+        sampling: SamplingParams | None = None,
     ) -> BaseModel: ...
 
 
@@ -138,6 +157,7 @@ class GeminiProvider:
         schema: type[BaseModel],
         system_instruction: str,
         contents: list[types.Content],
+        sampling: SamplingParams | None = None,
     ) -> BaseModel:
         """Call Gemini in structured-output mode; retry once with repair prompt on validation failure.
 
@@ -149,12 +169,18 @@ class GeminiProvider:
         last_validation_error: str = ""
 
         for attempt in range(2):  # try once + one repair attempt
-            config = types.GenerateContentConfig(
-                system_instruction=attempt_instruction,
-                response_mime_type="application/json",
-                response_schema=schema,
-                max_output_tokens=2048,
-            )
+            config_kwargs: dict[str, Any] = {
+                "system_instruction": attempt_instruction,
+                "response_mime_type": "application/json",
+                "response_schema": schema,
+                "max_output_tokens": 2048,
+            }
+            if sampling is not None:
+                if sampling.temperature is not None:
+                    config_kwargs["temperature"] = sampling.temperature
+                if sampling.top_p is not None:
+                    config_kwargs["top_p"] = sampling.top_p
+            config = types.GenerateContentConfig(**config_kwargs)
             try:
                 raw_response = self._client.models.generate_content(
                     model=self._model,
@@ -195,6 +221,7 @@ class GeminiProvider:
         contents: list[types.Content],
         system_instruction: str,
         function_declarations: list[dict[str, Any]],
+        sampling: SamplingParams | None = None,
     ) -> LLMResponse:
         config_kwargs: dict[str, Any] = {
             "system_instruction": system_instruction,
@@ -205,6 +232,11 @@ class GeminiProvider:
             config_kwargs["tool_config"] = types.ToolConfig(
                 function_calling_config=types.FunctionCallingConfig(mode="VALIDATED")
             )
+        if sampling is not None:
+            if sampling.temperature is not None:
+                config_kwargs["temperature"] = sampling.temperature
+            if sampling.top_p is not None:
+                config_kwargs["top_p"] = sampling.top_p
 
         config = types.GenerateContentConfig(**config_kwargs)
         raw_response = self._client.models.generate_content(
@@ -317,6 +349,7 @@ class OpenAICompatibleProvider:
         schema: type[BaseModel],
         system_instruction: str,
         contents: list[types.Content],
+        sampling: SamplingParams | None = None,
     ) -> BaseModel:
         """Call OpenAI-compatible endpoint in JSON-object mode; retry once on validation.
 
@@ -344,6 +377,11 @@ class OpenAICompatibleProvider:
                 "max_tokens": 2048,
                 "response_format": {"type": "json_object"},
             }
+            if sampling is not None:
+                if sampling.temperature is not None:
+                    payload["temperature"] = sampling.temperature
+                if sampling.top_p is not None:
+                    payload["top_p"] = sampling.top_p
             response = httpx.post(
                 f"{self._base_url}/chat/completions",
                 headers={
@@ -389,6 +427,7 @@ class OpenAICompatibleProvider:
         contents: list[types.Content],
         system_instruction: str,
         function_declarations: list[dict[str, Any]],
+        sampling: SamplingParams | None = None,
     ) -> LLMResponse:
         payload: dict[str, Any] = {
             "model": self._model,
@@ -397,6 +436,11 @@ class OpenAICompatibleProvider:
         }
         if function_declarations:
             payload["tools"] = [{"type": "function", "function": declaration} for declaration in function_declarations]
+        if sampling is not None:
+            if sampling.temperature is not None:
+                payload["temperature"] = sampling.temperature
+            if sampling.top_p is not None:
+                payload["top_p"] = sampling.top_p
             payload["tool_choice"] = "auto"
 
         response = httpx.post(
@@ -449,6 +493,7 @@ class ProviderChain:
         contents: list[types.Content],
         system_instruction: str,
         function_declarations: list[dict[str, Any]],
+        sampling: SamplingParams | None = None,
     ) -> LLMResponse:
         last_error: Exception | None = None
         for provider in self._providers:
@@ -457,6 +502,7 @@ class ProviderChain:
                     contents=contents,
                     system_instruction=system_instruction,
                     function_declarations=function_declarations,
+                    sampling=sampling,
                 )
             except Exception as exc:
                 last_error = exc
@@ -471,6 +517,7 @@ class ProviderChain:
         schema: type[BaseModel],
         system_instruction: str,
         contents: list[types.Content],
+        sampling: SamplingParams | None = None,
     ) -> BaseModel:
         """Iterate providers; each does its own repair-retry. Return first
         successful structured result. If every provider exhausts its
@@ -490,6 +537,7 @@ class ProviderChain:
                     schema=schema,
                     system_instruction=system_instruction,
                     contents=contents,
+                    sampling=sampling,
                 )
             except PlannerStructuredOutputError as exc:
                 last_structured_error = exc

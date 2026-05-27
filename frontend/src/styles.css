@@ -1720,6 +1720,74 @@ h3 {
   white-space: pre-wrap;
 }
 
+/* HALLUCINATION_MITIGATION_PLAN.md §5 R2, §14 PR-2 #14.
+ * Deterministic structured-block renderer. Every cell here is
+ * provenance-validated on the backend; the styling intentionally mirrors
+ * panel tables so users learn the visual cue "this is grounded data". */
+.structured-blocks {
+  margin: 12px 0 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.structured-block {
+  border: 1px solid var(--ink-100, rgba(0, 0, 0, 0.08));
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--surface-0, #fff);
+}
+
+.structured-block-title {
+  font-size: 0.95rem;
+  font-weight: 600;
+  margin: 0;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--ink-100, rgba(0, 0, 0, 0.08));
+  background: var(--surface-1, rgba(0, 0, 0, 0.02));
+}
+
+.structured-block-table-wrapper {
+  overflow-x: auto;
+}
+
+.structured-block-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+.structured-block-table th,
+.structured-block-table td {
+  text-align: left;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--ink-50, rgba(0, 0, 0, 0.04));
+}
+
+.structured-block-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.structured-block-cell-unknown {
+  color: var(--ink-500, rgba(0, 0, 0, 0.45));
+  font-style: italic;
+}
+
+.structured-block-empty {
+  text-align: center;
+  color: var(--ink-500, rgba(0, 0, 0, 0.45));
+  font-style: italic;
+}
+
+.structured-block-notes {
+  margin: 0;
+  padding: 6px 12px;
+  font-size: 0.85rem;
+  color: var(--ink-700, rgba(0, 0, 0, 0.7));
+  border-top: 1px solid var(--ink-100, rgba(0, 0, 0, 0.08));
+  background: var(--surface-1, rgba(0, 0, 0, 0.02));
+}
+
 .message-body {
   color: var(--ink-900);
   line-height: 1.62;

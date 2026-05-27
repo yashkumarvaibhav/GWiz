@@ -26,6 +26,7 @@ import {
   submitClarificationAnswer,
 } from "./api";
 import { ClarificationCard } from "./components/ClarificationCard";
+import { StructuredBlocksRenderer } from "./components/StructuredBlocksRenderer";
 import { DismissibleBanner } from "./components/DismissibleBanner";
 import { MarkdownMessage } from "./components/MarkdownMessage";
 import { SettingsPanel } from "./components/SettingsPanel";
@@ -2787,6 +2788,9 @@ export default function App() {
                                   ) : (
                                     <p className="message-body">{message.content}</p>
                                   )}
+                                  {message.role === "assistant" ? (
+                                    <StructuredBlocksRenderer blocks={metadata?.structured_blocks} />
+                                  ) : null}
                                   {showClarification && clarification && activeSession ? (
                                     <ClarificationCard
                                       clarification={clarification}

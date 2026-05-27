@@ -88,6 +88,32 @@ export type PromptOptionChip = {
   value: string;
 };
 
+// HALLUCINATION_MITIGATION_PLAN.md §11, §14 PR-2 #13/#14. Validated table
+// payloads ride on assistant message metadata and the frontend renders them
+// deterministically from this shape — no Markdown parsing involved.
+export type StructuredTableColumn = {
+  key: string;
+  label: string;
+};
+export type CellSource = {
+  tool_call_id: string;
+  json_path: string;
+};
+export type StructuredTableCell = {
+  value: string | number | boolean | null;
+  source: CellSource | null;
+};
+export type StructuredTableRow = {
+  cells: Record<string, StructuredTableCell>;
+};
+export type StructuredTable = {
+  title: string;
+  columns: StructuredTableColumn[];
+  rows: StructuredTableRow[];
+  notes?: string | null;
+  source_tool_call_ids: string[];
+};
+
 export type MessageMetadata = {
   prompt_options?: {
     kind: string;
@@ -106,6 +132,13 @@ export type MessageMetadata = {
   // answer-assembly time; read on the prior turn by R1's verification-intent
   // gate (PR-1 #3) and later by the UI provenance work in PR-3.
   tool_grounded?: boolean;
+  // R2 / PR-2 #13: validated structured tables from this turn. The frontend
+  // renders them deterministically below the assistant's prose.
+  structured_blocks?: StructuredTable[];
+  // R1 / PR-1 #3: turn returned the fixed refusal text because the
+  // verification-intent gate fired and the retry pass also failed to
+  // produce a fresh read-only call. Useful for UI cues.
+  verification_intent_refusal?: boolean;
 };
 
 // Phase 7 M4.3 — typed clarification payload from the planner.

@@ -970,7 +970,7 @@ def _turn_metadata_with_structured_blocks(
     return merged if merged else None
 
 
-SOURCE_DATA_TOOLS: frozenset[str] = frozenset({"gws_exec", "gws_compose"})
+SOURCE_DATA_TOOLS: frozenset[str] = frozenset({"gws_exec", "gws_compose", "panel_snapshot"})
 """Tools whose successful read-only calls fetch user-visible source data.
 
 Used by `compute_tool_grounded` to decide whether a turn's answer materially
@@ -1002,11 +1002,86 @@ def compute_tool_grounded(tool_calls: Sequence[ToolExecution]) -> bool:
             continue
         if not tool_call.argv:
             continue
-        if tool_call.tool == "gws_compose":
+        if tool_call.tool in ("gws_compose", "panel_snapshot"):
             return True
         if _argv_risk_class(tool_call.argv) == "read_only":
             return True
     return False
+
+
+def _extract_fresh_panel_snapshot(
+    conversation_history: Sequence[Mapping[str, Any]],
+) -> ToolExecution | None:
+    """Build a synthetic ToolExecution from a fresh panel snapshot, if any.
+
+    HALLUCINATION_MITIGATION_PLAN.md §5 B4 + §14 PR-2 #18. When the user's
+    current message carries a `view_context.panel_snapshot` block, AND it
+    was fetched within `PANEL_SNAPSHOT_MAX_AGE_SECONDS` of the request,
+    the chat path doesn't need to re-fetch the same data. We synthesise a
+    ToolExecution so:
+      - compute_tool_grounded sees the turn as grounded (R1 precondition).
+      - present_table (R2 / PR-2 #12) can cite it via tool_call_id.
+
+    Expected view_context shape:
+        {
+          "panel_snapshot": {
+            "service": "classroom" | "gmail" | "calendar" | ...,
+            "fetched_at": "<ISO8601 timestamp>",
+            "payload": {...joined backend data...}
+          }
+        }
+
+    Codex amendment #8 binds the invariant: freshness + same-turn-scope.
+    The "same-turn-scope" piece is structural here — we only consult the
+    LAST user message's view_context, never an older one. If the snapshot
+    is stale or malformed, return None and let the LLM fetch fresh.
+    """
+    if not conversation_history:
+        return None
+    last = conversation_history[-1]
+    if str(last.get("role") or "") != "user":
+        return None
+    raw_vc = _row_value(last, "view_context_json")
+    if not raw_vc:
+        return None
+    if isinstance(raw_vc, str):
+        try:
+            view_context = json.loads(raw_vc)
+        except json.JSONDecodeError:
+            return None
+    elif isinstance(raw_vc, dict):
+        view_context = raw_vc
+    else:
+        return None
+    snapshot = view_context.get("panel_snapshot")
+    if not isinstance(snapshot, dict):
+        return None
+    service = snapshot.get("service")
+    fetched_at_raw = snapshot.get("fetched_at")
+    payload = snapshot.get("payload")
+    if not isinstance(service, str) or not service or payload is None or not isinstance(fetched_at_raw, str):
+        return None
+    try:
+        # Allow trailing Z (UTC) shorthand.
+        fetched_at_str = fetched_at_raw.replace("Z", "+00:00")
+        fetched_at = datetime.fromisoformat(fetched_at_str)
+    except ValueError:
+        return None
+    if fetched_at.tzinfo is None:
+        fetched_at = fetched_at.replace(tzinfo=UTC)
+    now = datetime.now(UTC)
+    age_seconds = (now - fetched_at).total_seconds()
+    max_age = get_settings().panel_snapshot_max_age_seconds
+    if age_seconds < 0 or age_seconds > max_age:
+        return None
+    return ToolExecution(
+        tool="panel_snapshot",
+        argv=[str(service), "snapshot"],
+        result_json=payload,
+        exit_code=0,
+        duration_ms=0,
+        metadata={"source": "panel_snapshot", "age_seconds": int(age_seconds)},
+    )
 
 
 _VERIFICATION_INTENT_RE = re.compile(
@@ -1184,6 +1259,30 @@ def _handle_llm_turn(
     tool_calls: list[ToolExecution] = []
     system_instruction = _build_system_instruction(user_email, granted_scopes, user_id=user_id)
     declarations = _function_declarations()
+
+    # B4 (R2-adjacent grounding): if the user's current message arrived with
+    # a fresh panel_snapshot in view_context, synthesize a ToolExecution so
+    # the LLM can answer the common "what's on this panel I'm staring at?"
+    # case without re-fetching. The snapshot is read-only and freshness-
+    # gated (PANEL_SNAPSHOT_MAX_AGE_SECONDS). See _extract_fresh_panel_snapshot.
+    snapshot = _extract_fresh_panel_snapshot(conversation_history)
+    if snapshot is not None:
+        tool_calls.append(snapshot)
+        contents.append(
+            types.Content(
+                role="user",
+                parts=[types.Part(text=(
+                    f"[PANEL_SNAPSHOT] A fresh panel snapshot for service "
+                    f"{snapshot.argv[0]!r} is available with tool_call_id "
+                    f"{snapshot.id!r}. Use it as a citable source in "
+                    f"present_table instead of re-issuing the underlying calls."
+                ))],
+            )
+        )
+        emit_event(
+            "panel_snapshot.attached",
+            metadata={"service": snapshot.argv[0], "tool_call_id": snapshot.id},
+        )
 
     # HALLUCINATION_MITIGATION_PLAN.md §5 R1: verification-intent gate.
     # Preconditions computed once. The gate arms iff the current user message

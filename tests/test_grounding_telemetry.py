@@ -107,3 +107,81 @@ def test_emit_grounding_telemetry_swallows_failures(monkeypatch):
     monkeypatch.setattr(grounding, "emit_event", boom)
     # Must not raise.
     emit_grounding_telemetry(session_id="sess", assistant_content="x", tool_calls=[])
+
+
+# -- R6 alert (PR-3 #20) ------------------------------------------------------
+
+
+def test_emit_grounding_alert_fires_on_impossible_combination(monkeypatch):
+    """Ungrounded number in prose + no structured blocks → alert event
+    emitted with severity, ungrounded tokens, and a response excerpt."""
+    import backend.observability.grounding as grounding
+
+    events: list[tuple[str, dict]] = []
+
+    def _capture(name, *, metadata=None):
+        events.append((name, dict(metadata or {})))
+
+    monkeypatch.setattr(grounding, "emit_event", _capture)
+
+    emit_grounding_telemetry(
+        session_id="sess1",
+        assistant_content="Your grade is 99/100",  # 99 and 100 are not in any source
+        tool_calls=[],  # no tool calls → no source numbers
+        structured_blocks=None,
+    )
+
+    alert_events = [e for e in events if e[0] == "numeric_grounding.alert"]
+    assert len(alert_events) == 1
+    payload = alert_events[0][1]
+    assert payload["severity"] == "warn"
+    assert payload["ungrounded_token_count"] == 2
+    assert set(payload["ungrounded_tokens"]) == {"99", "100"}
+    assert "99" in payload["response_excerpt"]
+
+
+def test_emit_grounding_alert_quiet_when_blocks_present(monkeypatch):
+    """If structured_blocks are present, the alert does NOT fire even if
+    the cheap extractor flags some numbers as unaccounted. The block-
+    rendering channel already passed the strict R2 validator; the
+    extractor's false positives are absorbed."""
+    import backend.observability.grounding as grounding
+
+    events: list[tuple[str, dict]] = []
+    monkeypatch.setattr(grounding, "emit_event",
+                        lambda name, *, metadata=None: events.append((name, dict(metadata or {}))))
+
+    block = {"title": "x", "rows": [{"cells": {"g": {"value": 30, "source": None}}}]}
+    emit_grounding_telemetry(
+        session_id="sess1",
+        assistant_content="You have 5 messages and grade 99",  # 99 unaccounted in tool_calls
+        tool_calls=[],
+        structured_blocks=[block],
+    )
+
+    alert_events = [e for e in events if e[0] == "numeric_grounding.alert"]
+    assert alert_events == []  # silent when blocks were rendered
+
+
+def test_emit_grounding_alert_quiet_when_all_numbers_grounded(monkeypatch):
+    """Numbers that ARE present in tool results don't trigger alert."""
+    import backend.observability.grounding as grounding
+    from backend.chat_engine import ToolExecution
+
+    events: list[tuple[str, dict]] = []
+    monkeypatch.setattr(grounding, "emit_event",
+                        lambda name, *, metadata=None: events.append((name, dict(metadata or {}))))
+
+    tool_call = ToolExecution(
+        tool="gws_exec", argv=["x", "list"],
+        result_json={"count": 5, "grade": 99}, exit_code=0, duration_ms=1,
+    )
+    emit_grounding_telemetry(
+        session_id="sess1",
+        assistant_content="You have 5 messages and grade 99",
+        tool_calls=[tool_call],
+        structured_blocks=None,
+    )
+
+    alert_events = [e for e in events if e[0] == "numeric_grounding.alert"]
+    assert alert_events == []

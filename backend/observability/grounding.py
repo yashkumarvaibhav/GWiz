@@ -93,17 +93,25 @@ def emit_grounding_telemetry(
     tool_calls: Sequence[Any],
     structured_blocks: Sequence[Any] | None = None,
 ) -> None:
-    """Fire-and-forget event with the per-turn grounding summary.
+    """Fire-and-forget event with the per-turn grounding summary, plus
+    an alert event when the impossible-after-R2/R4 condition fires.
 
     Recorded:
     - response_numeric_token_count: how many numbers appeared in the
       assistant's prose.
     - tool_result_numeric_token_count: union size from tool results.
     - structured_block_numeric_token_count: union size from validated
-      structured blocks (PR-2 onwards).
+      structured blocks.
     - ungrounded_token_count: response_numeric_tokens minus
-      (tool_result_numbers ∪ structured_block_numbers). PR-3 #20 alerts
-      when this is > 0 AND no structured_blocks were rendered.
+      (tool_result_numbers ∪ structured_block_numbers).
+    - has_structured_blocks: whether any structured block was rendered.
+
+    Alert (PR-3 #20): emits a separate `numeric_grounding.alert` event
+    when ungrounded_token_count > 0 AND no structured_blocks were
+    rendered. After R2 + R4 land that combination should be impossible
+    on a tool-grounded turn — a non-zero alert rate means a control
+    regressed. The alert event carries the ungrounded tokens themselves
+    so operators can spot patterns (dates? counts? made-up grades?).
 
     Never raises (invariant I4)."""
     try:
@@ -111,6 +119,7 @@ def emit_grounding_telemetry(
         tool_numbers = extract_tool_result_numbers(tool_calls)
         block_numbers = extract_structured_block_numbers(structured_blocks)
         ungrounded = response_numbers - (tool_numbers | block_numbers)
+        has_blocks = bool(structured_blocks)
         emit_event(
             "numeric_grounding.turn_summary",
             metadata={
@@ -119,9 +128,22 @@ def emit_grounding_telemetry(
                 "tool_result_numeric_token_count": len(tool_numbers),
                 "structured_block_numeric_token_count": len(block_numbers),
                 "ungrounded_token_count": len(ungrounded),
-                "has_structured_blocks": bool(structured_blocks),
+                "has_structured_blocks": has_blocks,
             },
         )
+        # PR-3 #20: ungrounded numbers in prose + no structured block
+        # rendered = the post-R2/R4 invariant violation. Emit the alert.
+        if ungrounded and not has_blocks:
+            emit_event(
+                "numeric_grounding.alert",
+                metadata={
+                    "session_id": session_id,
+                    "severity": "warn",
+                    "ungrounded_tokens": sorted(ungrounded),
+                    "ungrounded_token_count": len(ungrounded),
+                    "response_excerpt": assistant_content[:280],
+                },
+            )
     except Exception:
         # Telemetry must never break chat (invariant I4).
         pass

@@ -911,6 +911,42 @@ def _tool_requests_confirmation(tool_call: ToolExecution) -> bool:
     return tool_call.result_json.get("type") == "confirmation_request"
 
 
+def collect_structured_blocks(tool_calls: Sequence[ToolExecution]) -> list[dict[str, Any]]:
+    """Extract validated present_table blocks from this turn's tool_calls.
+
+    HALLUCINATION_MITIGATION_PLAN.md §5 R2 + §14 PR-2 #13. R2's dispatcher
+    branch wraps each successful present_table validation as a
+    ToolExecution(tool='present_table', result_json=<validated block>).
+    This helper filters those out so the turn's final TurnResult can carry
+    them via metadata['structured_blocks'] — the transport channel the
+    frontend renders against and R6 telemetry counts.
+    """
+    blocks: list[dict[str, Any]] = []
+    for tool_call in tool_calls:
+        if tool_call.tool != "present_table":
+            continue
+        if tool_call.exit_code != 0:
+            continue
+        if isinstance(tool_call.result_json, dict):
+            blocks.append(tool_call.result_json)
+    return blocks
+
+
+def _turn_metadata_with_structured_blocks(
+    tool_calls: Sequence[ToolExecution],
+    base: Mapping[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    """Merge any base metadata with the structured_blocks transport key.
+    Returns None when neither base nor blocks contributed anything — keeps
+    metadata=None for non-tabular turns so the existing JSON shape on the
+    wire stays minimal."""
+    merged: dict[str, Any] = dict(base) if base else {}
+    blocks = collect_structured_blocks(tool_calls)
+    if blocks:
+        merged["structured_blocks"] = blocks
+    return merged if merged else None
+
+
 SOURCE_DATA_TOOLS: frozenset[str] = frozenset({"gws_exec", "gws_compose"})
 """Tools whose successful read-only calls fetch user-visible source data.
 
@@ -1187,9 +1223,16 @@ def _handle_llm_turn(
                     return TurnResult(
                         assistant_content=R1_REFUSAL_TEXT,
                         tool_calls=tool_calls,
-                        metadata={"verification_intent_refusal": True},
+                        metadata=_turn_metadata_with_structured_blocks(
+                            tool_calls,
+                            base={"verification_intent_refusal": True},
+                        ),
                     )
-                return TurnResult(assistant_content=assistant_text, tool_calls=tool_calls)
+                return TurnResult(
+                    assistant_content=assistant_text,
+                    tool_calls=tool_calls,
+                    metadata=_turn_metadata_with_structured_blocks(tool_calls),
+                )
             break
 
         contents.append(
@@ -1218,6 +1261,7 @@ def _handle_llm_turn(
                     assistant_content="I prepared a change for review. Approve, edit and approve, or cancel it before anything is executed.",
                     tool_calls=tool_calls,
                     pending_confirmation=confirmation_request if isinstance(confirmation_request, dict) else None,
+                    metadata=_turn_metadata_with_structured_blocks(tool_calls),
                 )
             function_responses.append(
                 types.Part(
@@ -1238,6 +1282,7 @@ def _handle_llm_turn(
                 "Please narrow the request and try again."
             ),
             tool_calls=tool_calls,
+            metadata=_turn_metadata_with_structured_blocks(tool_calls),
         )
 
     raise RuntimeError("The configured LLM providers returned no usable content.")

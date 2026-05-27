@@ -58,7 +58,7 @@ from google.genai import types
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, Field
 
-from backend.llm.providers import LLMProvider, get_llm_provider
+from backend.llm.providers import LLMProvider, SamplingParams, get_llm_provider
 
 
 logger = logging.getLogger(__name__)
@@ -1418,11 +1418,21 @@ def synthesize(state: PlannerState) -> dict[str, Any]:
     )
     contents = [types.Content(role="user", parts=[types.Part(text=synthesis_input)])]
 
+    # R7 / PR-3 #22: when this synthesize call has structured blocks to
+    # splice, pin temperature=0 so the placement-order proposal and prose
+    # phrasing are as deterministic as possible. AC6 expects byte-stable
+    # numeric cells across reruns — code already guarantees the cells, this
+    # makes the prose around them stable too.
+    sampling: SamplingParams | None = None
+    if blocks_by_step:
+        sampling = SamplingParams(temperature=0.0)
+
     try:
         structured: SynthesizeOutput = provider.generate_structured(  # type: ignore[assignment]
             schema=SynthesizeOutput,
             system_instruction=SYNTHESIZE_SYSTEM_PROMPT,
             contents=contents,
+            sampling=sampling,
         )
         assembled, ordered_blocks = assemble_synthesized_response(
             response_prose=structured.response_prose,

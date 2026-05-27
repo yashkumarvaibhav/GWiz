@@ -99,7 +99,7 @@ class _ScriptedProvider:
         self.script = list(script)
         self.call_history: list[tuple[str, dict]] = []
 
-    def generate_structured(self, *, schema, system_instruction, contents):
+    def generate_structured(self, *, schema, system_instruction, contents, sampling=None):
         self.call_history.append((schema.__name__, {"contents": contents}))
         if not self.script:
             raise RuntimeError(f"script exhausted; got call for {schema.__name__}")

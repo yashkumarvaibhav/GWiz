@@ -54,6 +54,7 @@ from backend.llm.providers import (
     LLMResponse,
     OpenAICompatibleProvider,
     ProviderChain,
+    SamplingParams,
     candidate_content as _candidate_content,
     get_llm_provider,
     parse_json_payload as _parse_json_payload,
@@ -1313,10 +1314,18 @@ def _handle_llm_turn(
         if step_index >= MAX_LLM_TOOL_STEPS and not gate_retry_used:
             break
 
+        # R7 / PR-3 #22: when the R1 verification-intent retry has fired,
+        # pin temperature=0 on the retry-and-after iterations so the model
+        # is as deterministic as possible while we're trying to recover.
+        # Regular tool-loop iterations keep provider defaults.
+        sampling: SamplingParams | None = (
+            SamplingParams(temperature=0.0) if gate_retry_used else None
+        )
         response = provider.generate_content(
             contents=contents,
             system_instruction=system_instruction,
             function_declarations=declarations,
+            sampling=sampling,
         )
 
         if not response.text and not response.function_calls:

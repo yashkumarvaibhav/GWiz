@@ -45,7 +45,7 @@ class ScriptedProvider:
         self._responses = list(responses)
         self.call_count = 0
 
-    def generate_content(self, *, contents, system_instruction, function_declarations):
+    def generate_content(self, *, contents, system_instruction, function_declarations, sampling=None):
         if self.call_count >= len(self._responses):
             raise AssertionError(
                 f"ScriptedProvider exhausted after {self.call_count} calls — "

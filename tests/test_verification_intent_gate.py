@@ -46,6 +46,7 @@ class _FakeProvider:
         contents: list[types.Content],
         system_instruction: str,
         function_declarations: list[dict[str, Any]],
+        sampling: Any = None,
     ) -> LLMResponse:
         if self.call_count >= len(self._responses):
             raise AssertionError(
@@ -219,12 +220,13 @@ def test_gate_retry_injects_synthetic_user_prompt(monkeypatch):
     seen_contents: list[list[types.Content]] = []
     original = fake.generate_content
 
-    def _capture(*, contents, system_instruction, function_declarations):
+    def _capture(*, contents, system_instruction, function_declarations, sampling=None):
         seen_contents.append(list(contents))
         return original(
             contents=contents,
             system_instruction=system_instruction,
             function_declarations=function_declarations,
+            sampling=sampling,
         )
 
     fake.generate_content = _capture  # type: ignore[assignment]

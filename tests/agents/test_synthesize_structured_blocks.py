@@ -137,7 +137,7 @@ class _FakeProvider:
     def generate_content(self, **_):  # pragma: no cover
         raise NotImplementedError
 
-    def generate_structured(self, *, schema, system_instruction, contents):
+    def generate_structured(self, *, schema, system_instruction, contents, sampling=None):
         self.calls += 1
         if self.raise_on:
             raise RuntimeError("simulated provider failure")
@@ -229,9 +229,9 @@ def test_synthesize_prompt_contains_blocks_summary_not_cell_values(fake_provider
     captured: dict[str, Any] = {}
     real = provider.generate_structured
 
-    def _capture(*, schema, system_instruction, contents):
+    def _capture(*, schema, system_instruction, contents, sampling=None):
         captured["contents"] = contents
-        return real(schema=schema, system_instruction=system_instruction, contents=contents)
+        return real(schema=schema, system_instruction=system_instruction, contents=contents, sampling=sampling)
 
     provider.generate_structured = _capture  # type: ignore[assignment]
 

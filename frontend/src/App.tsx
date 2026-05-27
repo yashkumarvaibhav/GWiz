@@ -2789,7 +2789,19 @@ export default function App() {
                                     <p className="message-body">{message.content}</p>
                                   )}
                                   {message.role === "assistant" ? (
-                                    <StructuredBlocksRenderer blocks={metadata?.structured_blocks} />
+                                    <StructuredBlocksRenderer
+                                      blocks={metadata?.structured_blocks}
+                                      onRefreshFromSource={
+                                        // PR-3 #23: only show the refresh
+                                        // affordance on the most recent
+                                        // assistant message — older turns
+                                        // can't be refreshed in place.
+                                        isLastAssistant
+                                          ? () => void sendMessage("recheck")
+                                          : undefined
+                                      }
+                                      refreshDisabled={chatBusy}
+                                    />
                                   ) : null}
                                   {showClarification && clarification && activeSession ? (
                                     <ClarificationCard

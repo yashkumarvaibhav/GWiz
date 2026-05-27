@@ -481,6 +481,126 @@ def test_calendar_day_agenda_missing_date_flag():
     assert "--date" in outcome.stderr
 
 
+# -- R5: pagination caps -------------------------------------------------------
+
+
+def _outcome_with_next(items_key: str, items: list[Any], next_token: str | None = None) -> ExecutionOutcome:
+    payload: dict[str, Any] = {items_key: items}
+    if next_token is not None:
+        payload["nextPageToken"] = next_token
+    return _make_outcome(payload)
+
+
+def test_classroom_grade_summary_paginates_submissions(monkeypatch):
+    """Two pages of submissions, then exhausted. All rows must appear in
+    the joined output."""
+    scripted = [
+        (["classroom", "courses", "get"], _make_outcome({"id": "c1", "name": "GRS"})),
+        (["classroom", "courses", "courseWork", "list"], _outcome_with_next("courseWork", [
+            {"id": "cw1", "title": "PA01", "maxPoints": 31},
+            {"id": "cw2", "title": "PA02", "maxPoints": 31},
+        ])),
+        (["classroom", "courses", "courseWork", "studentSubmissions", "list"], _outcome_with_next("studentSubmissions", [
+            {"courseWorkId": "cw1", "assignedGrade": 30, "state": "RETURNED"},
+        ], next_token="tok-page-2")),
+        (["classroom", "courses", "courseWork", "studentSubmissions", "list"], _outcome_with_next("studentSubmissions", [
+            {"courseWorkId": "cw2", "assignedGrade": 31, "state": "RETURNED"},
+        ])),
+    ]
+    _stub_execute_workspace_argv(monkeypatch, scripted)
+
+    outcome = execute_compose(["classroom", "grade_summary", "--course", "c1"], access_token="t")
+    assert outcome.exit_code == 0
+    assert outcome.payload.get("truncated") is None  # both pages fit
+    coursework = outcome.payload["coursework"]
+    # Both rows have their submission joined from across the two pages.
+    assert coursework[0]["mySubmission"]["assignedGrade"] == 30
+    assert coursework[1]["mySubmission"]["assignedGrade"] == 31
+
+
+def test_classroom_grade_summary_marks_truncated_when_cap_hit(monkeypatch):
+    """Provide 5 pages of submissions each still carrying nextPageToken so
+    the 5-page cap is hit. Payload must carry truncated=True."""
+    course_get = (["classroom", "courses", "get"], _make_outcome({"id": "c1", "name": "GRS"}))
+    coursework_list = (["classroom", "courses", "courseWork", "list"], _outcome_with_next("courseWork", []))
+    page_with_token = (
+        ["classroom", "courses", "courseWork", "studentSubmissions", "list"],
+        _outcome_with_next("studentSubmissions", [], next_token="tok"),
+    )
+    scripted = [course_get, coursework_list, page_with_token, page_with_token, page_with_token, page_with_token, page_with_token]
+    _stub_execute_workspace_argv(monkeypatch, scripted)
+
+    outcome = execute_compose(["classroom", "grade_summary", "--course", "c1"], access_token="t")
+    assert outcome.exit_code == 0
+    assert outcome.payload.get("truncated") is True
+    assert outcome.payload["truncated_reason"]["submissions_capped"] is True
+    assert outcome.payload["truncated_reason"]["submissions_cap_pages"] == 5
+
+
+def test_paginate_list_injects_page_token(monkeypatch):
+    """The helper must inject pageToken from the previous response into the
+    next request's params."""
+    captured: list[dict[str, Any]] = []
+    iterator = iter([
+        _outcome_with_next("items", ["a"], next_token="tok-1"),
+        _outcome_with_next("items", ["b"]),
+    ])
+
+    def _fake(argv, access_token):
+        params_index = argv.index("--params") + 1
+        captured.append(json.loads(argv[params_index]))
+        return next(iterator)
+
+    monkeypatch.setattr(compose_module, "execute_workspace_argv", _fake)
+    from backend.services.gws_compose import _paginate_list
+
+    items, truncated, pages = _paginate_list(
+        ["x", "list"], {"foo": "bar"}, items_key="items",
+        access_token="t", max_pages=5, max_items=100,
+    )
+    assert items == ["a", "b"]
+    assert truncated is False
+    assert pages == 2
+    # First page: no pageToken; second page: pageToken="tok-1"
+    assert "pageToken" not in captured[0]
+    assert captured[1]["pageToken"] == "tok-1"
+
+
+def test_paginate_list_respects_max_items(monkeypatch):
+    """When the cumulative item count exceeds max_items, the helper
+    truncates and marks truncated=True without fetching another page."""
+    iterator = iter([
+        _outcome_with_next("items", list(range(60)), next_token="tok-1"),
+        _outcome_with_next("items", list(range(60, 120)), next_token="tok-2"),
+    ])
+
+    def _fake(argv, access_token):
+        return next(iterator)
+
+    monkeypatch.setattr(compose_module, "execute_workspace_argv", _fake)
+    from backend.services.gws_compose import _paginate_list
+
+    items, truncated, pages = _paginate_list(
+        ["x", "list"], {}, items_key="items",
+        access_token="t", max_pages=5, max_items=100,
+    )
+    assert len(items) == 100  # truncated to cap
+    assert truncated is True
+    assert pages == 2  # second page filled past the cap, so we stopped
+
+
+def test_calendar_day_agenda_marks_truncated_when_cap_hit(monkeypatch):
+    """3 pages with nextPageToken → cap hit, truncated=True."""
+    page_with_token = (["calendar", "events", "list"], _outcome_with_next("items", [], next_token="tok"))
+    scripted = [page_with_token, page_with_token, page_with_token]
+    _stub_execute_workspace_argv(monkeypatch, scripted)
+
+    outcome = execute_compose(["calendar", "day_agenda", "--date", "2026-05-26"], access_token="t")
+    assert outcome.exit_code == 0
+    assert outcome.payload.get("truncated") is True
+    assert outcome.payload["truncated_reason"]["events_capped"] is True
+
+
 # -- tool_grounded recognises gws_compose --------------------------------------
 
 

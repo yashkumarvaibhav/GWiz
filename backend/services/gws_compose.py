@@ -35,6 +35,65 @@ class ComposerError(Exception):
     ExecutionOutcome the LLM sees as a tool error."""
 
 
+def _paginate_list(
+    argv_prefix: list[str],
+    base_params: dict[str, Any],
+    items_key: str,
+    access_token: str | None,
+    *,
+    max_pages: int,
+    max_items: int,
+) -> tuple[list[Any], bool, int]:
+    """Follow `nextPageToken` for a `*.list` call up to per-composer caps.
+
+    HALLUCINATION_MITIGATION_PLAN.md §5 R5: pagination lives inside composers,
+    not in gws_exec, so the cap is per-resource and the caller knows the
+    payload shape. Returns:
+        (items, truncated, pages_fetched)
+    where `truncated` is True when the cap was hit before nextPageToken
+    became empty. The caller surfaces `truncated` in the composer payload
+    so the LLM can decide whether to narrow params.
+
+    Argv shape: argv_prefix is everything up to (but not including)
+    `--params`, e.g. ["classroom", "courses", "courseWork", "list"]. The
+    helper appends `--params <json>` with `pageToken` injected from the
+    previous response.
+    """
+    aggregated: list[Any] = []
+    page_token: str | None = None
+    pages_fetched = 0
+    truncated = False
+
+    for _ in range(max_pages):
+        params = dict(base_params)
+        if page_token:
+            params["pageToken"] = page_token
+        argv = [*argv_prefix, "--params", json.dumps(params)]
+        outcome = execute_workspace_argv(argv, access_token)
+        pages_fetched += 1
+        if outcome.exit_code != 0:
+            raise ComposerError(
+                f"{' '.join(argv_prefix)} failed (exit {outcome.exit_code}): "
+                f"{outcome.stderr.strip() or 'no stderr'}"
+            )
+        payload = outcome.payload if isinstance(outcome.payload, dict) else {}
+        page_items = payload.get(items_key) or []
+        if isinstance(page_items, list):
+            aggregated.extend(page_items)
+        if len(aggregated) >= max_items:
+            aggregated = aggregated[:max_items]
+            truncated = True
+            break
+        page_token = payload.get("nextPageToken")
+        if not page_token:
+            break
+    else:
+        # Loop exhausted the page budget without breaking → cap hit.
+        truncated = bool(page_token)
+
+    return aggregated, truncated, pages_fetched
+
+
 def _parse_flags(tokens: Sequence[str]) -> dict[str, str]:
     """Parse a flat sequence of `--key value` pairs into a flag dict.
 
@@ -105,30 +164,28 @@ def _classroom_grade_summary(
         )
     course_payload = course_outcome.payload if isinstance(course_outcome.payload, dict) else {}
 
-    coursework_outcome = execute_workspace_argv(
-        [
-            "classroom", "courses", "courseWork", "list",
-            "--params", json.dumps({"courseId": course_id, "pageSize": 100}),
-        ],
-        access_token,
+    coursework_items, cw_truncated, _ = _paginate_list(
+        ["classroom", "courses", "courseWork", "list"],
+        {"courseId": course_id, "pageSize": 100},
+        items_key="courseWork",
+        access_token=access_token,
+        max_pages=5,
+        max_items=500,
     )
-    coursework_payload = coursework_outcome.payload if isinstance(coursework_outcome.payload, dict) else {}
-    coursework_items = coursework_payload.get("courseWork", []) or []
 
-    submissions_outcome = execute_workspace_argv(
-        [
-            "classroom", "courses", "courseWork", "studentSubmissions", "list",
-            "--params", json.dumps({
-                "courseId": course_id,
-                "courseWorkId": "-",
-                "userId": "me",
-                "pageSize": 200,
-            }),
-        ],
-        access_token,
+    submissions_items, subs_truncated, _ = _paginate_list(
+        ["classroom", "courses", "courseWork", "studentSubmissions", "list"],
+        {
+            "courseId": course_id,
+            "courseWorkId": "-",
+            "userId": "me",
+            "pageSize": 200,
+        },
+        items_key="studentSubmissions",
+        access_token=access_token,
+        max_pages=5,
+        max_items=1000,
     )
-    submissions_payload = submissions_outcome.payload if isinstance(submissions_outcome.payload, dict) else {}
-    submissions_items = submissions_payload.get("studentSubmissions", []) or []
 
     submissions_by_cw_id: dict[str, dict[str, Any]] = {}
     for submission in submissions_items:
@@ -162,13 +219,25 @@ def _classroom_grade_summary(
             "mySubmission": my_submission,
         })
 
-    return {
+    result: dict[str, Any] = {
         "course": {
             "id": str(course_payload.get("id") or course_id),
             "name": course_payload.get("name"),
         },
         "coursework": coursework_out,
     }
+    if cw_truncated or subs_truncated:
+        # R5 truncation marker: tells the LLM (and downstream R2 validator)
+        # that some rows past the cap were dropped. The LLM should narrow
+        # via --courseWork or a smaller scope before answering exhaustively.
+        result["truncated"] = True
+        result["truncated_reason"] = {
+            "coursework_capped": cw_truncated,
+            "submissions_capped": subs_truncated,
+            "coursework_cap_pages": 5,
+            "submissions_cap_pages": 5,
+        }
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -350,29 +419,21 @@ def _calendar_day_agenda(
 
     time_min, time_max = _day_bounds_iso(date_str, tz_name)
 
-    outcome = execute_workspace_argv(
-        [
-            "calendar", "events", "list",
-            "--params", json.dumps({
-                "calendarId": "primary",
-                "timeMin": time_min,
-                "timeMax": time_max,
-                "singleEvents": True,
-                "orderBy": "startTime",
-                "maxResults": 250,
-            }),
-        ],
-        access_token,
+    items, ev_truncated, _ = _paginate_list(
+        ["calendar", "events", "list"],
+        {
+            "calendarId": "primary",
+            "timeMin": time_min,
+            "timeMax": time_max,
+            "singleEvents": True,
+            "orderBy": "startTime",
+            "maxResults": 250,
+        },
+        items_key="items",
+        access_token=access_token,
+        max_pages=3,
+        max_items=750,
     )
-    if outcome.exit_code != 0:
-        raise ComposerError(
-            f"calendar.events.list failed (exit {outcome.exit_code}): "
-            f"{outcome.stderr.strip() or 'no stderr'}"
-        )
-    payload = outcome.payload if isinstance(outcome.payload, dict) else {}
-    items = payload.get("items") or []
-    if not isinstance(items, list):
-        items = []
 
     events_out: list[dict[str, Any]] = []
     for item in items:
@@ -389,11 +450,15 @@ def _calendar_day_agenda(
             "attendees_count": attendees_count,
         })
 
-    return {
+    result: dict[str, Any] = {
         "date": date_str,
         "timezone": tz_name,
         "events": events_out,
     }
+    if ev_truncated:
+        result["truncated"] = True
+        result["truncated_reason"] = {"events_capped": True, "events_cap_pages": 3}
+    return result
 
 
 # ---------------------------------------------------------------------------

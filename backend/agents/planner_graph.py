@@ -58,6 +58,7 @@ from google.genai import types
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, Field
 
+from backend.core.markdown_table_detector import contains_markdown_table
 from backend.llm.providers import LLMProvider, SamplingParams, get_llm_provider
 
 
@@ -674,6 +675,12 @@ class StepResult:
     # via placeholder substitution, so cells are never paraphrased by the
     # synthesize LLM.
     structured_blocks: list[dict[str, Any]] = field(default_factory=list)
+    # Review fix Block #1: full ToolExecutions from the sub-turn. Without
+    # this, planner.py's process_turn returns tool_calls=[] and sessions.py
+    # both (a) marks the turn as not tool-grounded (R1 won't arm next
+    # turn) and (b) never persists the present_table tool_call_ids the
+    # frontend needs for provenance click-through.
+    tool_calls: list[Any] = field(default_factory=list)
 
 
 class PlannerState(TypedDict, total=False):
@@ -1159,6 +1166,7 @@ def execute_step(state: PlannerState) -> dict[str, Any]:
         final_text=turn_result.assistant_content,
         tool_calls_summary=[c.tool for c in turn_result.tool_calls],
         structured_blocks=list(sub_turn_blocks) if isinstance(sub_turn_blocks, list) else [],
+        tool_calls=list(turn_result.tool_calls),
     )
     return {
         "step_results": [*(state.get("step_results") or []), step_result],
@@ -1350,6 +1358,66 @@ def assemble_synthesized_response(
     return assembled, ordered_blocks
 
 
+_SYNTHESIZE_TABLE_FALLBACK_PROSE = (
+    "Here are the results — see the structured tables below for the "
+    "validated values."
+)
+
+
+_SYNTHESIZE_RETRY_INSTRUCTION = (
+    "Your previous response_prose contained a Markdown table. For ANY "
+    "tool-grounded tabular data you MUST reference the structured blocks "
+    "by their `{{block_<step_id>_<index>}}` placeholder; the backend "
+    "renders them deterministically below the prose. Re-issue the "
+    "response without any Markdown tables in response_prose."
+)
+
+
+def _flatten_blocks(blocks_by_step: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    """Flatten blocks_by_step preserving produced order."""
+    out: list[dict[str, Any]] = []
+    for blocks in blocks_by_step.values():
+        out.extend(blocks)
+    return out
+
+
+def _synthesize_with_markdown_gate(
+    *,
+    provider: LLMProvider,
+    contents: list[types.Content],
+    sampling: SamplingParams | None,
+    blocks_by_step: dict[str, list[dict[str, Any]]],
+) -> "SynthesizeOutput":
+    """Call synthesize; if response_prose contains a Markdown table for
+    tool-grounded data, retry ONCE with an explicit "no tables" override.
+    Returns the final SynthesizeOutput; the caller may still detect a
+    table in the assembled output and fall back further.
+
+    Review fix Block #2: tightens the synthesize loop the same way R2's
+    chat-loop gate (chat_engine.py: MAX_MARKDOWN_TABLE_RETRIES) tightens
+    the simple-loop final-text path.
+    """
+    # Initial attempt with the default SYNTHESIZE_SYSTEM_PROMPT.
+    structured: SynthesizeOutput = provider.generate_structured(  # type: ignore[assignment]
+        schema=SynthesizeOutput,
+        system_instruction=SYNTHESIZE_SYSTEM_PROMPT,
+        contents=contents,
+        sampling=sampling,
+    )
+    if not blocks_by_step or not contains_markdown_table(structured.response_prose):
+        return structured
+
+    # Retry with the structured-blocks-mandatory override appended.
+    retry_instruction = SYNTHESIZE_SYSTEM_PROMPT + "\n\n" + _SYNTHESIZE_RETRY_INSTRUCTION
+    structured = provider.generate_structured(  # type: ignore[assignment]
+        schema=SynthesizeOutput,
+        system_instruction=retry_instruction,
+        contents=contents,
+        sampling=sampling,
+    )
+    return structured
+
+
 def synthesize(state: PlannerState) -> dict[str, Any]:
     """Generate the final natural-language response and assemble the
     structured blocks BY CODE.
@@ -1387,9 +1455,30 @@ def synthesize(state: PlannerState) -> dict[str, Any]:
         f"- [{step.step_id}] {step.description}"
         for step in plan_steps
     ) or "(no plan)"
-    results_summary = "\n\n".join(
-        f"### Step {sr.step_id}\n{sr.final_text}" for sr in step_results if sr.final_text
-    ) or "(no step output)"
+    # Review fix Block #2: when a step produced structured_blocks, redact
+    # its final_text from the synthesis input. The sub-turn's prose can
+    # contain the same numeric cell values that the blocks already carry,
+    # and synthesize would otherwise be able to copy those numbers into
+    # response_prose. The placeholders + block-titles summary below give
+    # synthesize everything it needs to reference the block without seeing
+    # editable numeric content.
+    results_fragments: list[str] = []
+    for sr in step_results:
+        if not sr.final_text and not sr.structured_blocks:
+            continue
+        if sr.structured_blocks:
+            block_refs = ", ".join(
+                f"{{{{block_{sr.step_id}_{idx}}}}}"
+                for idx in range(len(sr.structured_blocks))
+            )
+            results_fragments.append(
+                f"### Step {sr.step_id}\n"
+                f"[Step output is rendered via structured blocks: {block_refs}. "
+                f"Reference the blocks; do not transcribe cell values.]"
+            )
+        elif sr.final_text:
+            results_fragments.append(f"### Step {sr.step_id}\n{sr.final_text}")
+    results_summary = "\n\n".join(results_fragments) or "(no step output)"
 
     # R4 / PR-2 #17: list the available structured blocks by (step_id, index,
     # title) WITHOUT showing their cell values. The LLM uses these to write
@@ -1427,18 +1516,35 @@ def synthesize(state: PlannerState) -> dict[str, Any]:
     if blocks_by_step:
         sampling = SamplingParams(temperature=0.0)
 
+    # Review fix Block #2: markdown-table detector + one retry. The
+    # synthesize LLM may emit a Markdown table in response_prose despite
+    # the system prompt forbidding it. The detector catches it; we
+    # re-prompt with an explicit "no tables" override; on second
+    # offense, fall back to structured-blocks-only with safe prose.
     try:
-        structured: SynthesizeOutput = provider.generate_structured(  # type: ignore[assignment]
-            schema=SynthesizeOutput,
-            system_instruction=SYNTHESIZE_SYSTEM_PROMPT,
+        structured = _synthesize_with_markdown_gate(
+            provider=provider,
             contents=contents,
             sampling=sampling,
+            blocks_by_step=blocks_by_step,
         )
         assembled, ordered_blocks = assemble_synthesized_response(
             response_prose=structured.response_prose,
             structured_block_order=structured.structured_block_order,
             blocks_by_step=blocks_by_step,
         )
+        # Belt-and-suspenders: even after the gate, run the detector on the
+        # ASSEMBLED prose (placeholder substitution can't introduce a
+        # table, but explicit verification keeps the contract clear).
+        if contains_markdown_table(assembled) and blocks_by_step:
+            logger.warning(
+                "synthesize emitted a markdown table after gate; "
+                "falling back to structured-blocks-only response"
+            )
+            return {
+                "final_response": _SYNTHESIZE_TABLE_FALLBACK_PROSE,
+                "final_structured_blocks": list(_flatten_blocks(blocks_by_step)),
+            }
         return {"final_response": assembled, "final_structured_blocks": ordered_blocks}
     except Exception:
         # Final-stage failure: surface the partial concatenation so the user

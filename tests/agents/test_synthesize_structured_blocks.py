@@ -275,3 +275,146 @@ def test_synthesize_no_blocks_in_steps_returns_prose_only(fake_provider):
     out = synthesize(state)  # type: ignore[arg-type]
     assert out["final_response"] == "plain prose"
     assert out["final_structured_blocks"] == []
+
+
+# -- Review fix Block #2: markdown-table detector + final_text redaction ------
+
+
+class _ScriptedProvider:
+    """Provider that returns scripted responses in order. Lets us test the
+    retry path where the first response has a Markdown table and the
+    retry response does (or doesn't) clean it up."""
+
+    def __init__(self, responses: list[SynthesizeOutput]) -> None:
+        self._responses = list(responses)
+        self.calls = 0
+        self.system_instructions: list[str] = []
+
+    def generate_content(self, **_):  # pragma: no cover
+        raise NotImplementedError
+
+    def generate_structured(self, *, schema, system_instruction, contents, sampling=None):
+        assert schema is SynthesizeOutput
+        self.system_instructions.append(system_instruction)
+        if self.calls >= len(self._responses):
+            raise AssertionError(f"_ScriptedProvider exhausted after {self.calls} calls")
+        out = self._responses[self.calls]
+        self.calls += 1
+        return out
+
+
+def test_synthesize_retries_when_response_prose_has_markdown_table(fake_provider):
+    """Reproduces Claude (review)'s attack: a fake synthesize provider
+    returns a Markdown table with grade 999. Without the gate, the
+    planner accepted it into final_response. With the gate, synthesize
+    re-prompts with the no-tables override and the corrected response
+    is used."""
+    block = _block(title="GRS marks", grade=30)
+    # First attempt: cheats with a Markdown table containing grade 999.
+    bad = SynthesizeOutput(
+        response_prose=(
+            "Your grades:\n\n"
+            "| Assignment | Grade |\n"
+            "| --- | --- |\n"
+            "| PA01 | 999 |\n"
+        ),
+        structured_block_order=[StructuredBlockRef(step_id="s1", index=0)],
+    )
+    # Retry: clean prose, references the block.
+    good = SynthesizeOutput(
+        response_prose="Your grades are in {{block_s1_0}}.",
+        structured_block_order=[StructuredBlockRef(step_id="s1", index=0)],
+    )
+    scripted = _ScriptedProvider([bad, good])
+    fake_provider(scripted)
+
+    state = {
+        "prompt": "marks?",
+        "intent_inventory": [],
+        "plan": [PlanStep(step_id="s1", description="grades", sub_prompt="get")],
+        "step_results": [StepResult(step_id="s1", final_text="data", structured_blocks=[block])],
+    }
+    out = synthesize(state)  # type: ignore[arg-type]
+    # Retry happened.
+    assert scripted.calls == 2
+    # Retry used the no-tables-override system prompt.
+    assert "No Markdown tables" in scripted.system_instructions[1] or "no Markdown tables" in scripted.system_instructions[1].lower() or "Re-issue" in scripted.system_instructions[1]
+    # Final response has the clean prose; 999 is nowhere.
+    assert "999" not in out["final_response"]
+    assert "*GRS marks*" in out["final_response"]
+    # Cell value 30 is preserved in the structured block, not in prose.
+    assert out["final_structured_blocks"][0]["rows"][0]["cells"]["grade"]["value"] == 30
+
+
+def test_synthesize_falls_back_to_structured_only_when_retry_also_emits_table(fake_provider):
+    """If both attempts emit Markdown tables, fall back to a safe prose
+    + all structured blocks. The fabricated number must not surface."""
+    block = _block(title="GRS marks", grade=30)
+    bad_table = SynthesizeOutput(
+        response_prose=(
+            "Your grades:\n\n"
+            "| Assignment | Grade |\n"
+            "| --- | --- |\n"
+            "| PA01 | 777 |\n"
+        ),
+        structured_block_order=[],
+    )
+    scripted = _ScriptedProvider([bad_table, bad_table])
+    fake_provider(scripted)
+
+    state = {
+        "prompt": "marks?",
+        "intent_inventory": [],
+        "plan": [PlanStep(step_id="s1", description="grades", sub_prompt="get")],
+        "step_results": [StepResult(step_id="s1", final_text="data", structured_blocks=[block])],
+    }
+    out = synthesize(state)  # type: ignore[arg-type]
+    # Fallback prose is used; the fabricated 777 is nowhere.
+    assert "777" not in out["final_response"]
+    # The validated block is still surfaced.
+    assert len(out["final_structured_blocks"]) == 1
+    assert out["final_structured_blocks"][0]["rows"][0]["cells"]["grade"]["value"] == 30
+
+
+def test_synthesize_input_redacts_final_text_when_blocks_present(fake_provider):
+    """Block #2 redaction: when a step has structured_blocks, its
+    final_text MUST NOT appear in the synthesis input. Otherwise the
+    LLM can copy numbers from prose back into response_prose."""
+    block = _block(title="GRS marks", grade=30)
+    scripted = _ScriptedProvider([
+        SynthesizeOutput(response_prose="See {{block_s1_0}}.", structured_block_order=[])
+    ])
+    fake_provider(scripted)
+
+    captured: dict[str, Any] = {}
+    real_generate = scripted.generate_structured
+
+    def _capture(*, schema, system_instruction, contents, sampling=None):
+        captured["contents"] = contents
+        return real_generate(schema=schema, system_instruction=system_instruction, contents=contents, sampling=sampling)
+
+    scripted.generate_structured = _capture  # type: ignore[assignment]
+
+    state = {
+        "prompt": "marks?",
+        "intent_inventory": [],
+        "plan": [PlanStep(step_id="s1", description="grades", sub_prompt="get")],
+        "step_results": [
+            # final_text contains "30" — the same value that's in the block.
+            # Block redaction must keep "30" out of the synthesis input.
+            StepResult(
+                step_id="s1",
+                final_text="Step found grade 30 for PA01 (raw prose).",
+                structured_blocks=[block],
+            ),
+        ],
+    }
+    synthesize(state)  # type: ignore[arg-type]
+
+    flat_input = "\n".join(part.text for content in captured["contents"] for part in content.parts if part.text)
+    # Step's final_text containing the grade is NOT in the input.
+    assert "grade 30 for PA01" not in flat_input
+    # The block placeholder marker IS in the input.
+    assert "{{block_s1_0}}" in flat_input
+    # The raw grade value 30 is NOT in the synthesis input.
+    assert "30" not in flat_input

@@ -632,6 +632,12 @@ class StepResult:
     tool_calls_summary: list[str] = field(default_factory=list)
     pending_confirmation_id: str | None = None
     error: str | None = None
+    # HALLUCINATION_MITIGATION_PLAN.md §5 R4 + §14 PR-2 #16. Validated
+    # `present_table` blocks produced inside this step's sub-turn. PR-2 #17
+    # consumes these in synthesize: the final response is assembled by code
+    # via placeholder substitution, so cells are never paraphrased by the
+    # synthesize LLM.
+    structured_blocks: list[dict[str, Any]] = field(default_factory=list)
 
 
 class PlannerState(TypedDict, total=False):
@@ -1103,10 +1109,16 @@ def execute_step(state: PlannerState) -> dict[str, Any]:
             "current_step_index": index + 1,
         }
 
+    # R4 / PR-2 #16: propagate validated structured blocks from the
+    # sub-turn's TurnResult.metadata onto this StepResult so synthesize
+    # (PR-2 #17) can splice them by code without re-paraphrasing.
+    sub_turn_metadata = turn_result.metadata or {}
+    sub_turn_blocks = sub_turn_metadata.get("structured_blocks") or []
     step_result = StepResult(
         step_id=step.step_id,
         final_text=turn_result.assistant_content,
         tool_calls_summary=[c.tool for c in turn_result.tool_calls],
+        structured_blocks=list(sub_turn_blocks) if isinstance(sub_turn_blocks, list) else [],
     )
     return {
         "step_results": [*(state.get("step_results") or []), step_result],

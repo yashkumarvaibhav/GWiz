@@ -252,6 +252,16 @@ export type SessionDetailResponse = {
 export type ViewContext = {
   active_service: string;
   selection: Array<Record<string, unknown>>;
+  // HALLUCINATION_MITIGATION_PLAN.md §5 B4 + post-PR-3 review fix:
+  // optional panel snapshot the backend's _extract_fresh_panel_snapshot
+  // consumes. Shape pinned to the backend contract — service identifier,
+  // ISO timestamp, and the joined panel payload (same shape as the
+  // matching gws_compose return).
+  panel_snapshot?: {
+    service: string;
+    fetched_at: string;
+    payload: Record<string, unknown>;
+  };
 };
 
 export type PostMessageResponse = {

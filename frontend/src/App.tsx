@@ -82,6 +82,12 @@ type GenericPanelState = {
   activeCollectionId: string | null;
   query: string;
   activeItem: GenericPanelRow | null;
+  // HALLUCINATION_MITIGATION_PLAN.md §5 B4 + post-PR-3 review fix:
+  // ISO8601 timestamp captured when activeItem was last refreshed. Used
+  // by buildViewContext to assemble the panel_snapshot so the backend's
+  // _extract_fresh_panel_snapshot can decide whether to trust the
+  // snapshot under PANEL_SNAPSHOT_MAX_AGE_SECONDS (default 30s).
+  activeItemFetchedAt: string | null;
   loading: boolean;
   detailLoading: boolean;
   error: string | null;
@@ -97,6 +103,7 @@ function createEmptyGenericPanelState(): GenericPanelState {
     activeCollectionId: null,
     query: "",
     activeItem: null,
+    activeItemFetchedAt: null,
     loading: false,
     detailLoading: false,
     error: null,
@@ -1482,6 +1489,7 @@ export default function App() {
             collections: listing.collections,
             activeCollectionId,
             activeItem: detail?.item ?? null,
+            activeItemFetchedAt: detail?.item ? new Date().toISOString() : null,
             loading: false,
             detailLoading: false,
             error: null,
@@ -1796,6 +1804,7 @@ export default function App() {
       setGenericPanel((current) => ({
         ...current,
         activeItem: detail.item,
+        activeItemFetchedAt: new Date().toISOString(),
         error: null,
       }));
     } catch (requestError) {
@@ -1920,6 +1929,23 @@ export default function App() {
       }
     }
 
+    // HALLUCINATION_MITIGATION_PLAN.md §5 B4 + post-PR-3 review fix:
+    // attach a panel_snapshot when the user is staring at a classroom
+    // course panel. The backend's _extract_fresh_panel_snapshot wraps
+    // this into a synthetic ToolExecution the present_table validator
+    // can cite, so the LLM doesn't need to re-fetch the same data.
+    const panelSnapshot = (
+      activeGenericPanelService === "classroom"
+      && genericPanel.activeItem
+      && genericPanel.activeItemFetchedAt
+    )
+      ? {
+          service: "classroom",
+          fetched_at: genericPanel.activeItemFetchedAt,
+          payload: genericPanel.activeItem as unknown as Record<string, unknown>,
+        }
+      : undefined;
+
     if (activeGenericPanelService) {
       if (genericPanel.selectedRowIds.length > 0) {
         const selection = genericPanel.selectedRowIds
@@ -1934,7 +1960,11 @@ export default function App() {
           .filter((item): item is Record<string, unknown> => item !== null);
 
         if (selection.length > 0) {
-          return { active_service: activeGenericPanelService, selection };
+          return {
+            active_service: activeGenericPanelService,
+            selection,
+            ...(panelSnapshot ? { panel_snapshot: panelSnapshot } : {}),
+          };
         }
       }
 
@@ -1942,6 +1972,7 @@ export default function App() {
         return {
           active_service: activeGenericPanelService,
           selection: [buildGenericPanelSelectionItem(activeGenericPanelService, genericPanel.activeItem)],
+          ...(panelSnapshot ? { panel_snapshot: panelSnapshot } : {}),
         };
       }
     }
@@ -2770,6 +2801,22 @@ export default function App() {
                               const isLastAssistant =
                                 message.role === "assistant" &&
                                 messageIndex === activeSession.messages.length - 1;
+                              // Review fix High #5: "Refresh from source"
+                              // re-asks the user's prior question prefixed
+                              // with a verification phrase so R1 arms AND
+                              // the model still knows WHAT to verify. The
+                              // immediately-preceding user message is the
+                              // question that produced this assistant turn.
+                              const priorUserMessage = (
+                                isLastAssistant && messageIndex > 0
+                                  ? activeSession.messages[messageIndex - 1]
+                                  : undefined
+                              );
+                              const refreshText = (
+                                priorUserMessage && priorUserMessage.role === "user"
+                                  ? `recheck: ${priorUserMessage.content}`
+                                  : "recheck"
+                              );
                               const clarification = metadata?._planner_clarification;
                               const showClarification =
                                 Boolean(clarification) && isLastAssistant && !pendingConfirmation;
@@ -2792,12 +2839,14 @@ export default function App() {
                                     <StructuredBlocksRenderer
                                       blocks={metadata?.structured_blocks}
                                       onRefreshFromSource={
-                                        // PR-3 #23: only show the refresh
-                                        // affordance on the most recent
-                                        // assistant message — older turns
-                                        // can't be refreshed in place.
+                                        // PR-3 #23 + High #5 review fix:
+                                        // only show on the most recent
+                                        // assistant message; send the
+                                        // original question prefixed with
+                                        // "recheck:" so R1 arms AND the
+                                        // model knows WHAT to re-verify.
                                         isLastAssistant
-                                          ? () => void sendMessage("recheck")
+                                          ? () => void sendMessage(refreshText)
                                           : undefined
                                       }
                                       refreshDisabled={chatBusy}

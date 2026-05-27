@@ -61,7 +61,6 @@ jobs:
           cache: "pip"
 
       - name: Install dependencies
-        working-directory: workspace-chat
         run: |
           python -m pip install --upgrade pip
           pip install -e .
@@ -69,14 +68,12 @@ jobs:
           pip install pytest pytest-asyncio
 
       - name: Run the grade-grounding eval set
-        working-directory: workspace-chat
         run: |
           # The eval set is fast (~1s) and covers AC1/AC2/AC4 end-to-end
           # for the simple-loop path with stubbed gws_compose payloads.
           python -m pytest tests/eval/grade_grounding/ -q --no-header
 
       - name: Run the R1/R2/R4/R6 protection suites
-        working-directory: workspace-chat
         run: |
           # These suites guard the structural primitives the eval set
           # depends on. If they regress the eval would still pass on

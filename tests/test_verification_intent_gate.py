@@ -319,23 +319,23 @@ def test_gate_off_via_settings(monkeypatch):
     responses = [_final_text("PA01 is 30.")]
     fake = _patch_provider_and_tools(monkeypatch, responses)
 
-    # Disable the gate via the settings flag.
+    # Disable the gate by patching the attribute on the existing settings
+    # instance. NOTE: do NOT call get_settings.cache_clear() here — that
+    # would discard the autouse _hermetic_db fixture's database_path
+    # monkeypatch and the turn would hit an uninitialised DB in CI.
     from backend.config.config import get_settings
-    get_settings.cache_clear()
-    monkeypatch.setenv("VERIFICATION_INTENT_GATE", "off")
+    settings = get_settings()
+    monkeypatch.setattr(settings, "verification_intent_gate", "off", raising=True)
 
-    try:
-        history = [
-            {"role": "user", "content": "marks?"},
-            {"role": "assistant", "content": "first", "metadata_json": '{"tool_grounded": true}'},
-            {"role": "user", "content": "recheck"},
-        ]
-        result = _handle_llm_turn(
-            user_id="u1", user_email="u@example.com",
-            granted_scopes=[], conversation_history=history,
-        )
-        # No retry triggered; the first (ungrounded) response is returned as-is.
-        assert result.assistant_content == "PA01 is 30."
-        assert fake.call_count == 1
-    finally:
-        get_settings.cache_clear()
+    history = [
+        {"role": "user", "content": "marks?"},
+        {"role": "assistant", "content": "first", "metadata_json": '{"tool_grounded": true}'},
+        {"role": "user", "content": "recheck"},
+    ]
+    result = _handle_llm_turn(
+        user_id="u1", user_email="u@example.com",
+        granted_scopes=[], conversation_history=history,
+    )
+    # No retry triggered; the first (ungrounded) response is returned as-is.
+    assert result.assistant_content == "PA01 is 30."
+    assert fake.call_count == 1

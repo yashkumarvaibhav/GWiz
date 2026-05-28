@@ -1390,6 +1390,37 @@ def _flatten_blocks(blocks_by_step: dict[str, list[dict[str, Any]]]) -> list[dic
     return out
 
 
+def _synthesize_fallback(step_results: list["StepResult"]) -> dict[str, Any]:
+    """Deterministic last-resort response — used when no LLM provider is
+    available and when the synthesize call raises.
+
+    Review fix round 5 (Copilot Low #3): only concatenate prose from steps
+    that produced NO structured blocks. A step WITH blocks contributes the
+    blocks alone; its `final_text` is redacted exactly as in the normal
+    synthesize input (see the results_summary build). Otherwise the
+    fallback would re-expose sub-turn prose numbers that the main path
+    deliberately keeps out of the model's hands — an inconsistency the
+    reviewer flagged.
+    """
+    fragments = [
+        sr.final_text.strip()
+        for sr in step_results
+        if sr.final_text and not sr.structured_blocks
+    ]
+    all_blocks: list[dict[str, Any]] = []
+    for sr in step_results:
+        all_blocks.extend(sr.structured_blocks)
+
+    if fragments:
+        final = "\n\n".join(fragments)
+    elif all_blocks:
+        # No non-block prose, but we have validated tables to show.
+        final = _SYNTHESIZE_TABLE_FALLBACK_PROSE
+    else:
+        final = "Plan completed without textual output."
+    return {"final_response": final, "final_structured_blocks": all_blocks}
+
+
 def _extract_block_numeric_tokens(blocks_by_step: dict[str, list[dict[str, Any]]]) -> set[str]:
     """Union of numeric tokens drawn from validated structured-block CELL
     VALUES only — `rows[*].cells[*].value`.
@@ -1502,14 +1533,8 @@ def synthesize(state: PlannerState) -> dict[str, Any]:
 
     provider = _get_planner_provider()
     if provider is None:
-        # Safe default: concatenate step text fragments + all blocks at the
-        # end in produced order (no LLM available to propose ordering).
-        fragments = [sr.final_text.strip() for sr in step_results if sr.final_text]
-        final = "\n\n".join(fragments) if fragments else "Plan completed without textual output."
-        all_blocks: list[dict[str, Any]] = []
-        for sr in step_results:
-            all_blocks.extend(sr.structured_blocks)
-        return {"final_response": final, "final_structured_blocks": all_blocks}
+        # No LLM to propose ordering → deterministic fallback.
+        return _synthesize_fallback(step_results)
 
     prompt = state.get("prompt", "")
     plan_steps: list[PlanStep] = state.get("plan") or []
@@ -1621,16 +1646,9 @@ def synthesize(state: PlannerState) -> dict[str, Any]:
             }
         return {"final_response": assembled, "final_structured_blocks": ordered_blocks}
     except Exception:
-        # Final-stage failure: surface the partial concatenation so the user
-        # at least sees what was gathered. ALL structured blocks attach at
-        # the end in produced order — this is the last-resort UX path.
+        # Final-stage failure: surface what was gathered as a last resort.
         logger.warning("synthesize provider call failed; falling back to concatenation", exc_info=True)
-        fragments = [sr.final_text.strip() for sr in step_results if sr.final_text]
-        final = "\n\n".join(fragments) if fragments else "Plan completed without textual output."
-        all_blocks: list[dict[str, Any]] = []
-        for sr in step_results:
-            all_blocks.extend(sr.structured_blocks)
-        return {"final_response": final, "final_structured_blocks": all_blocks}
+        return _synthesize_fallback(step_results)
 
 
 # ---------------------------------------------------------------------------

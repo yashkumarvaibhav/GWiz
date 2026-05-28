@@ -55,28 +55,35 @@ def _strip_fences(text: str) -> str:
 
 
 def _looks_like_pipe_table_row(line: str) -> bool:
-    """A pipe-table row has at least one `|` separating cells. We require
-    at least two cells (one pipe) AND non-empty cell content somewhere —
-    a lone line like `| hello |` doesn't make a table without a
-    separator row beneath it (the separator-row check is performed
-    separately in `contains_markdown_table`).
+    """True if `line` looks like a GFM table row (header or body).
+
+    A row is recognised when it has at least one pipe-delimited cell with
+    content. This must accept BOTH the multi-column `| a | b |` form AND
+    the single-column `| Grade |` form: GFM allows one-column tables, and
+    `_is_separator_row` already accepts a single-cell `|---|` separator —
+    if the row check were stricter than the separator check, a
+    one-column tool-grounded table would slip past the R2 markdown gate.
+
+    A bare line with no pipes at all is not a table row. The
+    separator-row pairing in `contains_markdown_table` is what ultimately
+    distinguishes a real table from a stray pipe in prose.
     """
     stripped = line.strip()
-    if not stripped:
+    if not stripped or "|" not in stripped:
         return False
-    # Strip a single leading/trailing pipe so `| a | b |` counts as having
-    # 3 cells (a, b, and an empty trailing one we drop).
+    had_edge_pipe = stripped.startswith("|") or stripped.endswith("|")
     body = stripped
     if body.startswith("|"):
         body = body[1:]
     if body.endswith("|"):
         body = body[:-1]
-    # At least one internal `|` between non-empty content.
-    if "|" not in body:
-        return False
     cells = [cell.strip() for cell in body.split("|")]
-    # Require at least 2 cells with at least one non-empty.
-    return len(cells) >= 2 and any(cell for cell in cells)
+    # Need at least one non-empty cell. A row with an internal pipe has
+    # ≥2 cells; a single-column `| Grade |` has one cell but a leading/
+    # trailing edge pipe — both are valid GFM rows.
+    if not any(cells):
+        return False
+    return len(cells) >= 2 or had_edge_pipe
 
 
 def _is_separator_row(line: str) -> bool:

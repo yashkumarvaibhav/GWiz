@@ -62,6 +62,18 @@ def test_detects_table_without_leading_trailing_pipes():
     assert contains_markdown_table(text) is True
 
 
+def test_detects_single_column_table():
+    """Copilot review round 5: a one-column GFM table is valid and renders
+    as a table. The detector previously missed it because the header-row
+    check required an internal pipe while the separator check accepted a
+    single-cell `|---|` — an inconsistency that let a one-column
+    tool-grounded table slip past the R2 gate."""
+    text = """| Grade |
+|---|
+| 30 |"""
+    assert contains_markdown_table(text) is True
+
+
 # -- Negative: things that look table-ish but aren't --------------------------
 
 

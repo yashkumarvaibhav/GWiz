@@ -177,41 +177,68 @@ def test_synthesize_returns_assembled_prose_and_blocks(fake_provider):
 
 
 def test_synthesize_falls_back_on_provider_failure(fake_provider):
+    """On provider failure the fallback surfaces ALL blocks, and prose
+    ONLY from steps that produced no block. A block-bearing step's
+    final_text is redacted (round-5 Low fix): it could contain
+    sub-turn prose numbers, and the main path keeps those out of the
+    response too."""
     fake_provider(_FakeProvider(raise_on=True))
     block_a = _block(title="A", grade=30)
-    block_b = _block(title="B", grade=31)
 
     state = {
         "prompt": "x",
         "intent_inventory": [],
         "plan": [PlanStep(step_id="s1", description="x", sub_prompt="x")],
         "step_results": [
-            StepResult(step_id="s1", final_text="prose A", structured_blocks=[block_a]),
-            StepResult(step_id="s2", final_text="prose B", structured_blocks=[block_b]),
+            # Step with a block: prose redacted, block surfaced.
+            StepResult(step_id="s1", final_text="the grade is 30 (raw prose)", structured_blocks=[block_a]),
+            # Step without a block: prose surfaced.
+            StepResult(step_id="s2", final_text="No matching events found.", structured_blocks=[]),
         ],
     }
     out = synthesize(state)  # type: ignore[arg-type]
-    # Fallback concatenates step prose AND surfaces ALL blocks at the end
-    # in produced order — no cells are paraphrased.
-    assert "prose A" in out["final_response"]
-    assert "prose B" in out["final_response"]
-    assert out["final_structured_blocks"] == [block_a, block_b]
+    # Block-bearing step's raw prose is NOT surfaced.
+    assert "raw prose" not in out["final_response"]
+    assert "30" not in out["final_response"]
+    # Block-less step's prose IS surfaced.
+    assert "No matching events found." in out["final_response"]
+    # The validated block is surfaced.
+    assert out["final_structured_blocks"] == [block_a]
 
 
-def test_synthesize_no_provider_concatenates_with_blocks(monkeypatch):
-    """No provider configured → concatenate prose + all blocks at end."""
+def test_synthesize_no_provider_redacts_block_step_prose(monkeypatch):
+    """No provider configured → fallback. A block-bearing step's prose is
+    redacted; the block is surfaced under the safe table-fallback prose."""
     import backend.agents.planner_graph as pg
     monkeypatch.setattr(pg, "_get_planner_provider", lambda: None)
     block = _block(title="A", grade=30)
     state = {
         "prompt": "x", "intent_inventory": [], "plan": [],
         "step_results": [
-            StepResult(step_id="s1", final_text="hello", structured_blocks=[block]),
+            StepResult(step_id="s1", final_text="grade is 30", structured_blocks=[block]),
         ],
     }
     out = synthesize(state)  # type: ignore[arg-type]
-    assert out["final_response"] == "hello"
+    # Raw "grade is 30" prose is redacted; the safe fallback prose is used.
+    assert "30" not in out["final_response"]
+    assert out["final_response"]  # non-empty
     assert out["final_structured_blocks"] == [block]
+
+
+def test_synthesize_no_provider_surfaces_blockless_prose(monkeypatch):
+    """No provider + a block-less step → that step's prose is surfaced
+    verbatim (no block to redact behind)."""
+    import backend.agents.planner_graph as pg
+    monkeypatch.setattr(pg, "_get_planner_provider", lambda: None)
+    state = {
+        "prompt": "x", "intent_inventory": [], "plan": [],
+        "step_results": [
+            StepResult(step_id="s1", final_text="Drafted the email.", structured_blocks=[]),
+        ],
+    }
+    out = synthesize(state)  # type: ignore[arg-type]
+    assert out["final_response"] == "Drafted the email."
+    assert out["final_structured_blocks"] == []
 
 
 def test_synthesize_prompt_contains_blocks_summary_not_cell_values(fake_provider):

@@ -436,12 +436,12 @@ class OpenAICompatibleProvider:
         }
         if function_declarations:
             payload["tools"] = [{"type": "function", "function": declaration} for declaration in function_declarations]
+            payload["tool_choice"] = "auto"
         if sampling is not None:
             if sampling.temperature is not None:
                 payload["temperature"] = sampling.temperature
             if sampling.top_p is not None:
                 payload["top_p"] = sampling.top_p
-            payload["tool_choice"] = "auto"
 
         response = httpx.post(
             f"{self._base_url}/chat/completions",

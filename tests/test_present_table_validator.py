@@ -251,6 +251,32 @@ def test_validate_allows_number_free_title_and_notes():
     assert err is None
 
 
+def test_validate_rejects_fabricated_number_in_column_label():
+    """Review round 7 (High): column labels are also model-authored free
+    text rendered verbatim as <th>. A fabricated figure there (e.g.
+    'Grade — median 91') must be rejected just like title/notes."""
+    args = {
+        "title": "Grades",
+        "columns": [{"key": "g", "label": "Grade — median 91, mean 87.5"}],
+        "rows": [{"cells": {"g": {"value": 30, "source": {"tool_call_id": "tc1", "json_path": "$.coursework[0].mySubmission.assignedGrade"}}}}],
+    }
+    block, err = validate_present_table(args, _execs(_grade_payload()))
+    assert block is None
+    assert "columns[g].label" in err
+    assert "91" in err and "87.5" in err
+
+
+def test_validate_allows_grounded_number_in_column_label():
+    """A column label may reference a real cell value (e.g. a max of 31)."""
+    args = {
+        "title": "Grades",
+        "columns": [{"key": "g", "label": "Grade (max 31)"}],
+        "rows": [{"cells": {"g": {"value": 31, "source": {"tool_call_id": "tc1", "json_path": "$.coursework[1].mySubmission.assignedGrade"}}}}],
+    }
+    block, err = validate_present_table(args, _execs(_grade_payload()))
+    assert err is None  # 31 is a validated cell value
+
+
 # -- validate_present_table: failures -----------------------------------------
 
 

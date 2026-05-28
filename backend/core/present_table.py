@@ -291,19 +291,24 @@ def validate_present_table(
     notes_raw = args.get("notes")
     notes = notes_raw if isinstance(notes_raw, str) and notes_raw else None
 
-    # Review round 6 (High): title and notes are free text the model writes,
-    # rendered verbatim by the frontend and NOT covered by per-cell
-    # provenance. Without this check a model could smuggle a fabricated
-    # number into them ("Class average: 87.5", "Median 91") — the exact
+    # Review round 6/7 (High): title, notes, AND column labels are free
+    # text the model writes, rendered verbatim by the frontend and NOT
+    # covered by per-cell provenance. Without this check a model could
+    # smuggle a fabricated number into any of them ("Class average: 87.5"
+    # in notes, "Grade — median 91" in a column label) — the exact
     # fabricated-number class R2 exists to kill. Enforce that every numeric
-    # token in title/notes also appears as a validated CELL VALUE in this
-    # block. Counts/dates the model wants to state must come from a cell.
+    # token in these free-text fields also appears as a validated CELL
+    # VALUE in this block. Counts/dates/figures must come from a cell.
     grounded_value_tokens: set[str] = set()
     for n_row in normalised_rows:
         for n_cell in n_row["cells"].values():
             grounded_value_tokens.update(_NUMERIC_TOKEN_RE.findall(str(n_cell["value"])))
 
-    for field_name, field_text in (("title", title), ("notes", notes)):
+    free_text_fields: list[tuple[str, str | None]] = [("title", title), ("notes", notes)]
+    for n_col in normalised_columns:
+        free_text_fields.append((f"columns[{n_col['key']}].label", n_col["label"]))
+
+    for field_name, field_text in free_text_fields:
         if not field_text:
             continue
         ungrounded = set(_NUMERIC_TOKEN_RE.findall(field_text)) - grounded_value_tokens
@@ -311,9 +316,10 @@ def validate_present_table(
             return None, (
                 f"present_table.{field_name} contains numeric tokens "
                 f"{sorted(ungrounded)} that are not validated cell values in "
-                f"this table. Numbers in title/notes must come from a cited "
-                f"cell — do not state averages, medians, counts, or other "
-                f"figures that aren't in the table's cells."
+                f"this table. Numbers in the title, notes, and column labels "
+                f"must come from a cited cell — do not state averages, "
+                f"medians, counts, or other figures that aren't in the "
+                f"table's cells. Rephrase the label without the number."
             )
 
     return {

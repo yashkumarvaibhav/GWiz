@@ -408,7 +408,7 @@ def test_calendar_invite_preview_exposes_body_and_editable_fields(monkeypatch: p
 
 def test_llm_intent_fallback_handles_freeform_invite(monkeypatch: pytest.MonkeyPatch) -> None:
     class FakeProvider:
-        def generate_content(self, *, contents, system_instruction, function_declarations):  # type: ignore[no-untyped-def]
+        def generate_content(self, *, contents, system_instruction, function_declarations, sampling=None):  # type: ignore[no-untyped-def]
             payload = {
                 "kind": "calendar.invite",
                 "attendees": ["vaibhav"],
@@ -447,7 +447,7 @@ class _ScriptedProvider:
     def __init__(self, script: list[object]) -> None:
         self._script = list(script)
 
-    def generate_content(self, *, contents, system_instruction, function_declarations):  # type: ignore[no-untyped-def]
+    def generate_content(self, *, contents, system_instruction, function_declarations, sampling=None):  # type: ignore[no-untyped-def]
         if not self._script:
             return ce.LLMResponse(text="done")
         head = self._script.pop(0)

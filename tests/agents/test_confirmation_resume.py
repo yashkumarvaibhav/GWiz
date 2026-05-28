@@ -158,7 +158,7 @@ class _ScriptedProvider:
     def __init__(self, script: list) -> None:
         self.script = list(script)
 
-    def generate_structured(self, *, schema, system_instruction, contents):
+    def generate_structured(self, *, schema, system_instruction, contents, sampling=None):
         if not self.script:
             raise RuntimeError(f"script exhausted on {schema.__name__}")
         item = self.script.pop(0)
@@ -182,7 +182,7 @@ def test_edited_confirmation_passes_executed_argv_not_original(
     seen_synthesize_inputs: list[str] = []
 
     class _CapturingProvider:
-        def generate_structured(self, *, schema, system_instruction, contents):
+        def generate_structured(self, *, schema, system_instruction, contents, sampling=None):
             # When called for SynthesizeOutput, record the contents
             if schema.__name__ == "SynthesizeOutput":
                 seen_synthesize_inputs.append(

@@ -39,12 +39,15 @@ from backend.persistence.db import initialize_database
 
 @pytest.fixture(autouse=True)
 def _hermetic_db(monkeypatch: pytest.MonkeyPatch):
-    tmpdir = tempfile.mkdtemp()
-    db_path = Path(tmpdir) / "test.db"
-    # DATABASE_PATH maps to Settings.database_path and survives
-    # get_settings.cache_clear() (which test-file fixtures sometimes call).
-    monkeypatch.setenv("DATABASE_PATH", str(db_path))
-    get_settings.cache_clear()
-    initialize_database()
-    yield db_path
-    get_settings.cache_clear()
+    # TemporaryDirectory (not mkdtemp) so the per-test DB dir is removed
+    # on teardown. This fixture is autouse — mkdtemp would leak one
+    # directory per test, i.e. hundreds across a full run (Copilot review).
+    with tempfile.TemporaryDirectory() as tmpdir:
+        db_path = Path(tmpdir) / "test.db"
+        # DATABASE_PATH maps to Settings.database_path and survives
+        # get_settings.cache_clear() (which test-file fixtures sometimes call).
+        monkeypatch.setenv("DATABASE_PATH", str(db_path))
+        get_settings.cache_clear()
+        initialize_database()
+        yield db_path
+        get_settings.cache_clear()

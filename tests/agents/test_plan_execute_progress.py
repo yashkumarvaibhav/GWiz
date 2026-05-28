@@ -97,7 +97,7 @@ class _ScriptedProvider:
         self.script = list(script)
         self.calls: list[dict] = []
 
-    def generate_structured(self, *, schema, system_instruction, contents):
+    def generate_structured(self, *, schema, system_instruction, contents, sampling=None):
         self.calls.append({"schema": schema, "contents": contents})
         if not self.script:
             raise RuntimeError("scripted provider out of canned responses")

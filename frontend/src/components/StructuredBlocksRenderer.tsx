@@ -68,7 +68,7 @@ function ProvenanceCell({ cell }: { cell: StructuredTableCell | undefined }) {
               ? "structured-block-provenance-toggle structured-block-provenance-toggle-on"
               : "structured-block-provenance-toggle"
           }
-          aria-label="Show source"
+          aria-label={expanded ? "Hide source" : "Show source"}
           aria-expanded={expanded}
           onClick={() => setExpanded((v) => !v)}
         >

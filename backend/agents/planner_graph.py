@@ -1391,13 +1391,16 @@ def _flatten_blocks(blocks_by_step: dict[str, list[dict[str, Any]]]) -> list[dic
 
 
 def _extract_block_numeric_tokens(blocks_by_step: dict[str, list[dict[str, Any]]]) -> set[str]:
-    """Union of numeric tokens drawn from validated structured-block cells.
+    """Union of numeric tokens drawn from validated structured-block CELL
+    VALUES only — `rows[*].cells[*].value`.
 
     Reuses the R6 telemetry extractor so the "grounded number" set is
-    defined once. Block titles/notes also feed in — those are model-
-    generated strings that occasionally embed numerals (e.g. "2026
-    Spring Grades") and we want to treat them as grounded since they
-    come from prior validated steps.
+    defined in one place. Per the Round 4 fix, ONLY cell values count:
+    titles, notes, column keys, and provenance metadata (json_path
+    indices like `[0]`, tool_call_id digits) are deliberately excluded,
+    because a fabricated prose number must not be whitelisted just
+    because it collides with metadata. See
+    backend.observability.grounding.extract_structured_block_numbers.
     """
     from backend.observability.grounding import extract_structured_block_numbers
     return extract_structured_block_numbers(_flatten_blocks(blocks_by_step))

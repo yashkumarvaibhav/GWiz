@@ -80,15 +80,24 @@ def _paginate_list(
         page_items = payload.get(items_key) or []
         if isinstance(page_items, list):
             aggregated.extend(page_items)
-        if len(aggregated) >= max_items:
-            aggregated = aggregated[:max_items]
-            truncated = True
-            break
         page_token = payload.get("nextPageToken")
+        if len(aggregated) >= max_items:
+            # We've met or exceeded the item cap. This is genuine
+            # truncation ONLY if there is more data we're dropping —
+            # either we overshot the cap on this page, or the server
+            # signalled another page. If the data fit EXACTLY in
+            # max_items with no further page, nothing was lost
+            # (Copilot review: the prior `>= max_items` unconditionally
+            # marked truncated, a false positive on exact fits).
+            if len(aggregated) > max_items or page_token:
+                truncated = True
+            aggregated = aggregated[:max_items]
+            break
         if not page_token:
             break
     else:
-        # Loop exhausted the page budget without breaking → cap hit.
+        # Loop exhausted the page budget without breaking → truncated
+        # iff the server still had more pages to give.
         truncated = bool(page_token)
 
     return aggregated, truncated, pages_fetched
@@ -112,6 +121,13 @@ def _parse_flags(tokens: Sequence[str]) -> dict[str, str]:
                 f"Composer flags must use --key value form; got positional '{token}'"
             )
         key = token[2:]
+        if not key:
+            raise ComposerError("Flag name cannot be empty (got '--')")
+        if key in flags:
+            # The docstring promises "no repeated keys" — enforce it rather
+            # than silently overwriting, which would make the composed query
+            # ambiguous and hard to debug (Copilot review).
+            raise ComposerError(f"Flag --{key} was provided more than once")
         if i + 1 >= len(tokens_list):
             raise ComposerError(f"Flag --{key} requires a value")
         flags[key] = tokens_list[i + 1]

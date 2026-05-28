@@ -80,7 +80,7 @@ def _seed() -> tuple[str, str]:
 class _Scripted:
     def __init__(self, script):
         self.script = list(script)
-    def generate_structured(self, *, schema, system_instruction, contents):
+    def generate_structured(self, *, schema, system_instruction, contents, sampling=None):
         item = self.script.pop(0)
         assert isinstance(item, schema)
         return item

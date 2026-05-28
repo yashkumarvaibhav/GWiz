@@ -57,6 +57,23 @@ def test_parse_flags_rejects_dangling_flag():
         _parse_flags(["--course"])
 
 
+def test_parse_flags_rejects_duplicate_keys():
+    """Copilot review: the docstring promises no repeated keys; the parser
+    must reject them rather than silently keep the last value."""
+    import pytest
+
+    with pytest.raises(ComposerError, match="more than once"):
+        _parse_flags(["--course", "c1", "--course", "c2"])
+
+
+def test_parse_flags_rejects_empty_key():
+    """A bare '--' is not a valid flag name."""
+    import pytest
+
+    with pytest.raises(ComposerError, match="empty"):
+        _parse_flags(["--", "value"])
+
+
 # -- Dispatcher contract -------------------------------------------------------
 
 
@@ -587,6 +604,51 @@ def test_paginate_list_respects_max_items(monkeypatch):
     assert len(items) == 100  # truncated to cap
     assert truncated is True
     assert pages == 2  # second page filled past the cap, so we stopped
+
+
+def test_paginate_list_exact_fit_is_not_truncated(monkeypatch):
+    """Copilot review: a single page returning EXACTLY max_items with no
+    nextPageToken must NOT be marked truncated — all data fit, nothing
+    was dropped."""
+    iterator = iter([
+        _outcome_with_next("items", list(range(100))),  # exactly 100, no token
+    ])
+
+    def _fake(argv, access_token):
+        return next(iterator)
+
+    monkeypatch.setattr(compose_module, "execute_workspace_argv", _fake)
+    from backend.services.gws_compose import _paginate_list
+
+    items, truncated, pages = _paginate_list(
+        ["x", "list"], {}, items_key="items",
+        access_token="t", max_pages=5, max_items=100,
+    )
+    assert len(items) == 100
+    assert truncated is False  # exact fit, not truncated
+    assert pages == 1
+
+
+def test_paginate_list_exact_fit_with_next_token_is_truncated(monkeypatch):
+    """If a page hits exactly max_items AND the server signals another
+    page, that IS truncation — there's more data we won't fetch."""
+    iterator = iter([
+        _outcome_with_next("items", list(range(100)), next_token="more"),
+    ])
+
+    def _fake(argv, access_token):
+        return next(iterator)
+
+    monkeypatch.setattr(compose_module, "execute_workspace_argv", _fake)
+    from backend.services.gws_compose import _paginate_list
+
+    items, truncated, pages = _paginate_list(
+        ["x", "list"], {}, items_key="items",
+        access_token="t", max_pages=5, max_items=100,
+    )
+    assert len(items) == 100
+    assert truncated is True  # exact count but more pages exist
+    assert pages == 1
 
 
 def test_calendar_day_agenda_marks_truncated_when_cap_hit(monkeypatch):

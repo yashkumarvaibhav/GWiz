@@ -88,10 +88,55 @@ def test_extract_structured_block_numbers_handles_empty_list():
 
 
 def test_extract_structured_block_numbers_from_dict():
-    """Once PR-2 lands, structured blocks ride as dicts with cells; the
-    helper should flatten them and pick up cell values."""
+    """Structured blocks ride as dicts with cells; the helper pulls
+    cell values only."""
     block = {"rows": [{"cells": {"grade": {"value": 30}, "max": {"value": 31}}}]}
     assert extract_structured_block_numbers([block]) == {"30", "31"}
+
+
+def test_extract_structured_block_numbers_ignores_provenance_metadata():
+    """Review fix Round 4: numbers in json_path indices, tool_call_id,
+    title, notes, column keys MUST NOT be treated as grounded — only
+    rows[*].cells[*].value. Otherwise a JSONPath like
+    $.coursework[0].assignedGrade would whitelist a fabricated prose '0'."""
+    block = {
+        "title": "GRS marks 2026",                       # 2026 must NOT count
+        "columns": [{"key": "g1", "label": "Grade"}],    # g1 must NOT count
+        "rows": [
+            {"cells": {"g1": {"value": 30, "source": {
+                "tool_call_id": "tc-42",                 # 42 must NOT count
+                "json_path": "$.coursework[0].mySubmission.assignedGrade",  # 0 must NOT count
+            }}}},
+        ],
+        "notes": "5 assignments total",                  # 5 must NOT count
+        "source_tool_call_ids": ["tc-42"],
+    }
+    # Only the validated cell value 30 is grounded.
+    assert extract_structured_block_numbers([block]) == {"30"}
+
+
+def test_extract_structured_block_numbers_skips_unknown_and_bool_cells():
+    """Cells with value='unknown' (null source) contribute no digits;
+    boolean cells (True/False) are not numbers."""
+    block = {
+        "rows": [
+            {"cells": {
+                "grade": {"value": "unknown", "source": None},
+                "late": {"value": True, "source": {"tool_call_id": "t", "json_path": "$.late"}},
+                "max": {"value": 31, "source": {"tool_call_id": "t", "json_path": "$.max"}},
+            }},
+        ],
+    }
+    assert extract_structured_block_numbers([block]) == {"31"}
+
+
+def test_extract_structured_block_numbers_malformed_block_no_crash():
+    """Defensive: malformed blocks (non-dict, missing rows, non-dict
+    cells) must not raise — observability never breaks chat."""
+    assert extract_structured_block_numbers(["not a dict"]) == set()
+    assert extract_structured_block_numbers([{"rows": "nope"}]) == set()
+    assert extract_structured_block_numbers([{"rows": [{"cells": "nope"}]}]) == set()
+    assert extract_structured_block_numbers([{"rows": [{"cells": {"g": "nope"}}]}]) == set()
 
 
 # -- Emitter never raises ------------------------------------------------------

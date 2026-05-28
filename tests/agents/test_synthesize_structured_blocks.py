@@ -412,6 +412,52 @@ def test_synthesize_falls_back_when_retry_also_has_ungrounded_number(fake_provid
     assert out["final_structured_blocks"][0]["rows"][0]["cells"]["grade"]["value"] == 30
 
 
+def test_synthesize_rejects_number_that_only_appears_in_provenance_metadata(fake_provider):
+    """Review fix Round 4: a prose number that only collides with the
+    JSONPath index (e.g. `[0]`) or other provenance metadata must NOT
+    be treated as grounded.
+
+    Codex's reproduction: block grade=30, source path
+    `$.coursework[0].mySubmission.assignedGrade`. The LLM writes
+    "There are 0 assignments in {{block_s1_0}}." Before the fix, "0"
+    was whitelisted because it appeared in `[0]` of the JSONPath, so
+    the fabricated count shipped. After the fix only the cell value
+    (30) is grounded, so "0" triggers a retry."""
+    block = {
+        "title": "GRS marks",
+        "columns": [{"key": "g", "label": "Grade"}],
+        "rows": [{"cells": {"g": {"value": 30, "source": {
+            "tool_call_id": "tc-x",
+            "json_path": "$.coursework[0].mySubmission.assignedGrade",
+        }}}}],
+        "notes": None,
+        "source_tool_call_ids": ["tc-x"],
+    }
+    cheat = SynthesizeOutput(
+        response_prose="There are 0 assignments in {{block_s1_0}}.",
+        structured_block_order=[StructuredBlockRef(step_id="s1", index=0)],
+    )
+    clean = SynthesizeOutput(
+        response_prose="See {{block_s1_0}} for your grade.",
+        structured_block_order=[StructuredBlockRef(step_id="s1", index=0)],
+    )
+    scripted = _ScriptedProvider([cheat, clean])
+    fake_provider(scripted)
+
+    state = {
+        "prompt": "marks?",
+        "intent_inventory": [],
+        "plan": [PlanStep(step_id="s1", description="grades", sub_prompt="get")],
+        "step_results": [StepResult(step_id="s1", final_text="data", structured_blocks=[block])],
+    }
+    out = synthesize(state)  # type: ignore[arg-type]
+    # Retry happened — "0" was flagged ungrounded.
+    assert scripted.calls == 2
+    # The fabricated "0 assignments" is gone.
+    assert "0 assignments" not in out["final_response"]
+    assert out["final_response"] == "See *GRS marks* for your grade."
+
+
 def test_synthesize_allows_grounded_numbers_in_prose(fake_provider):
     """Sanity: numbers that DO appear in a structured block are allowed
     in prose without retry. Otherwise legitimate phrasing like

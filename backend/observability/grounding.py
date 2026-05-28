@@ -72,17 +72,52 @@ def extract_tool_result_numbers(tool_calls: Sequence[Any]) -> set[str]:
 
 
 def extract_structured_block_numbers(structured_blocks: Sequence[Any] | None) -> set[str]:
-    """Union of numeric tokens drawn from validated structured-block cells.
+    """Union of numeric tokens drawn from validated structured-block CELL
+    VALUES only — `rows[*].cells[*].value`.
 
-    PR-1 always passes None here (no structured blocks exist yet). PR-2 #13
-    populates this once `TurnResult.metadata["structured_blocks"]` rides on
-    assistant messages.
+    Review fix Round 4: the prior implementation JSON-serialised the
+    WHOLE block and scanned it, so numbers from provenance metadata
+    (json_path indices like `[0]`, tool_call_id digits), column keys,
+    titles, and notes were treated as "grounded". That let the
+    synthesize numeric guard (planner_graph._ungrounded_prose_numbers)
+    whitelist fabricated prose numbers that happened to collide with a
+    JSONPath index. Example: a block whose only validated value is 30
+    but whose source path is `$.coursework[0]...` would whitelist a
+    prose "0" — so "There are 0 assignments." slipped through.
+
+    Only the validated CELL VALUES are grounded numbers. A cell's value
+    passed the present_table provenance validator against a real tool
+    result (or is the literal string "unknown"); the surrounding
+    metadata did not.
+
+    Never raises — observability must not break chat.
     """
     if not structured_blocks:
         return set()
     numbers: set[str] = set()
     for block in structured_blocks:
-        numbers.update(_NUMERIC_TOKEN_RE.findall(_flatten_for_numeric_scan(block)))
+        if not isinstance(block, dict):
+            continue
+        rows = block.get("rows")
+        if not isinstance(rows, list):
+            continue
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            cells = row.get("cells")
+            if not isinstance(cells, dict):
+                continue
+            for cell in cells.values():
+                if not isinstance(cell, dict) or "value" not in cell:
+                    continue
+                value = cell["value"]
+                # Only scalar cell values count. Scan the textual form so
+                # 30 and 30.0 both contribute their own token, matching
+                # the present_table validator's byte-exact contract.
+                if isinstance(value, bool) or value is None:
+                    continue
+                if isinstance(value, (int, float, str)):
+                    numbers.update(_NUMERIC_TOKEN_RE.findall(str(value)))
     return numbers
 
 

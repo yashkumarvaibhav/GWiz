@@ -203,6 +203,54 @@ def test_validate_unknown_cell_with_null_source():
     assert block["source_tool_call_ids"] == []
 
 
+# -- Review round 6: title/notes free-text numeric grounding ------------------
+
+
+def _single_grade_args(*, title: str, notes: str | None) -> dict:
+    """A valid one-cell table (grade=30) with the given title/notes."""
+    args = {
+        "title": title,
+        "columns": [{"key": "g", "label": "Grade"}],
+        "rows": [{"cells": {"g": {"value": 30, "source": {"tool_call_id": "tc1", "json_path": "$.coursework[0].mySubmission.assignedGrade"}}}}],
+    }
+    if notes is not None:
+        args["notes"] = notes
+    return args
+
+
+def test_validate_rejects_fabricated_number_in_notes():
+    """Free-text notes must not smuggle ungrounded numbers past R2."""
+    args = _single_grade_args(title="GRS grades", notes="Class average: 87.5, median 91.")
+    block, err = validate_present_table(args, _execs(_grade_payload()))
+    assert block is None
+    assert err is not None
+    assert "notes" in err
+    assert "87.5" in err and "91" in err
+
+
+def test_validate_rejects_fabricated_number_in_title():
+    args = _single_grade_args(title="Average is 87", notes=None)
+    block, err = validate_present_table(args, _execs(_grade_payload()))
+    assert block is None
+    assert "title" in err and "87" in err
+
+
+def test_validate_allows_grounded_number_in_title_and_notes():
+    """A number that IS a validated cell value (30) may appear in
+    title/notes."""
+    args = _single_grade_args(title="Top grade 30", notes="You scored 30 this term.")
+    block, err = validate_present_table(args, _execs(_grade_payload()))
+    assert err is None
+    assert block["title"] == "Top grade 30"
+    assert block["notes"] == "You scored 30 this term."
+
+
+def test_validate_allows_number_free_title_and_notes():
+    args = _single_grade_args(title="Your grades", notes="See the table for details.")
+    block, err = validate_present_table(args, _execs(_grade_payload()))
+    assert err is None
+
+
 # -- validate_present_table: failures -----------------------------------------
 
 

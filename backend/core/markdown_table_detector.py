@@ -25,32 +25,41 @@ _SEPARATOR_CELL_RE = re.compile(r"^\s*:?-{3,}:?\s*$")
 
 
 def _strip_fences(text: str) -> str:
-    """Remove fenced code blocks from `text` so their contents cannot
-    trigger the detector.
+    """Remove *closed* fenced code blocks from `text` so their contents
+    cannot trigger the detector.
 
-    Handles both ``` and ~~~ fences. Unmatched openers (no closing fence)
-    drop the rest of the text from the scanned region — code that the
-    model "forgot to close" is no longer eligible to be a real table.
+    Handles both ``` and ~~~ fences. Review round 6 (Low): an UNCLOSED
+    fence opener must NOT swallow the remainder of the text — otherwise a
+    model could hide a real grounded table behind an unterminated ```
+    and slip it past the R2 markdown gate. We buffer lines after an
+    opener and only discard them once a matching closer is seen; if EOF
+    arrives with the fence still open, the buffered lines are restored
+    (the opener line itself stays dropped, which is harmless).
     """
     out: list[str] = []
+    fenced_buffer: list[str] = []
     in_fence = False
     fence_char: str | None = None
     for line in text.splitlines():
         stripped = line.lstrip()
         if not in_fence:
             if stripped.startswith("```"):
-                in_fence = True
-                fence_char = "```"
+                in_fence, fence_char, fenced_buffer = True, "```", []
                 continue
             if stripped.startswith("~~~"):
-                in_fence = True
-                fence_char = "~~~"
+                in_fence, fence_char, fenced_buffer = True, "~~~", []
                 continue
             out.append(line)
         else:
             if fence_char and stripped.startswith(fence_char):
-                in_fence = False
-                fence_char = None
+                # Closed fence → discard the buffered fenced content.
+                in_fence, fence_char, fenced_buffer = False, None, []
+            else:
+                fenced_buffer.append(line)
+    if in_fence:
+        # Unclosed fence at EOF → the content was never really a code
+        # block; keep it eligible for table detection.
+        out.extend(fenced_buffer)
     return "\n".join(out)
 
 

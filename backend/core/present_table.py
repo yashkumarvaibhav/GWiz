@@ -39,6 +39,12 @@ from typing import Any, Protocol
 
 _PATH_TOKEN_RE = re.compile(r"\.([a-zA-Z_][a-zA-Z0-9_-]*)|\[(-?\d+)\]")
 
+# Numeric tokens for the title/notes grounding check (review round 6).
+# Mirrors backend.observability.grounding._NUMERIC_TOKEN_RE (digit runs
+# with optional decimals and optional leading minus). Kept local so
+# backend.core does not import backend.observability.
+_NUMERIC_TOKEN_RE = re.compile(r"-?\d+(?:\.\d+)?")
+
 
 class JsonPathError(ValueError):
     """Raised when a json_path string cannot be parsed by the subset."""
@@ -284,6 +290,31 @@ def validate_present_table(
 
     notes_raw = args.get("notes")
     notes = notes_raw if isinstance(notes_raw, str) and notes_raw else None
+
+    # Review round 6 (High): title and notes are free text the model writes,
+    # rendered verbatim by the frontend and NOT covered by per-cell
+    # provenance. Without this check a model could smuggle a fabricated
+    # number into them ("Class average: 87.5", "Median 91") — the exact
+    # fabricated-number class R2 exists to kill. Enforce that every numeric
+    # token in title/notes also appears as a validated CELL VALUE in this
+    # block. Counts/dates the model wants to state must come from a cell.
+    grounded_value_tokens: set[str] = set()
+    for n_row in normalised_rows:
+        for n_cell in n_row["cells"].values():
+            grounded_value_tokens.update(_NUMERIC_TOKEN_RE.findall(str(n_cell["value"])))
+
+    for field_name, field_text in (("title", title), ("notes", notes)):
+        if not field_text:
+            continue
+        ungrounded = set(_NUMERIC_TOKEN_RE.findall(field_text)) - grounded_value_tokens
+        if ungrounded:
+            return None, (
+                f"present_table.{field_name} contains numeric tokens "
+                f"{sorted(ungrounded)} that are not validated cell values in "
+                f"this table. Numbers in title/notes must come from a cited "
+                f"cell — do not state averages, medians, counts, or other "
+                f"figures that aren't in the table's cells."
+            )
 
     return {
         "title": title.strip(),

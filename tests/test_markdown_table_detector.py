@@ -106,14 +106,29 @@ def test_does_not_trigger_inside_tilde_fenced_code_block():
     assert contains_markdown_table(text) is False
 
 
-def test_handles_unclosed_fence():
-    """An unclosed fence eats the remainder — code that was "forgotten to
-    close" is not a real grounded table."""
+def test_unclosed_fence_does_not_hide_a_real_table():
+    """Review round 6 (Low): an UNCLOSED fence must not swallow a real
+    table after it. A model could otherwise hide a grounded table behind
+    an unterminated ``` and bypass the R2 markdown gate. The content
+    after an unclosed opener stays eligible for detection."""
     text = """```
 | Col A | Col B |
 | --- | --- |
 | 1 | 2 |
 """
+    assert contains_markdown_table(text) is True
+
+
+def test_closed_fence_still_strips_table_inside():
+    """A properly CLOSED fence still hides its table (the common case —
+    an example of GFM syntax inside a code block)."""
+    text = """Here's the syntax:
+```
+| Col A | Col B |
+| --- | --- |
+| 1 | 2 |
+```
+That's it."""
     assert contains_markdown_table(text) is False
 
 

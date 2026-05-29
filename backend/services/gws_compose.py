@@ -12,8 +12,7 @@ Each composer:
   still apply)
 - Returns a plain dict suitable for `result_json`
 
-Pagination caps for `*.list` resources land in PR-2 #11; this commit ships
-the basic composer.
+Pagination caps for `*.list` resources are enforced here via `_paginate_list` (R5) so composers return bounded, deterministic payloads.
 """
 
 from __future__ import annotations

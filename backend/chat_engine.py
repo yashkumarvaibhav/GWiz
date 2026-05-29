@@ -4465,11 +4465,20 @@ def _calendar_agent_function_declarations() -> list[dict[str, Any]]:
     ]
 
 
-def _agent_tool_resolve_attendee(user_id: str, *, query: str) -> dict[str, Any]:
+def _agent_tool_resolve_attendee(
+    user_id: str, *, query: str, context: RecipientProvenanceContext
+) -> dict[str, Any]:
     query_clean = _clean_text(query)
     if not query_clean:
         return {"error": "query is required"}
-    matches, _ = _lookup_recipient_matches(user_id, query_clean)
+    # Grounded-only: a bare email is NOT trusted on syntax alone (Codex F4); it must
+    # be returned by Contacts/Directory, or have been typed by the user this turn.
+    matches, _ = _grounded_recipient_matches(user_id, query_clean)
+    context.add(email for _, email in matches)
+    if not matches:
+        for email in _emails_in_text(query_clean):
+            if context.allows(email):  # the user themselves typed this address
+                matches.append((None, email))
     return {
         "query": query_clean,
         "match_count": len(matches),
@@ -4627,6 +4636,7 @@ def _agent_tool_propose_event(
     end_iso: str,
     description: str | None = None,
     location: str | None = None,
+    context: RecipientProvenanceContext,
 ) -> dict[str, Any]:
     title_clean = _clean_text(title) or "Meeting"
     start_at = _parse_calendar_datetime(start_iso)
@@ -4638,12 +4648,14 @@ def _agent_tool_propose_event(
     if end_at.tzinfo is None:
         end_at = end_at.replace(tzinfo=_calendar_zoneinfo())
 
-    resolved_emails = [
+    proposed_emails = [
         _clean_text(item) for item in (attendee_emails or []) if isinstance(item, str) and _clean_text(item)
     ]
+    # Attendees with no verified provenance are treated as unresolved (Codex F4/C5/F8).
+    resolved_emails, fabricated = context.partition(proposed_emails)
     unresolved = [
         _clean_text(item) for item in (unresolved_attendees or []) if isinstance(item, str) and _clean_text(item)
-    ]
+    ] + fabricated
 
     when_label = _format_calendar_event_window(start_at.isoformat(), end_at.isoformat(), False)
     body_text = _clean_text(description or "")
@@ -4678,6 +4690,7 @@ def _agent_tool_propose_event(
             end=end_at.isoformat(),
             when_label=when_label,
             body=body_text,
+            grounded=resolved_emails,
         )
         preview["availability_checked"] = True
         preview["availability_checked_emails"] = resolved_emails
@@ -4706,6 +4719,7 @@ def _agent_tool_propose_event(
         end=end_at.isoformat(),
         when_label=when_label,
         body=body_text,
+        grounded=resolved_emails,
     )
     if location:
         preview["location"] = _clean_text(location)
@@ -4874,15 +4888,23 @@ def _agent_tool_propose_send_email(
     subject: str,
     body: str,
     unresolved_recipients: Sequence[str] | None = None,
+    context: RecipientProvenanceContext,
 ) -> dict[str, Any]:
     to_clean = [
         _clean_text(item) for item in (to or []) if isinstance(item, str) and _clean_text(item)
     ]
-    unresolved = [
+    unresolved_in = [
         _clean_text(item)
         for item in (unresolved_recipients or [])
         if isinstance(item, str) and _clean_text(item)
     ]
+    # Only recipients with verified provenance (user_supplied / grounded / workspace_derived)
+    # may be armed. A model-asserted address with no provenance is treated as unresolved
+    # (Codex F4/C5) — never silently sent.
+    grounded_to, fabricated = context.partition(to_clean)
+    unresolved = unresolved_in + fabricated
+    armed = bool(grounded_to) and not unresolved
+
     subject_clean = _clean_text(subject) or "Quick update"
     body_clean = (body or "").strip()
     if not body_clean:
@@ -4899,22 +4921,24 @@ def _agent_tool_propose_send_email(
 
     preview = _gmail_send_preview(
         mode="new",
-        to=to_clean,
+        to=grounded_to if armed else [],
         subject=subject_clean,
         body=preview_body,
         summary="Review this email before it is sent.",
+        grounded=grounded_to,
     )
-    if to_clean and not unresolved:
-        preview["summary"] = f"Review this email to {', '.join(to_clean)} before it is sent."
+    if armed:
+        preview["summary"] = f"Review this email to {', '.join(grounded_to)} before it is sent."
     elif unresolved:
         preview["summary"] = (
-            f'I could not resolve "{", ".join(unresolved)}". Enter the email address before sending.'
+            f'I could not verify {", ".join(unresolved)} against your contacts or directory. '
+            "Enter the email address before sending."
         )
         preview["recipient_hint"] = ", ".join(unresolved)
     else:
         preview["summary"] = "Enter the recipient email before sending."
 
-    argv = build_confirmation_argv(preview, user_id=user_id) if to_clean and not unresolved else []
+    argv = build_confirmation_argv(preview, user_id=user_id) if armed else []
     return {
         "type": "confirmation_request",
         "confirmation": {
@@ -5055,6 +5079,7 @@ def _agent_tool_propose_reply(
         thread_id=str(detail.result_json.get("id") or thread_id_clean),
         in_reply_to=in_reply_to,
         references=references,
+        grounded=[recipient],  # workspace_derived: sender of the thread being replied to
     )
     return {
         "type": "confirmation_request",
@@ -5180,6 +5205,7 @@ def _agent_tool_propose_thread_label(
 def _dispatch_calendar_agent_tool(
     function_call: types.FunctionCall | LLMFunctionCallRequest,
     user_id: str,
+    context: RecipientProvenanceContext,
 ) -> ToolExecution:
     tool_name = function_call.name or "unknown_tool"
     raw_args = function_call.args or {}
@@ -5190,7 +5216,7 @@ def _dispatch_calendar_agent_tool(
     started = time.perf_counter()
     try:
         if tool_name == "resolve_attendee":
-            result = _agent_tool_resolve_attendee(user_id, query=str(raw_args.get("query", "")))
+            result = _agent_tool_resolve_attendee(user_id, query=str(raw_args.get("query", "")), context=context)
         elif tool_name == "check_freebusy":
             result = _agent_tool_check_freebusy(
                 user_id,
@@ -5221,6 +5247,7 @@ def _dispatch_calendar_agent_tool(
                 end_iso=str(raw_args.get("end_iso", "")),
                 description=raw_args.get("description") if isinstance(raw_args.get("description"), str) else None,
                 location=raw_args.get("location") if isinstance(raw_args.get("location"), str) else None,
+                context=context,
             )
         elif tool_name == "propose_event_cancel":
             result = _agent_tool_propose_event_cancel(
@@ -5248,6 +5275,7 @@ def _dispatch_calendar_agent_tool(
                 subject=str(raw_args.get("subject", "")),
                 body=str(raw_args.get("body", "")),
                 unresolved_recipients=raw_args.get("unresolved_recipients") or [],
+                context=context,
             )
         elif tool_name == "search_threads":
             max_results_raw = raw_args.get("max_results")
@@ -5259,6 +5287,10 @@ def _dispatch_calendar_agent_tool(
             )
         elif tool_name == "read_thread":
             result = _agent_tool_read_thread(user_id, thread_id=str(raw_args.get("thread_id", "")))
+            # The user selected this specific thread → its participants are object-bound
+            # (workspace_derived) and may be used as reply recipients (Codex C5).
+            if isinstance(result, dict):
+                context.add(_emails_in_text(json.dumps(result, ensure_ascii=False)))
         elif tool_name == "propose_reply":
             result = _agent_tool_propose_reply(
                 user_id,
@@ -5379,6 +5411,14 @@ def handle_calendar_agent_turn(
     system_instruction = _build_calendar_agent_system_instruction(user_email, granted_scopes)
     declarations = _calendar_agent_function_declarations()
     tool_executions: list[ToolExecution] = []
+    # Recipient provenance for this turn: seed with addresses the user typed (here or in
+    # a recent turn, for continuations); resolve_attendee/read_thread add grounded and
+    # workspace_derived addresses as they surface. Only these may be armed.
+    provenance = RecipientProvenanceContext.for_turn(
+        " ".join(
+            [user_message, *_recent_user_messages(conversation_history, current_user_message=user_message)]
+        )
+    )
 
     for _ in range(MAX_LLM_TOOL_STEPS):
         try:
@@ -5422,7 +5462,7 @@ def handle_calendar_agent_turn(
 
         function_response_parts: list[types.Part] = []
         for function_call in response.function_calls:
-            execution = _dispatch_calendar_agent_tool(function_call, user_id)
+            execution = _dispatch_calendar_agent_tool(function_call, user_id, provenance)
             tool_executions.append(execution)
             if _tool_requests_confirmation(execution):
                 confirmation = (

@@ -789,7 +789,11 @@ def _tool_error(tool: str, argv: list[str], message: str) -> ToolExecution:
     )
 
 
-def _dispatch_tool(function_call: types.FunctionCall | LLMFunctionCallRequest, user_id: str) -> ToolExecution:
+def _dispatch_tool(
+    function_call: types.FunctionCall | LLMFunctionCallRequest,
+    user_id: str,
+    context: "RecipientProvenanceContext | None" = None,
+) -> ToolExecution:
     tool_name = function_call.name or "unknown_tool"
     raw_args = function_call.args or {}
     if not isinstance(raw_args, dict):
@@ -812,7 +816,7 @@ def _dispatch_tool(function_call: types.FunctionCall | LLMFunctionCallRequest, u
             argv = raw_args.get("argv")
             if not isinstance(argv, list) or not all(isinstance(item, str) for item in argv):
                 return _tool_error(tool_name, [], "The argv argument must be a list of strings.")
-            return gws_exec(list(argv), user_id)
+            return gws_exec(list(argv), user_id, context)
 
         if tool_name == "remember":
             key = _clean_text(str(raw_args.get("key", "")))
@@ -846,6 +850,15 @@ def _handle_llm_turn(
     tool_calls: list[ToolExecution] = []
     system_instruction = _build_system_instruction(user_email, granted_scopes, user_id=user_id)
     declarations = _function_declarations()
+    # Recipient provenance for this turn: seed from addresses the user typed; read-only People
+    # lookups add grounded addresses. Mutations to anything else fail closed in gws_exec.
+    provenance = RecipientProvenanceContext.for_turn(
+        " ".join(
+            _clean_text(str(message.get("content", "")))
+            for message in conversation_history
+            if isinstance(message, Mapping) and message.get("role") == "user"
+        )
+    )
 
     for _ in range(MAX_LLM_TOOL_STEPS):
         response = provider.generate_content(
@@ -881,7 +894,7 @@ def _handle_llm_turn(
 
         function_responses: list[types.Part] = []
         for function_call in response.function_calls:
-            execution = _dispatch_tool(function_call, user_id)
+            execution = _dispatch_tool(function_call, user_id, provenance)
             tool_calls.append(execution)
             if _tool_requests_confirmation(execution):
                 confirmation_request = execution.result_json.get("confirmation") if isinstance(execution.result_json, dict) else None
@@ -961,7 +974,9 @@ def gws_schema(method: str) -> ToolExecution:
     )
 
 
-def gws_exec(argv: list[str], user_id: str) -> ToolExecution:
+def gws_exec(
+    argv: list[str], user_id: str, context: "RecipientProvenanceContext | None" = None
+) -> ToolExecution:
     with tool_span(tool="gws_exec", argv=argv) as _span:
         if not argv or _argv_operation(argv) is None:
             _span.metadata["outcome"] = "invalid_argv"
@@ -977,12 +992,16 @@ def gws_exec(argv: list[str], user_id: str) -> ToolExecution:
         _span.metadata["risk_class"] = risk_class
         if risk_class != "read_only":
             try:
-                _validate_mutation_argv(argv)
+                _validate_mutation_argv(argv, context)
             except ValueError as exc:
                 _span.metadata["outcome"] = "validation_failed"
                 return _tool_error("gws_exec", argv, str(exc))
             _span.metadata["outcome"] = "confirmation_required"
             preview = _preview_for_argv(argv)
+            if context is not None:
+                # Recipients passed the provenance check above → record them so the approve-time
+                # guard (which rebuilds argv from this preview) succeeds.
+                _stamp_preview_grounded_from_argv(preview, argv)
             return ToolExecution(
                 tool="gws_exec",
                 argv=argv,
@@ -1029,6 +1048,9 @@ def gws_exec(argv: list[str], user_id: str) -> ToolExecution:
         _span.metadata["exit_code"] = outcome.exit_code
         _span.metadata["duration_ms"] = outcome.duration_ms
         _span.metadata["source"] = outcome.source
+
+        if context is not None and outcome.exit_code == 0:
+            _harvest_provenance_from_read(context, argv, outcome.payload)
 
         return ToolExecution(
             tool="gws_exec",
@@ -2062,34 +2084,150 @@ def _preview_for_argv(argv: list[str]) -> dict[str, Any]:
     }
 
 
-def _validate_mutation_argv(argv: list[str]) -> None:
-    if argv[:4] == ["gmail", "users", "messages", "send"] and _preview_from_gmail_send_argv(argv) is None:
+_UNGROUNDED_RECIPIENT_MSG = (
+    'I won\'t prepare this: "{email}" was not verified against your contacts or directory this '
+    "turn. Resolve the recipient from Contacts/Directory first, or enter the address explicitly."
+)
+
+
+def _parse_gmail_raw_from_argv(argv: list[str]) -> EmailMessage | None:
+    if "--json" not in argv:
+        return None
+    json_index = argv.index("--json")
+    if json_index + 1 >= len(argv):
+        return None
+    try:
+        payload = json.loads(argv[json_index + 1])
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    message = payload.get("message")
+    container = message if isinstance(message, dict) else payload
+    raw = container.get("raw") if isinstance(container, dict) else None
+    if not isinstance(raw, str):
+        return None
+    try:
+        raw_bytes = base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4))
+        from email import message_from_bytes
+
+        return message_from_bytes(raw_bytes)
+    except Exception:
+        return None
+
+
+def _gmail_argv_recipient_headers(argv: list[str]) -> dict[str, list[str]] | None:
+    """Extract To/Cc/Bcc recipient addresses from a raw Gmail send/draft argv."""
+    parsed = _parse_gmail_raw_from_argv(argv)
+    if parsed is None:
+        return None
+
+    def _addresses(name: str) -> list[str]:
+        out: list[str] = []
+        for value in parsed.get_all(name, []):
+            out.extend(_extract_email_addresses(str(value)))
+        return out
+
+    return {"to": _addresses("To"), "cc": _addresses("Cc"), "bcc": _addresses("Bcc")}
+
+
+def _calendar_argv_attendees(argv: list[str]) -> list[str]:
+    if "--json" not in argv:
+        return []
+    json_index = argv.index("--json")
+    if json_index + 1 >= len(argv):
+        return []
+    try:
+        body = json.loads(argv[json_index + 1])
+    except json.JSONDecodeError:
+        return []
+    attendees = body.get("attendees") if isinstance(body, Mapping) else None
+    if not isinstance(attendees, list):
+        return []
+    return [
+        _clean_text(str(item.get("email") or ""))
+        for item in attendees
+        if isinstance(item, Mapping) and _clean_text(str(item.get("email") or ""))
+    ]
+
+
+def _validate_mutation_argv(
+    argv: list[str], context: "RecipientProvenanceContext | None" = None
+) -> None:
+    is_gmail_send = argv[:4] == ["gmail", "users", "messages", "send"]
+    is_gmail_draft = argv[:4] == ["gmail", "users", "drafts", "create"]
+
+    if is_gmail_send and _preview_from_gmail_send_argv(argv) is None:
         raise ValueError(
             "The generated Gmail send command is missing a valid RFC822 raw payload. "
             "Ask me to 'send email to ... saying ...' so I can prepare the reviewed send flow correctly."
         )
-
-    if argv[:4] == ["gmail", "users", "drafts", "create"] and _preview_from_gmail_draft_argv(argv) is None:
+    if is_gmail_draft and _preview_from_gmail_draft_argv(argv) is None:
         raise ValueError(
             "The generated Gmail draft command is missing a valid RFC822 raw payload. "
             "Ask me to draft the email directly so I can prepare the reviewed draft flow correctly."
         )
 
-    if argv[:3] == ["calendar", "events", "insert"] and _preview_from_calendar_event_insert_argv(argv) is None:
-        event_body: object | None = None
-        if "--json" in argv:
-            json_index = argv.index("--json")
-            if json_index + 1 < len(argv):
-                try:
-                    event_body = json.loads(argv[json_index + 1])
-                except json.JSONDecodeError:
-                    event_body = None
-        attendees = event_body.get("attendees") if isinstance(event_body, Mapping) else None
-        if isinstance(attendees, list) and attendees:
+    if is_gmail_send or is_gmail_draft:
+        headers = _gmail_argv_recipient_headers(argv) or {"to": [], "cc": [], "bcc": []}
+        # C6: the reviewed flow only previews/rebuilds the To header, so Cc/Bcc recipients would be
+        # neither shown nor provenance-checked. Reject them rather than send to unseen addresses.
+        if headers["cc"] or headers["bcc"]:
             raise ValueError(
-                "Calendar invites require attendee email, start time, and end time before approval. "
-                "Ask me to send a meeting invite to <name or email> from 4pm to 5pm."
+                "I can only prepare Gmail messages addressed with To — Cc/Bcc are not supported in the "
+                "reviewed send flow. Put every recipient in To and ask again."
             )
+        if context is not None:
+            for email in headers["to"]:
+                if not context.allows(email):
+                    raise ValueError(_UNGROUNDED_RECIPIENT_MSG.format(email=email))
+
+    if argv[:3] == ["calendar", "events", "insert"]:
+        if _preview_from_calendar_event_insert_argv(argv) is None:
+            event_body: object | None = None
+            if "--json" in argv:
+                json_index = argv.index("--json")
+                if json_index + 1 < len(argv):
+                    try:
+                        event_body = json.loads(argv[json_index + 1])
+                    except json.JSONDecodeError:
+                        event_body = None
+            attendees = event_body.get("attendees") if isinstance(event_body, Mapping) else None
+            if isinstance(attendees, list) and attendees:
+                raise ValueError(
+                    "Calendar invites require attendee email, start time, and end time before approval. "
+                    "Ask me to send a meeting invite to <name or email> from 4pm to 5pm."
+                )
+        elif context is not None:
+            for email in _calendar_argv_attendees(argv):
+                if not context.allows(email):
+                    raise ValueError(_UNGROUNDED_RECIPIENT_MSG.format(email=email))
+
+
+def _stamp_preview_grounded_from_argv(preview: dict[str, Any], argv: list[str]) -> None:
+    """Record the validated recipients of a raw Gmail/Calendar mutation as grounded, so the
+    approve-time guard (which rebuilds argv from the preview) succeeds. Only called after
+    `_validate_mutation_argv` has confirmed their provenance against the turn context."""
+    kind = preview.get("kind")
+    if kind in {"gmail.send", "gmail.draft"}:
+        headers = _gmail_argv_recipient_headers(argv)
+        if headers is not None:
+            preview["grounded_recipients"] = list(headers["to"])
+    elif kind == "calendar.event_invite":
+        preview["grounded_recipients"] = _calendar_argv_attendees(argv)
+
+
+def _harvest_provenance_from_read(
+    context: "RecipientProvenanceContext", argv: list[str], payload: object
+) -> None:
+    """Add addresses surfaced by trusted read-only Workspace calls to the turn's allowed set.
+
+    Scoped conservatively (Codex C5): only People lookups count as grounded. We deliberately do
+    NOT treat arbitrary Gmail/Calendar search hits as provenance for a brand-new recipient."""
+    if not isinstance(payload, Mapping):
+        return
+    if argv[:2] in (["people", "people"], ["people", "otherContacts"]):
+        context.add(email for _, email in _search_result_email_matches(payload))
 
 
 def _preview_from_gmail_draft_argv(argv: list[str]) -> dict[str, Any] | None:

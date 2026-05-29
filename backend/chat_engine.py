@@ -2100,6 +2100,17 @@ _UNGROUNDED_RECIPIENT_MSG = (
 )
 
 
+def _decode_mime_raw(raw: str) -> EmailMessage | None:
+    """Decode a base64url RFC822 payload into an EmailMessage, or None if it is malformed."""
+    try:
+        raw_bytes = base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4))
+        from email import message_from_bytes
+
+        return message_from_bytes(raw_bytes)
+    except Exception:
+        return None
+
+
 def _parse_gmail_raw_from_argv(argv: list[str]) -> EmailMessage | None:
     if "--json" not in argv:
         return None
@@ -2117,13 +2128,7 @@ def _parse_gmail_raw_from_argv(argv: list[str]) -> EmailMessage | None:
     raw = container.get("raw") if isinstance(container, dict) else None
     if not isinstance(raw, str):
         return None
-    try:
-        raw_bytes = base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4))
-        from email import message_from_bytes
-
-        return message_from_bytes(raw_bytes)
-    except Exception:
-        return None
+    return _decode_mime_raw(raw)
 
 
 def _gmail_argv_recipient_headers(argv: list[str]) -> dict[str, list[str]] | None:
@@ -2161,67 +2166,133 @@ def _calendar_argv_attendees(argv: list[str]) -> list[str]:
     ]
 
 
+def _addr_text(value: object) -> str:
+    if isinstance(value, list):
+        return ", ".join(str(v) for v in value)
+    return str(value or "")
+
+
+def _merged_request_body(argv: list[str]) -> dict[str, Any]:
+    """Merge every --params/--json object the way the executor does (split_argv: last wins),
+    so the validator inspects exactly the request body that will be sent."""
+    body: dict[str, Any] = {}
+    i = 0
+    while i < len(argv):
+        if argv[i] in ("--params", "--json") and i + 1 < len(argv):
+            try:
+                parsed = json.loads(argv[i + 1])
+            except json.JSONDecodeError:
+                parsed = None
+            if isinstance(parsed, dict):
+                body.update(parsed)
+            i += 2
+        else:
+            i += 1
+    return body
+
+
+def _gmail_recipients_from_body(body: Mapping[str, Any]) -> dict[str, list[str]] | None:
+    """Every address the executor would send to — from a raw MIME payload and/or to/cc/bcc
+    params (the raw client accepts both). Returns None when no recipients are expressed."""
+    to: list[str] = []
+    cc: list[str] = []
+    bcc: list[str] = []
+    found = False
+
+    raw = None
+    message = body.get("message")
+    if isinstance(message, Mapping):
+        raw = message.get("raw")
+    if not isinstance(raw, str):
+        raw = body.get("raw")
+    if isinstance(raw, str):
+        parsed = _decode_mime_raw(raw)
+        if parsed is None:
+            return None  # malformed raw → treat as "no valid payload"
+        found = True
+        for header, bucket in (("To", to), ("Cc", cc), ("Bcc", bcc)):
+            for value in parsed.get_all(header, []):
+                bucket.extend(_extract_email_addresses(str(value)))
+
+    for key, bucket in (("to", to), ("cc", cc), ("bcc", bcc)):
+        if key in body:
+            found = True
+            bucket.extend(_extract_email_addresses(_addr_text(body[key])))
+
+    if not found:
+        return None
+    return {"to": to, "cc": cc, "bcc": bcc}
+
+
 def _validate_mutation_argv(
     argv: list[str], context: "RecipientProvenanceContext | None" = None
 ) -> None:
-    is_gmail_send = argv[:4] == ["gmail", "users", "messages", "send"]
-    is_gmail_draft = argv[:4] == ["gmail", "users", "drafts", "create"]
+    """Default-deny recipient guard for Gmail/Calendar mutations on the generic gws_exec path.
 
-    if is_gmail_send and _preview_from_gmail_send_argv(argv) is None:
+    Detects recipients structurally in the *merged* request body (any verb, raw or to/cc/bcc
+    params, calendar attendees) rather than allow-listing specific argv shapes — so sibling
+    verbs (e.g. drafts.update) cannot smuggle a fabricated recipient (Codex R2-1)."""
+    service = argv[0] if argv else ""
+    if service not in ("gmail", "calendar"):
+        return
+
+    # The validator must see exactly what the executor sends. split_argv merges repeated
+    # --params/--json last-wins, so a second body could override the first; reject that. (R2-2)
+    if argv.count("--json") > 1 or argv.count("--params") > 1:
         raise ValueError(
-            "The generated Gmail send command is missing a valid RFC822 raw payload. "
-            "Ask me to 'send email to ... saying ...' so I can prepare the reviewed send flow correctly."
-        )
-    if is_gmail_draft and _preview_from_gmail_draft_argv(argv) is None:
-        raise ValueError(
-            "The generated Gmail draft command is missing a valid RFC822 raw payload. "
-            "Ask me to draft the email directly so I can prepare the reviewed draft flow correctly."
+            "I can't review a command with repeated --params/--json arguments. "
+            "Send a single request body."
         )
 
-    if is_gmail_send or is_gmail_draft:
-        headers = _gmail_argv_recipient_headers(argv) or {"to": [], "cc": [], "bcc": []}
-        # C6: the reviewed flow only previews/rebuilds the To header, so Cc/Bcc recipients would be
-        # neither shown nor provenance-checked. Reject them rather than send to unseen addresses.
-        if headers["cc"] or headers["bcc"]:
+    body = _merged_request_body(argv)
+
+    if service == "gmail":
+        is_send = argv[:4] == ["gmail", "users", "messages", "send"]
+        is_draft = argv[:4] == ["gmail", "users", "drafts", "create"]
+        recipients = _gmail_recipients_from_body(body)
+        if recipients is None:
+            # send/draft-create require a payload; other gmail mutations (label, trash,
+            # drafts.send by id) legitimately carry no recipients and need no check.
+            if is_send:
+                raise ValueError(
+                    "The generated Gmail send command is missing a valid RFC822 raw payload. "
+                    "Ask me to 'send email to ... saying ...' so I can prepare the reviewed send flow correctly."
+                )
+            if is_draft:
+                raise ValueError(
+                    "The generated Gmail draft command is missing a valid RFC822 raw payload. "
+                    "Ask me to draft the email directly so I can prepare the reviewed draft flow correctly."
+                )
+            return
+        # C6: the reviewed flow only surfaces/rebuilds the To header, so Cc/Bcc would be sent unseen.
+        if recipients["cc"] or recipients["bcc"]:
             raise ValueError(
                 "I can only prepare Gmail messages addressed with To — Cc/Bcc are not supported in the "
                 "reviewed send flow. Put every recipient in To and ask again."
             )
         if context is not None:
-            for email in headers["to"]:
+            for email in recipients["to"]:
                 if not context.allows(email):
                     raise ValueError(_UNGROUNDED_RECIPIENT_MSG.format(email=email))
+        return
 
-    if argv[:3] == ["calendar", "events", "insert"]:
-        if _preview_from_calendar_event_insert_argv(argv) is None:
-            event_body: object | None = None
-            if "--json" in argv:
-                json_index = argv.index("--json")
-                if json_index + 1 < len(argv):
-                    try:
-                        event_body = json.loads(argv[json_index + 1])
-                    except json.JSONDecodeError:
-                        event_body = None
-            attendees = event_body.get("attendees") if isinstance(event_body, Mapping) else None
-            if isinstance(attendees, list) and attendees:
-                raise ValueError(
-                    "Calendar invites require attendee email, start time, and end time before approval. "
-                    "Ask me to send a meeting invite to <name or email> from 4pm to 5pm."
-                )
-        elif context is not None:
-            for email in _calendar_argv_attendees(argv):
-                if not context.allows(email):
-                    raise ValueError(_UNGROUNDED_RECIPIENT_MSG.format(email=email))
-
-    # Calendar event edits can also introduce attendees (sendUpdates=all mails them), so the
-    # generic gws_exec path must provenance-check patch/update attendees too (Codex F2/F8).
-    elif (
-        argv[:2] == ["calendar", "events"]
-        and len(argv) >= 3
-        and argv[2] in {"patch", "update"}
-        and context is not None
-    ):
-        for email in _calendar_argv_attendees(argv):
+    # service == "calendar": any event mutation that carries attendees must ground them
+    # (insert / patch / update / etc.; sendUpdates=all mails them). (Codex F2/F8/R2-1)
+    attendees = body.get("attendees")
+    attendee_emails = [
+        _clean_text(str(item.get("email") or ""))
+        for item in (attendees if isinstance(attendees, list) else [])
+        if isinstance(item, Mapping) and _clean_text(str(item.get("email") or ""))
+    ]
+    if argv[:3] == ["calendar", "events", "insert"] and _preview_from_calendar_event_insert_argv(argv) is None:
+        if attendee_emails:
+            raise ValueError(
+                "Calendar invites require attendee email, start time, and end time before approval. "
+                "Ask me to send a meeting invite to <name or email> from 4pm to 5pm."
+            )
+        return
+    if context is not None:
+        for email in attendee_emails:
             if not context.allows(email):
                 raise ValueError(_UNGROUNDED_RECIPIENT_MSG.format(email=email))
 

@@ -1889,6 +1889,7 @@ def _gmail_draft_preview(
     thread_id: str | None = None,
     in_reply_to: str | None = None,
     references: str | None = None,
+    grounded: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     return {
         "kind": "gmail.draft",
@@ -1901,6 +1902,7 @@ def _gmail_draft_preview(
         "thread_id": thread_id,
         "in_reply_to": in_reply_to,
         "references": references,
+        "grounded_recipients": list(grounded) if grounded is not None else None,
         "editable_fields": ["to", "subject", "body"],
     }
 
@@ -1915,6 +1917,7 @@ def _gmail_send_preview(
     thread_id: str | None = None,
     in_reply_to: str | None = None,
     references: str | None = None,
+    grounded: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     return {
         "kind": "gmail.send",
@@ -1927,6 +1930,7 @@ def _gmail_send_preview(
         "thread_id": thread_id,
         "in_reply_to": in_reply_to,
         "references": references,
+        "grounded_recipients": list(grounded) if grounded is not None else None,
         "recipient_hint": None,
         "recipient_options": [],
         "editable_fields": ["to", "subject", "body"],
@@ -1935,6 +1939,7 @@ def _gmail_send_preview(
 
 def build_confirmation_argv(preview: Mapping[str, Any], *, user_id: str | None = None) -> list[str]:
     kind = str(preview.get("kind", ""))
+    _assert_preview_recipients_grounded(preview)
     if kind == "calendar.event_invite":
         to = preview.get("to") or []
         if not isinstance(to, list) or not all(isinstance(item, str) for item in to) or not to:
@@ -2969,6 +2974,7 @@ def _prepare_new_email_confirmation(user_id: str, recipients: Sequence[str], bod
         subject=subject,
         body=preview_body,
         summary="Review this Gmail draft before it is created.",
+        grounded=list(recipients),  # user typed these addresses explicitly
     )
     return {
         "argv": build_confirmation_argv(preview, user_id=user_id),
@@ -3114,6 +3120,7 @@ def _calendar_invite_preview(
     time_zone: str | None = None,
     recipient_options: Sequence[dict[str, str]] | None = None,
     body: str = "",
+    grounded: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     body_text = (body or "").strip()
     return {
@@ -3132,6 +3139,7 @@ def _calendar_invite_preview(
         "availability_required": True,
         "availability_checked": False,
         "availability_checked_emails": [],
+        "grounded_recipients": list(grounded) if grounded is not None else None,
         "editable_fields": ["to", "subject", "body"],
     }
 
@@ -3186,6 +3194,7 @@ def _prepare_calendar_invite_confirmation(
             end=end_iso,
             when_label=when_label,
             body=body_text,
+            grounded=[email],  # resolved via Contacts/Directory
         )
         preview["availability_checked"] = True
         preview["availability_checked_emails"] = [email]
@@ -3217,6 +3226,7 @@ def _prepare_calendar_invite_confirmation(
                 }
                 for name, email in matches
             ],
+            grounded=[email for _, email in matches],  # resolved candidates; pick one to arm
         )
         return CalendarInvitePreparation(
             confirmation={
@@ -3238,6 +3248,7 @@ def _prepare_calendar_invite_confirmation(
         end=end_iso,
         when_label=when_label,
         body=body_text,
+        grounded=[],  # unresolved; nothing armed until the user supplies an address
     )
     return CalendarInvitePreparation(
         confirmation={
@@ -3510,6 +3521,7 @@ def _prepare_send_email_confirmation(*, user_id: str, recipient: str, body: str)
         subject=subject,
         body=preview_body,
         summary="Review this email before it is sent.",
+        grounded=recipients,  # resolved via Contacts/Directory; picking a candidate stays grounded
     )
     preview["recipient_hint"] = recipient
 
@@ -3571,6 +3583,7 @@ def _prepare_reply_confirmation(*, user_id: str, target: str, body: str) -> tupl
         thread_id=str(best_thread.get("id") or ""),
         in_reply_to=in_reply_to,
         references=references,
+        grounded=[recipient],  # workspace_derived: thread From header
     )
     return {
         "argv": build_confirmation_argv(preview, user_id=user_id),

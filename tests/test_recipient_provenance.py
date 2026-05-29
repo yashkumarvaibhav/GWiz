@@ -94,6 +94,14 @@ def test_build_confirmation_argv_blocks_recipient_outside_grounded_set() -> None
         ce.build_confirmation_argv(preview, user_id=None)
 
 
+def test_build_confirmation_argv_rejects_invalid_recipient_syntax() -> None:
+    preview = ce._gmail_send_preview(
+        mode="new", to=["not-an-email"], subject="s", body="b", summary="", grounded=["not-an-email"]
+    )
+    with pytest.raises(ValueError, match="valid email"):
+        ce.build_confirmation_argv(preview, user_id=None)
+
+
 def test_build_confirmation_argv_allows_grounded_recipient() -> None:
     preview = ce._gmail_send_preview(
         mode="new", to=["x@y.com"], subject="s", body="b", summary="", grounded=["x@y.com"]
@@ -305,6 +313,12 @@ def test_edit_stamps_manual_recipient_as_grounded() -> None:
     assert ce.build_confirmation_argv(merged, user_id=None)[:4] == [
         "gmail", "users", "messages", "send",
     ]
+
+
+def test_edit_rejects_invalid_manual_recipient() -> None:
+    preview = {"kind": "gmail.send", "to": [], "grounded_recipients": []}
+    with pytest.raises(ValueError, match="valid email"):
+        _merged_preview(preview, EditConfirmationRequest(to=["anjali"]))
 
 
 # --- Review round 1 fixes --------------------------------------------------------

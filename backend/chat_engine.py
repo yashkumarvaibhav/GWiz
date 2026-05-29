@@ -1614,6 +1614,16 @@ def _emails_in_text(text: str) -> set[str]:
     return {_normalize_email(match.group(0)) for match in _EMAIL_RE.finditer(text)} - {""}
 
 
+def validate_recipient_email_addresses(recipients: Sequence[str], *, label: str = "Recipients") -> None:
+    invalid = [
+        str(email)
+        for email in recipients
+        if not _EMAIL_RE.fullmatch(_clean_text(str(email)).strip())
+    ]
+    if invalid:
+        raise ValueError(f"{label} must be valid email addresses: {', '.join(invalid)}")
+
+
 @dataclass
 class RecipientProvenanceContext:
     """Tracks which recipient addresses are allowed to be armed for this turn.
@@ -1983,6 +1993,7 @@ def build_confirmation_argv(preview: Mapping[str, Any], *, user_id: str | None =
         to = preview.get("to") or []
         if not isinstance(to, list) or not all(isinstance(item, str) for item in to) or not to:
             raise ValueError("Calendar invites require at least one attendee email before approval.")
+        validate_recipient_email_addresses(to, label="Calendar invite attendees")
 
         subject = _clean_text(str(preview.get("subject") or "")) or "Meeting"
         start = _clean_text(str(preview.get("start") or ""))
@@ -2025,6 +2036,7 @@ def build_confirmation_argv(preview: Mapping[str, Any], *, user_id: str | None =
     to = preview.get("to") or []
     if not isinstance(to, list) or not all(isinstance(item, str) for item in to) or not to:
         raise ValueError("Email confirmations require at least one recipient.")
+    validate_recipient_email_addresses(to, label="Email recipients")
 
     subject_fallback = "Draft message" if kind == "gmail.draft" else "Quick update"
     subject = _clean_text(str(preview.get("subject") or "")) or subject_fallback

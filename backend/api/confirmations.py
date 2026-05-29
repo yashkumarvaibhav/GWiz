@@ -11,6 +11,7 @@ from backend.chat_engine import (
     confirmation_resolution_message,
     execute_confirmed_mutation,
     validate_confirmation_argv_recipients,
+    validate_recipient_email_addresses,
 )
 from backend.persistence.db import append_message, claim_pending_confirmation, create_execution, create_tool_call, get_chat_session, get_confirmation, update_confirmation
 
@@ -305,6 +306,7 @@ def _merged_preview(preview: dict, payload: EditConfirmationRequest | None) -> d
 
     merged = dict(preview)
     if payload.to is not None:
+        validate_recipient_email_addresses(payload.to, label="Edited recipients")
         merged["to"] = payload.to
         # A manual edit is explicit user authorization (user_supplied provenance). Record the
         # edited recipients as grounded so the send guard accepts them (recipient-provenance R-C).

@@ -4798,6 +4798,7 @@ def _agent_tool_propose_event_update(
     location: str | None = None,
     add_attendee_emails: Sequence[str] | None = None,
     remove_attendee_emails: Sequence[str] | None = None,
+    context: RecipientProvenanceContext,
 ) -> dict[str, Any]:
     cal_id = _clean_text(calendar_id or "") or "primary"
     event_id_clean = _clean_text(event_id)
@@ -4828,7 +4829,19 @@ def _agent_tool_propose_event_update(
                 end_at = end_at.replace(tzinfo=_calendar_zoneinfo())
             patch["end"] = {"dateTime": end_at.isoformat(), "timeZone": tz}
 
-    if add_attendee_emails or remove_attendee_emails:
+    # New attendees must have verified provenance — a model-invented address must not be
+    # added to a real event (same anti-fabrication guard as propose_event, Codex F8).
+    add_emails = [_clean_text(str(e)) for e in (add_attendee_emails or []) if _clean_text(str(e))]
+    grounded_add, fabricated_add = context.partition(add_emails)
+    if fabricated_add:
+        return {
+            "error": (
+                f"I can't add {', '.join(fabricated_add)}: not verified against your contacts or "
+                "directory. Resolve the attendee first, or have the user provide the address."
+            )
+        }
+
+    if grounded_add or remove_attendee_emails:
         current_attendees = current.get("attendees") or []
         remove_set = {_clean_text(e).lower() for e in (remove_attendee_emails or []) if e}
         kept: list[dict[str, Any]] = []
@@ -4841,7 +4854,7 @@ def _agent_tool_propose_event_update(
                 continue
             kept.append({"email": email})
             seen_emails.add(email.lower())
-        for new_email in add_attendee_emails or []:
+        for new_email in grounded_add:
             email = _clean_text(str(new_email))
             if not email or email.lower() in seen_emails:
                 continue
@@ -5267,6 +5280,7 @@ def _dispatch_calendar_agent_tool(
                 location=raw_args.get("location") if isinstance(raw_args.get("location"), str) else None,
                 add_attendee_emails=raw_args.get("add_attendee_emails") or [],
                 remove_attendee_emails=raw_args.get("remove_attendee_emails") or [],
+                context=context,
             )
         elif tool_name == "propose_send_email":
             result = _agent_tool_propose_send_email(

@@ -300,6 +300,12 @@ def _merged_preview(preview: dict, payload: EditConfirmationRequest | None) -> d
     merged = dict(preview)
     if payload.to is not None:
         merged["to"] = payload.to
+        # A manual edit is explicit user authorization (user_supplied provenance). Record the
+        # edited recipients as grounded so the send guard accepts them (recipient-provenance R-C).
+        existing = merged.get("grounded_recipients")
+        grounded = list(existing) if isinstance(existing, list) else []
+        grounded.extend(payload.to)
+        merged["grounded_recipients"] = grounded
     if payload.subject is not None:
         merged["subject"] = payload.subject
     if payload.body is not None:

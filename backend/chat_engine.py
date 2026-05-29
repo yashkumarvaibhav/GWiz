@@ -3203,27 +3203,34 @@ def _search_result_email_matches(result_json: object | None) -> list[tuple[str |
     return matches
 
 
-def _lookup_recipient_matches(user_id: str, recipient: str) -> tuple[list[tuple[str | None, str]], list[ToolExecution]]:
-    explicit_matches = _extract_named_email_matches(recipient)
-    if explicit_matches:
-        return explicit_matches, []
-
+def _dedup_people_search_matches(
+    search_calls: Sequence[ToolExecution],
+) -> tuple[list[tuple[str | None, str]], list[ToolExecution]]:
+    """Run People search calls, returning de-duplicated (name, email) matches plus the calls."""
     tool_calls: list[ToolExecution] = []
-    unique_matches: list[tuple[str | None, str]] = []
-    seen_emails: set[str] = set()
-
-    for search_call in [_search_people_contacts(user_id, recipient), _search_other_contacts(user_id, recipient)]:
+    unique: list[tuple[str | None, str]] = []
+    seen: set[str] = set()
+    for search_call in search_calls:
         tool_calls.append(search_call)
         if search_call.exit_code != 0:
             continue
-
         for name, email in _search_result_email_matches(search_call.result_json):
-            if email in seen_emails:
+            key = _normalize_email(email)
+            if not key or key in seen:
                 continue
-            seen_emails.add(email)
-            unique_matches.append((name, email))
+            seen.add(key)
+            unique.append((name, email))
+    return unique, tool_calls
 
-    return unique_matches, tool_calls
+
+def _lookup_recipient_matches(user_id: str, recipient: str) -> tuple[list[tuple[str | None, str]], list[ToolExecution]]:
+    # The deterministic path trusts a bare email the user typed verbatim.
+    explicit_matches = _extract_named_email_matches(recipient)
+    if explicit_matches:
+        return explicit_matches, []
+    return _dedup_people_search_matches(
+        [_search_people_contacts(user_id, recipient), _search_other_contacts(user_id, recipient)]
+    )
 
 
 def _search_directory_people(user_id: str, query: str) -> ToolExecution:
@@ -3248,24 +3255,13 @@ def _grounded_recipient_matches(
     directory call just fails and we fall back to Contacts-only results.
     """
     query_clean = _clean_text(query)
-    tool_calls: list[ToolExecution] = []
-    unique: list[tuple[str | None, str]] = []
-    seen: set[str] = set()
-    for search_call in (
-        _search_people_contacts(user_id, query_clean),
-        _search_other_contacts(user_id, query_clean),
-        _search_directory_people(user_id, query_clean),
-    ):
-        tool_calls.append(search_call)
-        if search_call.exit_code != 0:
-            continue
-        for name, email in _search_result_email_matches(search_call.result_json):
-            key = _normalize_email(email)
-            if not key or key in seen:
-                continue
-            seen.add(key)
-            unique.append((name, email))
-    return unique, tool_calls
+    return _dedup_people_search_matches(
+        [
+            _search_people_contacts(user_id, query_clean),
+            _search_other_contacts(user_id, query_clean),
+            _search_directory_people(user_id, query_clean),
+        ]
+    )
 
 
 def _calendar_invite_preview(

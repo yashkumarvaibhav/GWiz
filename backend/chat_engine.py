@@ -2999,18 +2999,19 @@ def _search_result_email_matches(result_json: object | None) -> list[tuple[str |
     if not isinstance(result_json, dict):
         return []
 
+    # searchContacts/otherContacts return results[].person; searchDirectoryPeople returns people[].
+    persons: list[dict] = []
     results = result_json.get("results")
-    if not isinstance(results, list):
-        return []
+    if isinstance(results, list):
+        for result in results:
+            if isinstance(result, dict) and isinstance(result.get("person"), dict):
+                persons.append(result["person"])
+    people = result_json.get("people")
+    if isinstance(people, list):
+        persons.extend(person for person in people if isinstance(person, dict))
 
     matches: list[tuple[str | None, str]] = []
-    for result in results:
-        if not isinstance(result, dict):
-            continue
-        person = result.get("person")
-        if not isinstance(person, dict):
-            continue
-
+    for person in persons:
         display_name: str | None = None
         names = person.get("names")
         if isinstance(names, list):
@@ -3057,6 +3058,48 @@ def _lookup_recipient_matches(user_id: str, recipient: str) -> tuple[list[tuple[
             unique_matches.append((name, email))
 
     return unique_matches, tool_calls
+
+
+def _search_directory_people(user_id: str, query: str) -> ToolExecution:
+    params = {
+        "query": query,
+        "readMask": "names,emailAddresses",
+        "sources": ["DIRECTORY_SOURCE_TYPE_DOMAIN_PROFILE"],
+        "pageSize": 5,
+    }
+    return gws_exec(["people", "people", "searchDirectoryPeople", "--params", json.dumps(params)], user_id)
+
+
+def _grounded_recipient_matches(
+    user_id: str, query: str
+) -> tuple[list[tuple[str | None, str]], list[ToolExecution]]:
+    """Resolve a recipient reference against Contacts AND the org Directory.
+
+    Unlike `_lookup_recipient_matches`, this NEVER accepts a bare email on syntax
+    alone — a raw address counts only if Contacts/Directory actually returns it. The
+    agent path uses this so a model-invented address (e.g. ``anjali@iiitd.ac.in``)
+    cannot self-ground (Codex F4). If the Directory scope is unavailable the
+    directory call just fails and we fall back to Contacts-only results.
+    """
+    query_clean = _clean_text(query)
+    tool_calls: list[ToolExecution] = []
+    unique: list[tuple[str | None, str]] = []
+    seen: set[str] = set()
+    for search_call in (
+        _search_people_contacts(user_id, query_clean),
+        _search_other_contacts(user_id, query_clean),
+        _search_directory_people(user_id, query_clean),
+    ):
+        tool_calls.append(search_call)
+        if search_call.exit_code != 0:
+            continue
+        for name, email in _search_result_email_matches(search_call.result_json):
+            key = _normalize_email(email)
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            unique.append((name, email))
+    return unique, tool_calls
 
 
 def _calendar_invite_preview(

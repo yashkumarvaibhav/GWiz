@@ -2203,6 +2203,18 @@ def _validate_mutation_argv(
                 if not context.allows(email):
                     raise ValueError(_UNGROUNDED_RECIPIENT_MSG.format(email=email))
 
+    # Calendar event edits can also introduce attendees (sendUpdates=all mails them), so the
+    # generic gws_exec path must provenance-check patch/update attendees too (Codex F2/F8).
+    elif (
+        argv[:2] == ["calendar", "events"]
+        and len(argv) >= 3
+        and argv[2] in {"patch", "update"}
+        and context is not None
+    ):
+        for email in _calendar_argv_attendees(argv):
+            if not context.allows(email):
+                raise ValueError(_UNGROUNDED_RECIPIENT_MSG.format(email=email))
+
 
 def _stamp_preview_grounded_from_argv(preview: dict[str, Any], argv: list[str]) -> None:
     """Record the validated recipients of a raw Gmail/Calendar mutation as grounded, so the

@@ -852,13 +852,7 @@ def _handle_llm_turn(
     declarations = _function_declarations()
     # Recipient provenance for this turn: seed from addresses the user typed; read-only People
     # lookups add grounded addresses. Mutations to anything else fail closed in gws_exec.
-    provenance = RecipientProvenanceContext.for_turn(
-        " ".join(
-            _clean_text(str(message.get("content", "")))
-            for message in conversation_history
-            if isinstance(message, Mapping) and message.get("role") == "user"
-        )
-    )
+    provenance = _provenance_context_from_history(conversation_history)
 
     for _ in range(MAX_LLM_TOOL_STEPS):
         response = provider.generate_content(
@@ -1681,6 +1675,22 @@ def _assert_preview_recipients_grounded(preview: Mapping[str, Any]) -> None:
                 f"I won't send to \"{email}\": it wasn't verified against your Contacts or "
                 "Directory. Pick a resolved contact or enter the address explicitly."
             )
+
+
+def _provenance_context_from_history(
+    conversation_history: Sequence[Mapping[str, Any]],
+) -> RecipientProvenanceContext:
+    """Seed a turn's provenance context from addresses the user typed in the conversation.
+
+    Reads via _row_value because conversation_history items are sqlite3.Row, not Mapping.
+    """
+    return RecipientProvenanceContext.for_turn(
+        " ".join(
+            str(_row_value(message, "content") or "")
+            for message in conversation_history
+            if str(_row_value(message, "role") or "") == "user"
+        )
+    )
 
 
 def _display_name_from_email(email: str) -> str:

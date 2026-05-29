@@ -11,8 +11,7 @@ numbers) are expected. The extractor is NOT a correctness gate — R2's
 provenance validator and R4's synthesize bypass own that. R6's job is to
 catch regressions of those.
 
-PR-3 #20 enables the alert condition `ungrounded > 0 AND structured_blocks
-empty`; until then, the events accumulate as a baseline.
+This module also emits a `numeric_grounding.alert` event when ungrounded numeric tokens appear in prose and no structured blocks were rendered.
 """
 
 from __future__ import annotations

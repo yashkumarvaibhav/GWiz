@@ -311,9 +311,9 @@ def _post_message_locked(
             metadata_json=assistant_metadata_json,
         )
 
-        # R6: per-turn numeric grounding telemetry. Log-only in PR-1;
-        # alert condition lands in PR-3 #20. structured_blocks=None until
-        # PR-2 #13 wires that channel.
+        # R6: per-turn numeric grounding telemetry (never blocks chat).
+        # Emits numeric_grounding.turn_summary for every turn, and numeric_grounding.alert
+        # when ungrounded numbers appear in prose with no structured blocks rendered.
         emit_grounding_telemetry(
             session_id=session_id,
             assistant_content=turn_result.assistant_content,

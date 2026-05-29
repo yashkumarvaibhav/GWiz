@@ -283,6 +283,61 @@ def test_validate_allows_grounded_calendar_patch_attendee() -> None:
     ce._validate_mutation_argv(_calendar_patch_argv(["a@corp.com"]), ctx)  # must not raise
 
 
+def _raw(to: str) -> str:
+    msg = EmailMessage()
+    msg["To"] = to
+    msg["Subject"] = "x"
+    msg.set_content("hi")
+    return base64.urlsafe_b64encode(msg.as_bytes()).decode("ascii").rstrip("=")
+
+
+def test_validate_blocks_ungrounded_drafts_update() -> None:
+    """R2-1: a sibling mutation verb (drafts.update) must not smuggle a fabricated recipient."""
+    ctx = ce.RecipientProvenanceContext()
+    argv = [
+        "gmail", "users", "drafts", "update",
+        "--params", json.dumps({"userId": "me", "id": "d1"}),
+        "--json", json.dumps({"message": {"raw": _raw("anjali@iiitd.ac.in")}}),
+    ]
+    with pytest.raises(ValueError, match="verified"):
+        ce._validate_mutation_argv(argv, ctx)
+
+
+def test_validate_blocks_to_param_send_without_raw() -> None:
+    """R2-1: the executor accepts a {to: ...} param without a raw payload; still guard it."""
+    ctx = ce.RecipientProvenanceContext()
+    argv = [
+        "gmail", "users", "messages", "send",
+        "--params", json.dumps({"userId": "me"}),
+        "--json", json.dumps({"to": "anjali@iiitd.ac.in", "subject": "x", "body": "hi"}),
+    ]
+    with pytest.raises(ValueError, match="verified"):
+        ce._validate_mutation_argv(argv, ctx)
+
+
+def test_validate_rejects_duplicate_json_body() -> None:
+    """R2-2: a second --json overrides the first in the executor; reject duplicates."""
+    ctx = ce.RecipientProvenanceContext(allowed={"ok@corp.com"})
+    argv = [
+        "gmail", "users", "messages", "send",
+        "--json", json.dumps({"raw": _raw("ok@corp.com")}),
+        "--json", json.dumps({"raw": _raw("evil@attacker.com")}),
+    ]
+    with pytest.raises(ValueError, match="repeated"):
+        ce._validate_mutation_argv(argv, ctx)
+
+
+def test_validate_blocks_ungrounded_calendar_update_attendee() -> None:
+    ctx = ce.RecipientProvenanceContext()
+    argv = [
+        "calendar", "events", "update",
+        "--params", json.dumps({"calendarId": "primary", "eventId": "e1"}),
+        "--json", json.dumps({"attendees": [{"email": "anjali@iiitd.ac.in"}]}),
+    ]
+    with pytest.raises(ValueError, match="verified"):
+        ce._validate_mutation_argv(argv, ctx)
+
+
 def test_read_thread_harvest_grounds_only_from_header(monkeypatch: pytest.MonkeyPatch) -> None:
     """F3: read_thread grounds the From sender, never snippet/body or To addresses."""
     monkeypatch.setattr(

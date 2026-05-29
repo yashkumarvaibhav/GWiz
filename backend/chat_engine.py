@@ -1570,6 +1570,97 @@ def _extract_named_email_matches(value: str) -> list[tuple[str | None, str]]:
     return matches
 
 
+# --- Recipient provenance (anti-fabrication guard) -------------------------------
+#
+# A recipient address may only be armed for a Gmail/Calendar mutation if its
+# provenance is one of:
+#   * user_supplied     — the user typed/edited the literal address;
+#   * grounded          — it came from Contacts / Directory resolution;
+#   * workspace_derived — it is bound to a Workspace object the user selected this
+#                         turn (e.g. a thread's From header, an existing event's
+#                         attendees).
+# The model cannot self-authorise a recipient by asserting it in a tool argument.
+# See docs/planning/RECIPIENT_HALLUCINATION_MITIGATION_PLAN.md.
+
+RECIPIENT_PREVIEW_KINDS = {"gmail.send", "gmail.draft", "calendar.event_invite"}
+
+_EMAIL_RE = re.compile(r"[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+")
+
+
+def _normalize_email(value: object) -> str:
+    return _clean_text(str(value or "")).strip("<>\"' .,;:").lower()
+
+
+def _emails_in_text(text: str) -> set[str]:
+    """Literal email addresses present in free text (treated as user_supplied)."""
+    if not text:
+        return set()
+    return {_normalize_email(match.group(0)) for match in _EMAIL_RE.finditer(text)} - {""}
+
+
+@dataclass
+class RecipientProvenanceContext:
+    """Tracks which recipient addresses are allowed to be armed for this turn.
+
+    Seeded from literal addresses in the user's message (user_supplied); read-only
+    tool results add grounded / workspace_derived addresses as they are surfaced.
+    """
+
+    allowed: set[str] = field(default_factory=set)
+
+    @classmethod
+    def for_turn(cls, user_message: str) -> "RecipientProvenanceContext":
+        return cls(allowed=_emails_in_text(user_message))
+
+    def add(self, emails: object) -> None:
+        if isinstance(emails, str):
+            emails = [emails]
+        for email in emails or []:
+            normalized = _normalize_email(email)
+            if normalized:
+                self.allowed.add(normalized)
+
+    def allows(self, email: str) -> bool:
+        return _normalize_email(email) in self.allowed
+
+    def partition(self, emails: Sequence[str]) -> tuple[list[str], list[str]]:
+        """Split `emails` into (allowed, rejected), preserving order and surface form."""
+        allowed: list[str] = []
+        rejected: list[str] = []
+        for email in emails:
+            (allowed if self.allows(email) else rejected).append(email)
+        return allowed, rejected
+
+
+def _preview_recipient_emails(preview: Mapping[str, Any]) -> list[str]:
+    to = preview.get("to") or []
+    if not isinstance(to, list):
+        return []
+    return [item for item in to if isinstance(item, str) and item.strip()]
+
+
+def _assert_preview_recipients_grounded(preview: Mapping[str, Any]) -> None:
+    """Fail closed unless every recipient in a Gmail/Calendar preview was recorded
+    as grounded provenance. Enforced at both prepare time and approve time, since
+    approval rebuilds argv from the persisted preview."""
+    kind = str(preview.get("kind", ""))
+    if kind not in RECIPIENT_PREVIEW_KINDS:
+        return
+    grounded = preview.get("grounded_recipients")
+    if not isinstance(grounded, list):
+        raise ValueError(
+            "I can't arm this action: its recipients were never verified against your "
+            "Contacts or Directory. Pick a resolved contact or enter the address explicitly."
+        )
+    grounded_set = {_normalize_email(item) for item in grounded if isinstance(item, str)}
+    for email in _preview_recipient_emails(preview):
+        if _normalize_email(email) not in grounded_set:
+            raise ValueError(
+                f"I won't send to \"{email}\": it wasn't verified against your Contacts or "
+                "Directory. Pick a resolved contact or enter the address explicitly."
+            )
+
+
 def _display_name_from_email(email: str) -> str:
     local_part = _clean_text(email).split("@", 1)[0]
     normalized = re.sub(r"[._-]+", " ", local_part).strip()

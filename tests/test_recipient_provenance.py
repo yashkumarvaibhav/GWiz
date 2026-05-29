@@ -146,6 +146,52 @@ def test_resolve_attendee_grounds_then_send_is_armed(monkeypatch: pytest.MonkeyP
     assert armed["confirmation"]["argv"]
 
 
+def test_resolve_attendee_multiple_matches_do_not_arm_send(monkeypatch: pytest.MonkeyPatch) -> None:
+    """M2: ambiguous candidates require a user choice before any one candidate is armed."""
+    monkeypatch.setattr(
+        ce,
+        "_grounded_recipient_matches",
+        lambda user_id, query: (
+            [("Anjali Rao", "anjali.rao@example.com"), ("Anjali Mehta", "anjali.mehta@example.com")],
+            [],
+        ),
+    )
+    ctx = ce.RecipientProvenanceContext()
+    out = ce._agent_tool_resolve_attendee("u", query="anjali", context=ctx)
+    assert out["match_count"] == 2
+    assert not ctx.allows("anjali.rao@example.com")
+
+    proposed = ce._agent_tool_propose_send_email(
+        user_id="u", to=["anjali.rao@example.com"], subject="x", body="hi", context=ctx
+    )
+    assert proposed["confirmation"]["argv"] == []
+    assert proposed["confirmation"]["preview"]["to"] == []
+
+
+def test_resolve_attendee_multiple_matches_do_not_arm_event(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        ce,
+        "_grounded_recipient_matches",
+        lambda user_id, query: (
+            [("Anjali Rao", "anjali.rao@example.com"), ("Anjali Mehta", "anjali.mehta@example.com")],
+            [],
+        ),
+    )
+    ctx = ce.RecipientProvenanceContext()
+    ce._agent_tool_resolve_attendee("u", query="anjali", context=ctx)
+
+    proposed = ce._agent_tool_propose_event(
+        user_id="u",
+        title="Sync",
+        attendee_emails=["anjali.rao@example.com"],
+        start_iso="2026-06-01T10:00:00+05:30",
+        end_iso="2026-06-01T10:30:00+05:30",
+        context=ctx,
+    )
+    assert proposed["confirmation"]["argv"] == []
+    assert proposed["confirmation"]["preview"]["to"] == []
+
+
 def test_resolve_attendee_does_not_ground_bare_model_email(monkeypatch: pytest.MonkeyPatch) -> None:
     """Codex F4: a raw model-supplied email is not grounded on syntax alone."""
     monkeypatch.setattr(ce, "_grounded_recipient_matches", lambda user_id, query: ([], []))

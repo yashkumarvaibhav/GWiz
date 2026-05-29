@@ -4572,7 +4572,8 @@ def _agent_tool_resolve_attendee(
     # Grounded-only: a bare email is NOT trusted on syntax alone (Codex F4); it must
     # be returned by Contacts/Directory, or have been typed by the user this turn.
     matches, _ = _grounded_recipient_matches(user_id, query_clean)
-    context.add(email for _, email in matches)
+    if len(matches) == 1:
+        context.add(email for _, email in matches)
     if not matches:
         for email in _emails_in_text(query_clean):
             if context.allows(email):  # the user themselves typed this address

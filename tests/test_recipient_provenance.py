@@ -52,6 +52,16 @@ def _gmail_send_argv(*, to=None, cc=None, bcc=None, subject="Hi", body="Hello") 
     ]
 
 
+def _people_tool(payload: dict) -> ce.ToolExecution:
+    return ce.ToolExecution(
+        tool="gws_exec",
+        argv=[],
+        result_json=payload,
+        exit_code=0,
+        duration_ms=0,
+    )
+
+
 # --- RecipientProvenanceContext --------------------------------------------------
 
 def test_context_seeds_user_typed_emails() -> None:
@@ -199,6 +209,41 @@ def test_resolve_attendee_does_not_ground_bare_model_email(monkeypatch: pytest.M
     out = ce._agent_tool_resolve_attendee("u", query="anjali@iiitd.ac.in", context=ctx)
     assert out["match_count"] == 0
     assert not ctx.allows("anjali@iiitd.ac.in")
+
+
+def test_grounded_lookup_combines_contacts_and_directory(monkeypatch: pytest.MonkeyPatch) -> None:
+    """M4: personal Contacts must not hide org Directory ambiguity."""
+    monkeypatch.setattr(
+        ce,
+        "_search_people_contacts",
+        lambda user_id, query: _people_tool({
+            "results": [{
+                "person": {
+                    "names": [{"displayName": "Anjali Contact"}],
+                    "emailAddresses": [{"value": "anjali.contact@example.com"}],
+                }
+            }]
+        }),
+    )
+    monkeypatch.setattr(ce, "_search_other_contacts", lambda user_id, query: _people_tool({"results": []}))
+    monkeypatch.setattr(
+        ce,
+        "_search_directory_people",
+        lambda user_id, query: _people_tool({
+            "people": [{
+                "names": [{"displayName": "Anjali Directory"}],
+                "emailAddresses": [{"value": "anjali.directory@example.com"}],
+            }]
+        }),
+    )
+
+    matches, tool_calls = ce._lookup_recipient_matches("u", "anjali")
+
+    assert [email for _, email in matches] == [
+        "anjali.contact@example.com",
+        "anjali.directory@example.com",
+    ]
+    assert len(tool_calls) == 3
 
 
 # --- workspace_derived scoping (Codex C5) ---------------------------------------

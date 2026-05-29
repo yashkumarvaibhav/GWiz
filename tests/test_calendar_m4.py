@@ -567,6 +567,11 @@ def test_calendar_agent_adds_attendee_to_event(monkeypatch: pytest.MonkeyPatch) 
         "_lookup_recipient_matches",
         lambda user_id, query: ([("Priya", "priya@example.com")], []),
     )
+    monkeypatch.setattr(
+        ce,
+        "_grounded_recipient_matches",
+        lambda user_id, query: ([("Priya", "priya@example.com")], []),
+    )
 
     provider = _ScriptedProvider([
         [("find_event", {"query": "standup"})],

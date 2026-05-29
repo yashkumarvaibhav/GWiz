@@ -49,6 +49,7 @@ Thumbs.db
 .cache/
 
 # Internal planning docs — keep out of GitHub
+docs/planning/
 MERGE_PLAN.md
 MERGE_RECON.md
 PHASE_*_PLAN.md

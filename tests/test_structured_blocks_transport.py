@@ -112,8 +112,13 @@ def test_present_table_end_to_end_block_on_metadata(monkeypatch):
                     ],
                     "rows": [
                         {"cells": {
-                            "title": {"value": "PA01", "source": {"tool_call_id": "tc-compose-1", "json_path": "$.coursework[0].title"}},
-                            "grade": {"value": 30, "source": {"tool_call_id": "tc-compose-1", "json_path": "$.coursework[0].mySubmission.assignedGrade"}},
+                            # Cite the compose call's function_call.id ("fc-compose").
+                            # The gws_compose stub deliberately returns a DIFFERENT
+                            # ToolExecution.id ("server-uuid-xyz"); this passes ONLY
+                            # because the loop reconciles ToolExecution.id with the
+                            # model's function_call.id (review round 8).
+                            "title": {"value": "PA01", "source": {"tool_call_id": "fc-compose", "json_path": "$.coursework[0].title"}},
+                            "grade": {"value": 30, "source": {"tool_call_id": "fc-compose", "json_path": "$.coursework[0].mySubmission.assignedGrade"}},
                         }},
                     ],
                 },
@@ -136,13 +141,15 @@ def test_present_table_end_to_end_block_on_metadata(monkeypatch):
     }
 
     def _fake_gws_compose(argv, user_id):
+        # Returns a DIFFERENT id than the model's function_call.id to prove
+        # the loop's id reconciliation is what makes the citation resolve.
         return ToolExecution(
             tool="gws_compose",
             argv=argv,
             result_json=grade_payload,
             exit_code=0,
             duration_ms=1,
-            id="tc-compose-1",
+            id="server-uuid-xyz",
         )
 
     monkeypatch.setattr(ce, "gws_compose", _fake_gws_compose)
@@ -159,7 +166,8 @@ def test_present_table_end_to_end_block_on_metadata(monkeypatch):
     block = blocks[0]
     assert block["title"] == "GRS marks"
     assert block["rows"][0]["cells"]["grade"]["value"] == 30
-    assert block["source_tool_call_ids"] == ["tc-compose-1"]
+    # The provenance id is the reconciled function_call.id, not the stub's.
+    assert block["source_tool_call_ids"] == ["fc-compose"]
 
 
 def test_present_table_validation_failure_is_not_in_structured_blocks(monkeypatch):
@@ -186,7 +194,7 @@ def test_present_table_validation_failure_is_not_in_structured_blocks(monkeypatc
             args={
                 "title": "Wrong",
                 "columns": [{"key": "g", "label": "G"}],
-                "rows": [{"cells": {"g": {"value": 25, "source": {"tool_call_id": "tc-compose-1", "json_path": "$.coursework[0].mySubmission.assignedGrade"}}}}],
+                "rows": [{"cells": {"g": {"value": 25, "source": {"tool_call_id": "fc-compose", "json_path": "$.coursework[0].mySubmission.assignedGrade"}}}}],
             },
         )],
     )
@@ -199,7 +207,7 @@ def test_present_table_validation_failure_is_not_in_structured_blocks(monkeypatc
             args={
                 "title": "Correct",
                 "columns": [{"key": "g", "label": "G"}],
-                "rows": [{"cells": {"g": {"value": 30, "source": {"tool_call_id": "tc-compose-1", "json_path": "$.coursework[0].mySubmission.assignedGrade"}}}}],
+                "rows": [{"cells": {"g": {"value": 30, "source": {"tool_call_id": "fc-compose", "json_path": "$.coursework[0].mySubmission.assignedGrade"}}}}],
             },
         )],
     )

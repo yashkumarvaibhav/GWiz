@@ -266,6 +266,25 @@ def test_tool_payload_for_model_passes_small_payloads_through():
     assert "truncated" not in str(payload["result"])  # not a truncation shape
 
 
+def test_tool_payload_for_model_surfaces_tool_call_id():
+    """Review round 8: the payload sent back to the model MUST include the
+    tool_call_id so present_table cells can cite a resolvable source.
+    Without it, the model only knows its own function_call.id and the
+    validator (keyed on ToolExecution.id) would reject every citation."""
+    from backend.chat_engine import _tool_payload_for_model
+
+    call = ToolExecution(
+        tool="gws_compose",
+        argv=["classroom", "grade_summary", "--course", "c1"],
+        result_json={"coursework": []},
+        exit_code=0,
+        duration_ms=1,
+        id="the-id-to-cite",
+    )
+    payload = _tool_payload_for_model(call)
+    assert payload["tool_call_id"] == "the-id-to-cite"
+
+
 def test_tool_payload_for_model_truncates_without_preview():
     """Above the threshold, the payload returned to the model carries
     `truncated: True` and an `instruction` to re-query but NO `preview`.

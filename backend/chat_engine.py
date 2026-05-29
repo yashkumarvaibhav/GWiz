@@ -673,10 +673,14 @@ def _function_declarations() -> list[dict[str, Any]]:
                 "tool-sourced data (grades, agendas, mailbox listings, etc.). "
                 "For each cell: set `value` to the scalar you want to show, and "
                 "`source` to {tool_call_id, json_path} pointing at the exact "
-                "field in the cited ToolExecution's result. If a value is not "
-                "present in any tool result, set value='unknown' and source=null. "
-                "JSONPath subset: `$`, `.field`, `[index]`. No wildcards, no "
-                "recursive descent. The backend validates every cell — a "
+                "field in the cited ToolExecution's result. The `tool_call_id` "
+                "is the `tool_call_id` field shown in that tool's result "
+                "payload (equivalently, the id of the gws_exec/gws_compose call "
+                "you made). If a value is not present in any tool result, set "
+                "value='unknown' and source=null. JSONPath subset: `$`, "
+                "`.field`, `[index]`. No wildcards, no recursive descent. Title, "
+                "notes, and column labels MUST NOT contain numbers that aren't "
+                "validated cell values. The backend validates every cell — a "
                 "fabricated or mismatched cell is rejected."
             ),
             "parameters": {
@@ -915,6 +919,15 @@ def _tool_payload_for_model(tool_call: ToolExecution) -> dict[str, Any]:
             }
 
     payload: dict[str, Any] = {
+        # Review round 8 (High): surface the tool_call_id the model must
+        # cite in present_table cells. Without this the model can only
+        # know its own function_call.id, which historically did NOT equal
+        # the server-side ToolExecution.id the validator keys on — so
+        # every present_table cell citation was rejected and grounded
+        # tables could never render. We now reconcile ToolExecution.id
+        # with function_call.id in the loop AND echo it here so the model
+        # has an explicit, unambiguous handle to cite.
+        "tool_call_id": tool_call.id,
         "tool": tool_call.tool,
         "argv": tool_call.argv,
         "exit_code": tool_call.exit_code,
@@ -1469,6 +1482,18 @@ def _handle_llm_turn(
         present_table_refusal_triggered = False
         for function_call in response.function_calls:
             execution = _dispatch_tool(function_call, user_id, tool_calls_so_far=tool_calls)
+            # Review round 8 (High): align the ToolExecution id with the id
+            # the model knows for this call (function_call.id). present_table
+            # cells cite source.tool_call_id; the only id the model can know
+            # for a prior gws_exec/gws_compose call is its own
+            # function_call.id. Keying the validator on the same value (and
+            # persisting it) is what makes grounded-table rendering possible
+            # at all. Falls back to the auto-generated uuid when the provider
+            # didn't populate function_call.id; the uuid is still surfaced to
+            # the model via _tool_payload_for_model's tool_call_id field.
+            fc_id = getattr(function_call, "id", None)
+            if fc_id:
+                execution.id = str(fc_id)
             tool_calls.append(execution)
             if _tool_requests_confirmation(execution):
                 confirmation_request = execution.result_json.get("confirmation") if isinstance(execution.result_json, dict) else None

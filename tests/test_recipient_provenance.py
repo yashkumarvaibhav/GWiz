@@ -349,8 +349,8 @@ def test_validate_blocks_ungrounded_calendar_update_attendee() -> None:
         ce._validate_mutation_argv(argv, ctx)
 
 
-def test_read_thread_harvest_grounds_only_from_header(monkeypatch: pytest.MonkeyPatch) -> None:
-    """F3: read_thread grounds the From sender, never snippet/body or To addresses."""
+def test_read_thread_does_not_ground_new_recipient_provenance(monkeypatch: pytest.MonkeyPatch) -> None:
+    """C5: read_thread cannot authorize a new email/invite recipient."""
     monkeypatch.setattr(
         ce, "_agent_tool_read_thread",
         lambda user_id, *, thread_id: {
@@ -364,6 +364,6 @@ def test_read_thread_harvest_grounds_only_from_header(monkeypatch: pytest.Monkey
     ctx = ce.RecipientProvenanceContext()
     fc = ce.LLMFunctionCallRequest(id="c1", name="read_thread", args={"thread_id": "t1"})
     ce._dispatch_calendar_agent_tool(fc, "u", ctx)
-    assert ctx.allows("sender@corp.com")        # From header → grounded
+    assert not ctx.allows("sender@corp.com")    # reply flow grounds this object-bound sender itself
     assert not ctx.allows("evil@attacker.com")  # snippet/body → NOT grounded
     assert not ctx.allows("me@example.com")     # To header → not harvested (From-only)

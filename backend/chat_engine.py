@@ -5399,13 +5399,6 @@ def _dispatch_calendar_agent_tool(
             )
         elif tool_name == "read_thread":
             result = _agent_tool_read_thread(user_id, thread_id=str(raw_args.get("thread_id", "")))
-            # The user selected this specific thread → its senders are object-bound
-            # (workspace_derived). Harvest ONLY the From header of each message — never the
-            # snippet/body, which can carry attacker-controlled addresses (Codex C5).
-            if isinstance(result, dict):
-                for _msg in result.get("messages") or []:
-                    if isinstance(_msg, Mapping):
-                        context.add(_emails_in_text(str(_msg.get("from") or "")))
         elif tool_name == "propose_reply":
             result = _agent_tool_propose_reply(
                 user_id,

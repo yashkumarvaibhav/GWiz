@@ -405,6 +405,34 @@ def test_validate_blocks_ungrounded_drafts_update() -> None:
         ce._validate_mutation_argv(argv, ctx)
 
 
+def test_generic_confirmation_approval_revalidates_recipients() -> None:
+    """Approve-time guard rejects stale generic confirmations with no persisted provenance."""
+    argv = [
+        "gmail", "users", "drafts", "update",
+        "--params", json.dumps({"userId": "me", "id": "d1"}),
+        "--json", json.dumps({"message": {"raw": _raw("anjali@iiitd.ac.in")}}),
+    ]
+    preview = {"kind": "generic.command", "summary": "Review this command.", "argv": argv}
+
+    with pytest.raises(ValueError, match="verified"):
+        ce.validate_confirmation_argv_recipients(argv, preview)
+
+
+def test_generic_confirmation_persists_grounded_recipients_for_approval() -> None:
+    argv = [
+        "gmail", "users", "drafts", "update",
+        "--params", json.dumps({"userId": "me", "id": "d1"}),
+        "--json", json.dumps({"message": {"raw": _raw("grounded@example.com")}}),
+    ]
+    ctx = ce.RecipientProvenanceContext(allowed={"grounded@example.com"})
+    result = ce.gws_exec(argv, "u", ctx)
+
+    conf = result.result_json["confirmation"]
+    assert conf["preview"]["kind"] == "generic.command"
+    assert conf["preview"]["grounded_recipients"] == ["grounded@example.com"]
+    ce.validate_confirmation_argv_recipients(argv, conf["preview"])
+
+
 def test_validate_blocks_to_param_send_without_raw() -> None:
     """R2-1: the executor accepts a {to: ...} param without a raw payload; still guard it."""
     ctx = ce.RecipientProvenanceContext()

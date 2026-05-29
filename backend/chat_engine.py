@@ -2173,6 +2173,18 @@ def _calendar_argv_attendees(argv: list[str]) -> list[str]:
     ]
 
 
+def _argv_recipient_emails(argv: list[str]) -> list[str]:
+    service = argv[0] if argv else ""
+    if service == "gmail":
+        recipients = _gmail_recipients_from_body(_merged_request_body(argv))
+        if recipients is None:
+            return []
+        return [*recipients["to"], *recipients["cc"], *recipients["bcc"]]
+    if service == "calendar":
+        return _calendar_argv_attendees(argv)
+    return []
+
+
 def _addr_text(value: object) -> str:
     if isinstance(value, list):
         return ", ".join(str(v) for v in value)
@@ -2315,6 +2327,21 @@ def _stamp_preview_grounded_from_argv(preview: dict[str, Any], argv: list[str]) 
             preview["grounded_recipients"] = list(headers["to"])
     elif kind == "calendar.event_invite":
         preview["grounded_recipients"] = _calendar_argv_attendees(argv)
+    else:
+        recipients = _argv_recipient_emails(argv)
+        if recipients:
+            preview["grounded_recipients"] = recipients
+
+
+def validate_confirmation_argv_recipients(argv: list[str], preview: Mapping[str, Any]) -> None:
+    """Re-run recipient validation at approval time using persisted provenance."""
+    if _argv_risk_class(argv) == "read_only":
+        return
+    context = RecipientProvenanceContext()
+    grounded = preview.get("grounded_recipients")
+    if isinstance(grounded, list):
+        context.add(grounded)
+    _validate_mutation_argv(argv, context)
 
 
 def _harvest_provenance_from_read(

@@ -5,7 +5,13 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from backend.chat_engine import build_confirmation_argv, confirmation_cancel_message, confirmation_resolution_message, execute_confirmed_mutation
+from backend.chat_engine import (
+    build_confirmation_argv,
+    confirmation_cancel_message,
+    confirmation_resolution_message,
+    execute_confirmed_mutation,
+    validate_confirmation_argv_recipients,
+)
 from backend.persistence.db import append_message, claim_pending_confirmation, create_execution, create_tool_call, get_chat_session, get_confirmation, update_confirmation
 
 
@@ -337,6 +343,10 @@ def approve_confirmation(
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     else:
         argv = json.loads(str(confirmation_row["argv_json"]))
+        try:
+            validate_confirmation_argv_recipients(argv, preview)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     execution = execute_confirmed_mutation(argv, current_user.id)
     create_execution(

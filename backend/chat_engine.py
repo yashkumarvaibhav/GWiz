@@ -5365,7 +5365,7 @@ def _build_calendar_agent_system_instruction(user_email: str, granted_scopes: Se
         "result: list the busy blocks in plain English (e.g. 'busy 11:00 AM–11:45 AM') and recommend the longest "
         "free window as the suggested slot.\n"
         "4. CONTINUATIONS. If the user's previous turn asked you to pick between resolve_attendee candidates and "
-        "the current turn is just a name or email (e.g. 'vaibhav tripathi', 'vaibhav25006@iiitd.ac.in'), DO NOT "
+        "the current turn is just a name or email (e.g. 'jordan lee', 'jordan.lee@example.com'), DO NOT "
         "re-search Contacts. Use the prior resolve_attendee tool result from the conversation to pick the matching "
         "candidate's email, then continue the originally requested action with the same time window or email body "
         "the user originally asked for.\n"

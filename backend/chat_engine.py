@@ -3326,13 +3326,15 @@ def _grounded_recipient_matches(
     directory call just fails and we fall back to Contacts-only results.
     """
     query_clean = _clean_text(query)
-    return _dedup_people_search_matches(
-        [
-            _search_people_contacts(user_id, query_clean),
-            _search_other_contacts(user_id, query_clean),
-            _search_directory_people(user_id, query_clean),
-        ]
+    matches, tool_calls = _dedup_people_search_matches(
+        [_search_people_contacts(user_id, query_clean), _search_other_contacts(user_id, query_clean)]
     )
+    if matches:
+        return matches, tool_calls
+    # Only reach out to the org Directory when personal Contacts had nothing — saves a
+    # network round-trip on the common case where the recipient is already a contact.
+    dir_matches, dir_calls = _dedup_people_search_matches([_search_directory_people(user_id, query_clean)])
+    return dir_matches, tool_calls + dir_calls
 
 
 def _calendar_invite_preview(

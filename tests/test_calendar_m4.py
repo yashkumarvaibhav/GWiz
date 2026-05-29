@@ -202,6 +202,7 @@ def test_calendar_invite_argv_uses_ist_time_zone(monkeypatch: pytest.MonkeyPatch
         start=start_at.isoformat(),
         end=end_at.isoformat(),
         when_label=ce._format_calendar_event_window(start_at.isoformat(), end_at.isoformat(), False),
+        grounded=[email],
     )
 
     monkeypatch.setattr(
@@ -292,6 +293,7 @@ def test_calendar_invite_approval_rechecks_manually_entered_email(monkeypatch: p
         start=ce._rfc3339(start_at),
         end=ce._rfc3339(end_at),
         when_label=ce._format_calendar_event_window(ce._rfc3339(start_at), ce._rfc3339(end_at), False),
+        grounded=[email],  # a manually entered/edited recipient is user_supplied provenance
     )
 
     monkeypatch.setattr(
@@ -463,6 +465,7 @@ class _ScriptedProvider:
 def test_calendar_agent_resolves_and_proposes_event(monkeypatch: pytest.MonkeyPatch) -> None:
     email = "vaibhav25006@iiitd.ac.in"
     monkeypatch.setattr(ce, "_lookup_recipient_matches", lambda user_id, query: ([("Vaibhav Tripathi", email)], []))
+    monkeypatch.setattr(ce, "_grounded_recipient_matches", lambda user_id, query: ([("Vaibhav Tripathi", email)], []))
     monkeypatch.setattr(
         ce,
         "_calendar_freebusy_query",
@@ -601,6 +604,7 @@ def test_calendar_agent_attaches_attendee_chips_on_multi_match(monkeypatch: pyte
         ("Vaibhav Tripathi", "vaibhav25006@iiitd.ac.in"),
     ]
     monkeypatch.setattr(ce, "_lookup_recipient_matches", lambda user_id, query: (candidates, []))
+    monkeypatch.setattr(ce, "_grounded_recipient_matches", lambda user_id, query: (candidates, []))
 
     provider = _ScriptedProvider([
         [("resolve_attendee", {"query": "vaibhav"})],
@@ -667,6 +671,7 @@ def test_calendar_agent_skips_non_workspace_messages() -> None:
 def test_calendar_agent_routes_mail_intent_to_propose_send_email(monkeypatch: pytest.MonkeyPatch) -> None:
     email = "vaibhav25006@iiitd.ac.in"
     monkeypatch.setattr(ce, "_lookup_recipient_matches", lambda user_id, query: ([("Vaibhav Tripathi", email)], []))
+    monkeypatch.setattr(ce, "_grounded_recipient_matches", lambda user_id, query: ([("Vaibhav Tripathi", email)], []))
     monkeypatch.setattr(
         ce,
         "_gmail_send_as_for_user",

@@ -239,6 +239,17 @@ def test_provenance_seed_is_row_safe() -> None:
     assert ctx.allows("alice@example.com")
 
 
+def test_provenance_seed_ignores_unrelated_prior_user_addresses() -> None:
+    """User-supplied provenance is latest-turn only, not a history trawl."""
+    history = [
+        _row("user", "look up old@example.com in my mail"),
+        _row("assistant", "I found a thread."),
+        _row("user", "email anjali saying hello"),
+    ]
+    ctx = ce._provenance_context_from_history(history)
+    assert not ctx.allows("old@example.com")
+
+
 def test_propose_event_update_rejects_fabricated_attendee(monkeypatch: pytest.MonkeyPatch) -> None:
     """F1: a model-invented attendee must not be added to an existing event."""
     monkeypatch.setattr(

@@ -1680,16 +1680,23 @@ def _assert_preview_recipients_grounded(preview: Mapping[str, Any]) -> None:
 def _provenance_context_from_history(
     conversation_history: Sequence[Mapping[str, Any]],
 ) -> RecipientProvenanceContext:
-    """Seed a turn's provenance context from addresses the user typed in the conversation.
+    """Seed a turn's provenance context from addresses in the latest user turn.
 
     Reads via _row_value because conversation_history items are sqlite3.Row, not Mapping.
     """
+    latest_user_message = ""
+    for message in reversed(conversation_history):
+        if str(_row_value(message, "role") or "") == "user":
+            latest_user_message = str(_row_value(message, "content") or "")
+            break
+
+    return RecipientProvenanceContext.for_turn(latest_user_message)
+
+
+def _provenance_context_from_user_message(user_message: str) -> RecipientProvenanceContext:
+    """Seed provenance from the current user message only."""
     return RecipientProvenanceContext.for_turn(
-        " ".join(
-            str(_row_value(message, "content") or "")
-            for message in conversation_history
-            if str(_row_value(message, "role") or "") == "user"
-        )
+        user_message
     )
 
 
@@ -5522,14 +5529,9 @@ def handle_calendar_agent_turn(
     system_instruction = _build_calendar_agent_system_instruction(user_email, granted_scopes)
     declarations = _calendar_agent_function_declarations()
     tool_executions: list[ToolExecution] = []
-    # Recipient provenance for this turn: seed with addresses the user typed (here or in
-    # a recent turn, for continuations); resolve_attendee/read_thread add grounded and
-    # workspace_derived addresses as they surface. Only these may be armed.
-    provenance = RecipientProvenanceContext.for_turn(
-        " ".join(
-            [user_message, *_recent_user_messages(conversation_history, current_user_message=user_message)]
-        )
-    )
+    # Recipient provenance for this turn: seed only with addresses the user typed
+    # in the current message; resolver tools add grounded addresses as they surface.
+    provenance = _provenance_context_from_user_message(user_message)
 
     for _ in range(MAX_LLM_TOOL_STEPS):
         try:

@@ -112,13 +112,15 @@ def test_present_table_end_to_end_block_on_metadata(monkeypatch):
                     ],
                     "rows": [
                         {"cells": {
-                            # Cite the compose call's function_call.id ("fc-compose").
-                            # The gws_compose stub deliberately returns a DIFFERENT
-                            # ToolExecution.id ("server-uuid-xyz"); this passes ONLY
-                            # because the loop reconciles ToolExecution.id with the
-                            # model's function_call.id (review round 8).
-                            "title": {"value": "PA01", "source": {"tool_call_id": "fc-compose", "json_path": "$.coursework[0].title"}},
-                            "grade": {"value": 30, "source": {"tool_call_id": "fc-compose", "json_path": "$.coursework[0].mySubmission.assignedGrade"}},
+                            # The model cites the source ToolExecution's id —
+                            # which it learns from the `tool_call_id` field
+                            # surfaced in that tool's result payload (review
+                            # round 9, surfacing). The gws_compose stub returns
+                            # id="server-uuid-xyz"; the model copies it. The
+                            # model's own function_call.id ("fc-compose") is
+                            # NOT what gets cited.
+                            "title": {"value": "PA01", "source": {"tool_call_id": "server-uuid-xyz", "json_path": "$.coursework[0].title"}},
+                            "grade": {"value": 30, "source": {"tool_call_id": "server-uuid-xyz", "json_path": "$.coursework[0].mySubmission.assignedGrade"}},
                         }},
                     ],
                 },
@@ -141,8 +143,10 @@ def test_present_table_end_to_end_block_on_metadata(monkeypatch):
     }
 
     def _fake_gws_compose(argv, user_id):
-        # Returns a DIFFERENT id than the model's function_call.id to prove
-        # the loop's id reconciliation is what makes the citation resolve.
+        # The model cites this server-generated id (it learns it from the
+        # surfaced tool_call_id field), NOT its own function_call.id
+        # ("fc-compose"). This proves the validator keys on ToolExecution.id
+        # and the model can cite it via surfacing.
         return ToolExecution(
             tool="gws_compose",
             argv=argv,
@@ -166,8 +170,9 @@ def test_present_table_end_to_end_block_on_metadata(monkeypatch):
     block = blocks[0]
     assert block["title"] == "GRS marks"
     assert block["rows"][0]["cells"]["grade"]["value"] == 30
-    # The provenance id is the reconciled function_call.id, not the stub's.
-    assert block["source_tool_call_ids"] == ["fc-compose"]
+    # Provenance id == the source ToolExecution's id (which the model cited
+    # from the surfaced tool_call_id), not the model's function_call.id.
+    assert block["source_tool_call_ids"] == ["server-uuid-xyz"]
 
 
 def test_present_table_validation_failure_is_not_in_structured_blocks(monkeypatch):
@@ -194,7 +199,7 @@ def test_present_table_validation_failure_is_not_in_structured_blocks(monkeypatc
             args={
                 "title": "Wrong",
                 "columns": [{"key": "g", "label": "G"}],
-                "rows": [{"cells": {"g": {"value": 25, "source": {"tool_call_id": "fc-compose", "json_path": "$.coursework[0].mySubmission.assignedGrade"}}}}],
+                "rows": [{"cells": {"g": {"value": 25, "source": {"tool_call_id": "tc-compose-1", "json_path": "$.coursework[0].mySubmission.assignedGrade"}}}}],
             },
         )],
     )
@@ -207,7 +212,7 @@ def test_present_table_validation_failure_is_not_in_structured_blocks(monkeypatc
             args={
                 "title": "Correct",
                 "columns": [{"key": "g", "label": "G"}],
-                "rows": [{"cells": {"g": {"value": 30, "source": {"tool_call_id": "fc-compose", "json_path": "$.coursework[0].mySubmission.assignedGrade"}}}}],
+                "rows": [{"cells": {"g": {"value": 30, "source": {"tool_call_id": "tc-compose-1", "json_path": "$.coursework[0].mySubmission.assignedGrade"}}}}],
             },
         )],
     )
@@ -239,6 +244,41 @@ def test_present_table_validation_failure_is_not_in_structured_blocks(monkeypatc
     assert len(blocks) == 1
     assert blocks[0]["title"] == "Correct"
     assert blocks[0]["rows"][0]["cells"]["g"]["value"] == 30
+
+
+def test_duplicate_function_call_ids_yield_distinct_tool_execution_ids(monkeypatch):
+    """Review round 9 (High): Gemini leaves function_call.id None, so the
+    provider assigns 'call-{index}' that RESETS per response — two tool
+    rounds both get 'call-1'. ToolExecution ids must still be DISTINCT so
+    persistence (tool_calls PK = id) does not collide. The fix keeps the
+    unique server-generated ToolExecution.id (no reconciliation to the
+    non-unique function_call.id)."""
+    import backend.chat_engine as ce
+
+    # Round 1 and round 2 each issue a gws_exec with the SAME function_call
+    # id "call-1" (mimicking Gemini's per-response reset), then final text.
+    r1 = LLMResponse(text="", function_calls=[LLMFunctionCallRequest(
+        id="call-1", name="gws_exec", args={"argv": ["classroom", "courses", "list"]})])
+    r2 = LLMResponse(text="", function_calls=[LLMFunctionCallRequest(
+        id="call-1", name="gws_exec", args={"argv": ["gmail", "users", "messages", "list"]})])
+    r3 = LLMResponse(text="done", function_calls=[])
+    fake = _FakeProvider([r1, r2, r3])
+    monkeypatch.setattr(ce, "get_llm_provider", lambda: fake)
+
+    def _fake_exec(argv, user_id):
+        # Default-factory id (unique uuid), as real gws_exec produces.
+        return ToolExecution(tool="gws_exec", argv=argv, result_json={"ok": True},
+                             exit_code=0, duration_ms=1)
+
+    monkeypatch.setattr(ce, "gws_exec", _fake_exec)
+
+    result = _handle_llm_turn(
+        user_id="u", user_email="u@x", granted_scopes=[],
+        conversation_history=[{"role": "user", "content": "x"}],
+    )
+    exec_ids = [tc.id for tc in result.tool_calls]
+    assert len(exec_ids) == 2
+    assert len(set(exec_ids)) == 2, f"ToolExecution ids collided: {exec_ids}"
 
 
 def test_no_present_table_means_no_structured_blocks_key(monkeypatch):

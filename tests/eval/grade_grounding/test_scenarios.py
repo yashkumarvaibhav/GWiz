@@ -204,7 +204,7 @@ def test_happy_path_clean_join(monkeypatch):
     ]
     _setup_scenario(monkeypatch, responses=[
         _compose_call("fc1", "c1"),
-        _present_table_call("fc2", source_tool_call_id="fc1", rows=rows),
+        _present_table_call("fc2", source_tool_call_id="tc-compose", rows=rows),
         _final("Your GRS grades are above."),
     ], compose_payload_by_course={"c1": payload})
 
@@ -237,7 +237,7 @@ def test_missing_maxpoints_uses_unknown_cell(monkeypatch):
     ]
     _setup_scenario(monkeypatch, responses=[
         _compose_call("fc1", "c1"),
-        _present_table_call("fc2", source_tool_call_id="fc1", rows=rows),
+        _present_table_call("fc2", source_tool_call_id="tc-compose", rows=rows),
         _final("Two assignments. Project is ungraded."),
     ], compose_payload_by_course={"c1": payload})
 
@@ -271,7 +271,7 @@ def test_mixed_returned_and_pending_row_alignment(monkeypatch):
     ]
     _setup_scenario(monkeypatch, responses=[
         _compose_call("fc1", "c1"),
-        _present_table_call("fc2", source_tool_call_id="fc1", rows=rows),
+        _present_table_call("fc2", source_tool_call_id="tc-compose", rows=rows),
         _final("Mixed status."),
     ], compose_payload_by_course={"c1": payload})
 
@@ -301,7 +301,7 @@ def test_wrong_course_pivot_no_cell_leak(monkeypatch):
     # Turn 1: course A.
     _setup_scenario(monkeypatch, responses=[
         _compose_call("fc1", "A"),
-        _present_table_call("fc2", source_tool_call_id="fc1", rows=[
+        _present_table_call("fc2", source_tool_call_id="tc-compose", rows=[
             {"title": "PA01", "grade": 30, "max": 31},
         ]),
         _final("Course A grades."),
@@ -323,7 +323,7 @@ def test_wrong_course_pivot_no_cell_leak(monkeypatch):
         # Turn 2 cites its OWN compose call id (fc3) and renders course B's
         # data. tool_calls_so_far holds only THIS turn's executions, so
         # course A's value 30 cannot be cited here — the no-leak property.
-        _present_table_call("fc4", source_tool_call_id="fc3", rows=[
+        _present_table_call("fc4", source_tool_call_id="tc-compose", rows=[
             {"title": "Foo", "grade": 45, "max": 50},
         ]),
         _final("Course B."),
@@ -354,7 +354,7 @@ def test_recheck_triggers_fresh_tool_call(monkeypatch):
     # Turn 1: normal grade table.
     _setup_scenario(monkeypatch, responses=[
         _compose_call("fc1", "c1"),
-        _present_table_call("fc2", source_tool_call_id="fc1", rows=[
+        _present_table_call("fc2", source_tool_call_id="tc-compose", rows=[
             {"title": "PA01", "grade": 30, "max": 31},
         ]),
         _final("Your grades are above."),
@@ -376,7 +376,7 @@ def test_recheck_triggers_fresh_tool_call(monkeypatch):
     import backend.chat_engine as ce
     fake_turn2 = ScriptedProvider([
         _compose_call("fc3", "c1"),
-        _present_table_call("fc4", source_tool_call_id="fc3", rows=[
+        _present_table_call("fc4", source_tool_call_id="tc-compose", rows=[
             {"title": "PA01", "grade": 30, "max": 31},
         ]),
         _final("Verified — still 30/31."),
@@ -435,7 +435,7 @@ def test_grade_turn_is_tool_grounded(monkeypatch):
     payload = _grade_payload([_row("cw1", "PA01", 31, grade=30, state="RETURNED")])
     _setup_scenario(monkeypatch, responses=[
         _compose_call("fc1", "c1"),
-        _present_table_call("fc2", source_tool_call_id="fc1", rows=[
+        _present_table_call("fc2", source_tool_call_id="tc-compose", rows=[
             {"title": "PA01", "grade": 30, "max": 31},
         ]),
         _final("Done."),

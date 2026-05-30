@@ -2027,23 +2027,29 @@ h3 {
   padding: 14px;
 }
 
-.starter-grid {
-  display: grid;
-  gap: 10px;
+/* Starter prompts in the empty cluster: compact wrapped pills (claude.ai-style),
+   centered. (Re-scoped to .chat-empty-cluster — the old .workspace-transcript >
+   .chat-empty selectors no longer match since 9.1 moved the starters out.) */
+.chat-empty-cluster .starter-grid {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
   width: 100%;
 }
 
-.workspace-transcript > .chat-empty .starter-button {
+.chat-empty-cluster .starter-button {
+  width: auto;
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-radius: 999px;
   background: var(--bg-raised);
-  padding: 12px 16px;
+  padding: 8px 14px;
   text-align: left;
   color: var(--text-body);
-  font-size: 0.92rem;
+  font-size: 0.86rem;
 }
 
-.workspace-transcript > .chat-empty .starter-button:hover {
+.chat-empty-cluster .starter-button:hover {
   border-color: var(--border-strong);
   background: var(--accent-soft);
 }

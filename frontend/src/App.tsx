@@ -40,6 +40,7 @@ import {
 import { ClarificationCard } from "./components/ClarificationCard";
 import { StructuredBlocksRenderer } from "./components/StructuredBlocksRenderer";
 import { DismissibleBanner } from "./components/DismissibleBanner";
+import { LandingPage } from "./components/landing/LandingPage";
 import { MarkdownMessage } from "./components/MarkdownMessage";
 import { SettingsPanel } from "./components/SettingsPanel";
 import { VoiceDictation } from "./components/VoiceDictation";
@@ -81,7 +82,6 @@ function parseMessageMetadata(value: string | null | undefined): MessageMetadata
 }
 
 
-type SetupTone = "ready" | "pending" | "advisory";
 type ConfirmationAction = "approve" | "edit" | "cancel";
 type WorkspaceService = "gmail" | "calendar" | "drive" | "docs" | "sheets" | "slides" | "people" | "classroom" | "chat" | "tasks";
 type GenericPanelService = "docs" | "sheets" | "slides" | "people" | "classroom" | "chat" | "tasks";
@@ -154,29 +154,6 @@ function genericPanelServiceSingular(service: GenericPanelService): string {
 
 function genericPanelNeedsDriveScope(service: GenericPanelService): boolean {
   return service === "docs" || service === "sheets" || service === "slides";
-}
-
-
-function SetupCard({
-  label,
-  detail,
-  state,
-  tone,
-}: {
-  label: string;
-  detail: string;
-  state: string;
-  tone: SetupTone;
-}) {
-  return (
-    <article className={`setup-card ${tone}`}>
-      <div className="setup-card-header">
-        <strong>{label}</strong>
-        <span className="setup-state">{state}</span>
-      </div>
-      <p className="panel-copy">{detail}</p>
-    </article>
-  );
 }
 
 
@@ -1404,7 +1381,8 @@ export default function App() {
           setSelectedMessageId(null);
           setSelectedThreadIds([]);
           setThreadMetaExpanded(false);
-          setExpandedMessageIds(detail?.messages.at(-1)?.id ? [detail.messages.at(-1)!.id] : []);
+          const lastMessage = detail?.messages[detail.messages.length - 1];
+          setExpandedMessageIds(lastMessage?.id ? [lastMessage.id] : []);
           setGmailError(null);
         }
       } catch (requestError) {
@@ -1901,7 +1879,8 @@ export default function App() {
       setActiveThread(detail);
       setSelectedMessageId(null);
       setThreadMetaExpanded(false);
-      setExpandedMessageIds(detail.messages.at(-1)?.id ? [detail.messages.at(-1)!.id] : []);
+      const lastMessage = detail.messages[detail.messages.length - 1];
+      setExpandedMessageIds(lastMessage?.id ? [lastMessage.id] : []);
       setGmailError(null);
     } catch (requestError) {
       setGmailError(requestError instanceof Error ? requestError.message : "Unable to open the selected Gmail thread.");
@@ -4345,136 +4324,50 @@ export default function App() {
     );
   }
 
+  const landingSystemBanners = (
+    <>
+      {banner && !dismissedBanners.has(`auth-info:${banner}`) ? (
+        <DismissibleBanner className="info-banner" onDismiss={() => dismissBanner(`auth-info:${banner}`)}>
+          {banner}
+        </DismissibleBanner>
+      ) : null}
+      {error ? (
+        <DismissibleBanner className="error-banner" onDismiss={() => useAuthStore.setState({ error: null })}>
+          {error}
+        </DismissibleBanner>
+      ) : null}
+      {healthError ? (
+        <DismissibleBanner className="error-banner" onDismiss={() => setHealthError(null)}>
+          {healthError}
+        </DismissibleBanner>
+      ) : null}
+      {chatError ? (
+        <DismissibleBanner className="error-banner" onDismiss={() => setChatError(null)}>
+          {chatError}
+        </DismissibleBanner>
+      ) : null}
+      {status === "loading" ? (
+        <div className="loading-state">
+          <div className="loading-line" />
+          <div className="loading-line short" />
+          <div className="loading-line" />
+        </div>
+      ) : null}
+    </>
+  );
+
   return (
-    <div className="page-shell">
-      <div className="page-grid" />
-      <main className="main-layout">
-        <section className="hero-panel">
-          <div className="brand-header">
-            <img
-              alt="Indraprastha Institute of Information Technology Delhi"
-              className="brand-logo"
-              src="/iiitd-logo.png"
-            />
-            <div>
-              <p className="eyebrow">IIIT Delhi Research Platform</p>
-              <h1>One workspace. Every action reviewed.</h1>
-            </div>
-          </div>
-          <p className="hero-copy">
-            Workspace Chat Companion brings Google Workspace browsing, selection-aware assistance, and
-            confirmation-gated automation into one focused surface. The experience is designed for research and
-            operational workflows where context needs to stay visible and every change must remain reviewable.
-          </p>
-
-          <div className="setup-strip">
-            <span className={`inline-status ${health?.status === "ok" ? "good" : "pending"}`}>
-              Platform {health?.status === "ok" ? "online" : "checking"}
-            </span>
-            <span className={`inline-status ${oauthConfigured ? "good" : "pending"}`}>
-              Identity {oauthConfigured ? "ready" : "pending"}
-            </span>
-            <span
-              className={`inline-status ${gwsAvailable ? "good" : "pending"}`}
-              title={gwsVersion ? `Detected ${gwsVersion} at ${gwsConfiguredPath}` : `gws not found at ${gwsConfiguredPath || "(unset)"}`}
-            >
-              Automation {gwsAvailable ? (gwsVersion ?? "ready") : "pending"}
-            </span>
-          </div>
-
-          <div className="milestone-card-grid">
-            <article className="milestone-card">
-              <span>Unified context</span>
-              <strong>Mail, calendar, files, and intent in one place</strong>
-              <p>Selections stay visible while the assistant works across the Google Workspace surface you approve.</p>
-            </article>
-            <article className="milestone-card">
-              <span>Human review</span>
-              <strong>Every change stays behind explicit approval</strong>
-              <p>Drafts, edits, and destructive actions are held for confirmation before anything is executed.</p>
-            </article>
-            <article className="milestone-card">
-              <span>Operational continuity</span>
-              <strong>Secure identity, persistent state, connected tooling</strong>
-              <p>The current build already links authentication, local persistence, and the Workspace execution layer.</p>
-            </article>
-          </div>
-        </section>
-
-        <section className="auth-panel">
-          <div className="panel-header">
-            <p className="eyebrow">Workspace Access</p>
-            <p className="status-chip">{authStatusLabel}</p>
-          </div>
-
-          {banner && !dismissedBanners.has(`auth-info:${banner}`) ? (
-            <DismissibleBanner className="info-banner" onDismiss={() => dismissBanner(`auth-info:${banner}`)}>
-              {banner}
-            </DismissibleBanner>
-          ) : null}
-          {error ? (
-            <DismissibleBanner className="error-banner" onDismiss={() => useAuthStore.setState({ error: null })}>
-              {error}
-            </DismissibleBanner>
-          ) : null}
-          {healthError ? (
-            <DismissibleBanner className="error-banner" onDismiss={() => setHealthError(null)}>
-              {healthError}
-            </DismissibleBanner>
-          ) : null}
-          {chatError ? (
-            <DismissibleBanner className="error-banner" onDismiss={() => setChatError(null)}>
-              {chatError}
-            </DismissibleBanner>
-          ) : null}
-
-          {status === "loading" ? (
-            <div className="loading-state">
-              <div className="loading-line" />
-              <div className="loading-line short" />
-              <div className="loading-line" />
-            </div>
-          ) : null}
-
-          {status === "anonymous" ? (
-            <>
-              <h2>Continue with Google</h2>
-              <p className="panel-copy">
-                Connect your Google Workspace account to open the assistant, preserve session continuity across
-                reloads, and prepare the platform for reviewed actions across the services you authorize.
-              </p>
-              <button className="primary-button" disabled={!oauthConfigured} onClick={startGoogleLogin} type="button">
-                {oauthConfigured ? "Continue with Google" : "Sign-in unavailable"}
-              </button>
-              <p className="muted-copy manual-note">
-                {oauthConfigured
-                  ? "Your account remains in control: authentication is tied to Google sign-in, and state-changing actions stay review-gated."
-                  : "Google sign-in is temporarily unavailable while identity configuration completes."}
-              </p>
-            </>
-          ) : null}
-
-          <div className="setup-section">
-            <div className="scopes-header">
-              <h3>Platform status</h3>
-              <p className="muted-copy">
-                {health ? "Core services are online and ready for local operation." : "Checking platform health..."}
-              </p>
-            </div>
-            <div className="setup-grid">
-              {setupCards.map((item) => (
-                <SetupCard
-                  detail={item.detail}
-                  key={item.label}
-                  label={item.label}
-                  state={item.state}
-                  tone={item.tone}
-                />
-              ))}
-            </div>
-          </div>
-        </section>
-      </main>
-    </div>
+    <LandingPage
+      authStatusLabel={authStatusLabel}
+      gwsAvailable={gwsAvailable}
+      gwsConfiguredPath={gwsConfiguredPath}
+      gwsVersion={gwsVersion}
+      health={health}
+      oauthConfigured={oauthConfigured}
+      onSignIn={startGoogleLogin}
+      setupCards={setupCards}
+      status={status}
+      systemBanners={landingSystemBanners}
+    />
   );
 }

@@ -2,6 +2,7 @@ import { CSSProperties, FormEvent, KeyboardEvent, UIEvent, useEffect, useRef, us
 import DOMPurify from "dompurify";
 import {
   ArrowUp,
+  ChevronDown,
   Copy,
   MoreHorizontal,
   PanelLeft,
@@ -3047,7 +3048,57 @@ export default function App() {
                           value={sessionTitleDraft}
                         />
                       ) : (
-                        <h3>{activeSession?.session.title ?? "Conversation"}</h3>
+                        <div className="chat-title-wrap" ref={chatActionsMenuRef}>
+                          <h3
+                            onDoubleClick={() => {
+                              setSessionTitleDraft(activeSession?.session.title ?? "");
+                              setSessionRenameOpen(true);
+                            }}
+                            title="Double-click to rename"
+                          >
+                            {activeSession?.session.title ?? "Conversation"}
+                          </h3>
+                          <button
+                            aria-expanded={chatActionsMenuOpen}
+                            aria-haspopup="menu"
+                            aria-label="Conversation actions"
+                            className="chat-title-chevron"
+                            disabled={Boolean(sessionActionBusy)}
+                            onClick={() => setChatActionsMenuOpen((current) => !current)}
+                            ref={chatActionsTriggerRef}
+                            title="Conversation actions"
+                            type="button"
+                          >
+                            <ChevronDown size={16} aria-hidden="true" />
+                          </button>
+                          {chatActionsMenuOpen ? (
+                            <div className="chat-actions-menu" role="menu">
+                              <button
+                                className="chat-actions-menu-item"
+                                onClick={() => {
+                                  setChatActionsMenuOpen(false);
+                                  setSessionTitleDraft(activeSession?.session.title ?? "");
+                                  setSessionRenameOpen(true);
+                                }}
+                                role="menuitem"
+                                type="button"
+                              >
+                                Rename
+                              </button>
+                              <button
+                                className="chat-actions-menu-item danger"
+                                onClick={() => {
+                                  setChatActionsMenuOpen(false);
+                                  setSessionDeleteConfirming(true);
+                                }}
+                                role="menuitem"
+                                type="button"
+                              >
+                                Delete
+                              </button>
+                            </div>
+                          ) : null}
+                        </div>
                       )}
                     </div>
                     <div className="chat-toolbar-actions">
@@ -3073,69 +3124,25 @@ export default function App() {
                             {sessionActionBusy === "rename" ? "Saving..." : "Save"}
                           </button>
                         </>
-                      ) : activeSession ? (
-                        sessionDeleteConfirming ? (
-                          <>
-                            <button
-                              className="secondary-button compact-button"
-                              disabled={Boolean(sessionActionBusy)}
-                              onClick={() => setSessionDeleteConfirming(false)}
-                              type="button"
-                            >
-                              Keep
-                            </button>
-                            <button
-                              className="secondary-button compact-button danger-button"
-                              disabled={sessionActionBusy === "delete"}
-                              onClick={() => void deleteCurrentSession()}
-                              type="button"
-                            >
-                              {sessionActionBusy === "delete" ? "Deleting..." : "Delete"}
-                            </button>
-                          </>
-                        ) : (
-                          <div className="chat-actions-menu-wrap" ref={chatActionsMenuRef}>
-                            <button
-                              aria-expanded={chatActionsMenuOpen}
-                              aria-haspopup="menu"
-                              aria-label="Conversation actions"
-                              className="icon-button"
-                              disabled={Boolean(sessionActionBusy)}
-                              onClick={() => setChatActionsMenuOpen((current) => !current)}
-                              ref={chatActionsTriggerRef}
-                              title="Conversation actions"
-                              type="button"
-                            >
-                              <MoreHorizontal size={18} aria-hidden="true" />
-                            </button>
-                            {chatActionsMenuOpen ? (
-                              <div className="chat-actions-menu" role="menu">
-                                <button
-                                  className="chat-actions-menu-item"
-                                  onClick={() => {
-                                    setChatActionsMenuOpen(false);
-                                    setSessionRenameOpen(true);
-                                  }}
-                                  role="menuitem"
-                                  type="button"
-                                >
-                                  Rename
-                                </button>
-                                <button
-                                  className="chat-actions-menu-item danger"
-                                  onClick={() => {
-                                    setChatActionsMenuOpen(false);
-                                    setSessionDeleteConfirming(true);
-                                  }}
-                                  role="menuitem"
-                                  type="button"
-                                >
-                                  Delete
-                                </button>
-                              </div>
-                            ) : null}
-                          </div>
-                        )
+                      ) : sessionDeleteConfirming ? (
+                        <>
+                          <button
+                            className="secondary-button compact-button"
+                            disabled={Boolean(sessionActionBusy)}
+                            onClick={() => setSessionDeleteConfirming(false)}
+                            type="button"
+                          >
+                            Keep
+                          </button>
+                          <button
+                            className="secondary-button compact-button danger-button"
+                            disabled={sessionActionBusy === "delete"}
+                            onClick={() => void deleteCurrentSession()}
+                            type="button"
+                          >
+                            {sessionActionBusy === "delete" ? "Deleting..." : "Delete"}
+                          </button>
+                        </>
                       ) : null}
                     </div>
                   </div>

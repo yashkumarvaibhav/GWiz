@@ -1,5 +1,14 @@
 import { CSSProperties, FormEvent, KeyboardEvent, UIEvent, useEffect, useRef, useState } from "react";
 import DOMPurify from "dompurify";
+import {
+  ArrowUp,
+  Copy,
+  PanelLeft,
+  PanelRightClose,
+  PanelRightOpen,
+  Plus,
+  Search,
+} from "lucide-react";
 
 import {
   approveConfirmation,
@@ -995,6 +1004,7 @@ export default function App() {
   const [destructiveConfirmed, setDestructiveConfirmed] = useState(false);
   const [confirmationDraft, setConfirmationDraft] = useState({ to: "", subject: "", body: "" });
   const [conversationsCollapsed, setConversationsCollapsed] = useState(false);
+  const [sessionSearch, setSessionSearch] = useState("");
   const [draft, setDraft] = useState("");
   const [driveDetailLoading, setDriveDetailLoading] = useState(false);
   const [driveError, setDriveError] = useState<string | null>(null);
@@ -2592,40 +2602,80 @@ export default function App() {
               <aside className={`workspace-conversations panel-surface ${conversationsCollapsed ? "collapsed" : ""}`}>
                 <div className={`conversation-rail-toolbar ${conversationsCollapsed ? "collapsed" : ""}`}>
                   <button
-                    aria-label={conversationsCollapsed ? "Expand conversations" : "Collapse conversations"}
-                    className="icon-button menu-toggle workspace-menu-toggle"
+                    aria-label={conversationsCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+                    className="icon-button workspace-menu-toggle"
                     onClick={() => setConversationsCollapsed((currentValue) => !currentValue)}
+                    title={conversationsCollapsed ? "Expand sidebar" : "Collapse sidebar"}
                     type="button"
                   >
-                    <span />
-                    <span />
-                    <span />
+                    <PanelLeft size={18} aria-hidden="true" />
                   </button>
                   {!conversationsCollapsed ? (
-                    <button className="secondary-button compact-button" onClick={() => void startNewSession()} type="button">
-                      New
+                    <button className="new-chat-button" onClick={() => void startNewSession()} type="button">
+                      <Plus size={16} aria-hidden="true" />
+                      <span>New chat</span>
                     </button>
-                  ) : null}
+                  ) : (
+                    <button
+                      aria-label="New chat"
+                      className="icon-button"
+                      onClick={() => void startNewSession()}
+                      title="New chat"
+                      type="button"
+                    >
+                      <Plus size={18} aria-hidden="true" />
+                    </button>
+                  )}
                 </div>
 
-                {!conversationsCollapsed ? <p className="eyebrow conversation-rail-label">Conversations</p> : null}
+                {!conversationsCollapsed ? (
+                  <div className="rail-search">
+                    <Search size={15} aria-hidden="true" className="rail-search-icon" />
+                    <input
+                      aria-label="Search conversations"
+                      className="rail-search-input"
+                      onChange={(event) => setSessionSearch(event.target.value)}
+                      placeholder="Search chats"
+                      type="text"
+                      value={sessionSearch}
+                    />
+                  </div>
+                ) : null}
 
                 {!conversationsCollapsed ? (
                   <div className="session-list conversation-rail" onScroll={handleSessionListScroll}>
-                    {sessions.map((session) => (
-                      <button
-                        className={`session-row ${activeSession?.session.id === session.id ? "active" : ""}`}
-                        key={session.id}
-                        onClick={() => void openSession(session.id)}
-                        type="button"
-                      >
-                        <span className="session-row-title">{session.title || "Untitled conversation"}</span>
-                        <span className="session-row-meta">Updated {formatSessionTimestamp(session.updated_at)}</span>
-                      </button>
-                    ))}
+                    <p className="eyebrow conversation-rail-label">Recents</p>
+                    {(() => {
+                      const query = sessionSearch.trim().toLowerCase();
+                      const visibleSessions = query
+                        ? sessions.filter((session) =>
+                            (session.title || "Untitled conversation").toLowerCase().includes(query),
+                          )
+                        : sessions;
+
+                      if (!visibleSessions.length) {
+                        return (
+                          <p className="session-list-note">
+                            {query ? "No conversations match your search." : "No conversations yet."}
+                          </p>
+                        );
+                      }
+
+                      return visibleSessions.map((session) => (
+                        <button
+                          className={`session-row ${activeSession?.session.id === session.id ? "active" : ""}`}
+                          key={session.id}
+                          onClick={() => void openSession(session.id)}
+                          type="button"
+                        >
+                          <span className="session-row-title">{session.title || "Untitled conversation"}</span>
+                          <span className="session-row-meta">Updated {formatSessionTimestamp(session.updated_at)}</span>
+                        </button>
+                      ));
+                    })()}
 
                     {sessionsLoadingMore ? <p className="session-list-note">Loading older conversations...</p> : null}
-                    {!sessionsHasMore && sessions.length ? (
+                    {!sessionsHasMore && sessions.length && !sessionSearch.trim() ? (
                       <p className="session-list-note">You are looking at the oldest saved conversations available.</p>
                     ) : null}
                   </div>

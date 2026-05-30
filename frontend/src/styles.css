@@ -1751,6 +1751,98 @@ h3 {
   background: rgba(63, 173, 168, 0.12);
 }
 
+/* --- Phase 2: flat claude.ai conversation rail --- */
+.conversation-rail-label {
+  margin: 6px 4px 4px;
+  color: var(--text-faint);
+}
+
+.new-chat-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-strong);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.new-chat-button:hover {
+  background: var(--accent-soft);
+  border-color: var(--border-strong);
+}
+
+.rail-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-raised);
+}
+
+.rail-search:focus-within {
+  border-color: var(--border-strong);
+}
+
+.rail-search-icon {
+  color: var(--text-faint);
+  flex: 0 0 auto;
+}
+
+.rail-search-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-body);
+  font: inherit;
+  font-size: 0.88rem;
+  outline: none;
+}
+
+.rail-search-input::placeholder {
+  color: var(--text-faint);
+}
+
+/* Flat rows: no border/card, hover fill, accent-soft when active. */
+.session-row {
+  border: 0;
+  background: transparent;
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  gap: 2px;
+}
+
+.session-row:hover {
+  background: var(--bg-hover);
+}
+
+.session-row.active {
+  border: 0;
+  background: var(--accent-soft);
+}
+
+.session-row-title {
+  font-weight: 500;
+  font-size: 0.9rem;
+  color: var(--text-strong);
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.session-row-meta {
+  font-size: 0.74rem;
+  color: var(--text-faint);
+}
+
 .transcript,
 .chat-empty {
   border-radius: 22px;

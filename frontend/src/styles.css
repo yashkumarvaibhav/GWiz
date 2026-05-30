@@ -2769,6 +2769,24 @@ h3 {
   color: var(--text-faint);
 }
 
+.composer-actions-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.composer-hint {
+  color: var(--text-faint);
+  font-size: 0.72rem;
+  white-space: nowrap;
+}
+
+@media (max-width: 600px) {
+  .composer-hint {
+    display: none;
+  }
+}
+
 .composer-send {
   display: inline-grid;
   place-items: center;

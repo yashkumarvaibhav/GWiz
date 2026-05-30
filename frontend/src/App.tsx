@@ -2526,15 +2526,18 @@ export default function App() {
             setDraft((current) => (current ? `${current.trimEnd()} ${text}` : text));
           }}
         />
-        <button
-          aria-label={chatBusy ? "Working" : "Send message"}
-          className="composer-send"
-          disabled={chatBusy || !draft.trim()}
-          title="Send"
-          type="submit"
-        >
-          <ArrowUp size={18} aria-hidden="true" />
-        </button>
+        <div className="composer-actions-right">
+          <span className="composer-hint" aria-hidden="true">⏎ send · ⇧⏎ newline</span>
+          <button
+            aria-label={chatBusy ? "Working" : "Send message"}
+            className="composer-send"
+            disabled={chatBusy || !draft.trim()}
+            title="Send"
+            type="submit"
+          >
+            <ArrowUp size={18} aria-hidden="true" />
+          </button>
+        </div>
       </div>
     </form>
   ) : null;

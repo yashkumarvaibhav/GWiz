@@ -407,10 +407,6 @@ button {
   gap: 8px;
 }
 
-.conversation-rail-label {
-  margin-bottom: 8px;
-}
-
 .compact-button {
   padding-inline: 14px;
 }
@@ -1970,10 +1966,7 @@ h3 {
 }
 
 /* --- Phase 2: flat claude.ai conversation rail --- */
-.conversation-rail-label {
-  margin: 6px 4px 4px;
-  color: var(--text-faint);
-}
+/* (consolidated — see the single .conversation-rail-label rule above) */
 
 .new-chat-button {
   display: inline-flex;

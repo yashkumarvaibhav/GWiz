@@ -2935,7 +2935,17 @@ export default function App() {
                               aria-label="Rename conversation"
                               autoFocus
                               className="session-row-rename"
-                              onBlur={() => void renameSessionById(session.id, rowRenameDraft)}
+                              onBlur={() => {
+                                // Commit on blur only when the title actually changed;
+                                // otherwise treat the blur as a cancel (no network call),
+                                // so accidental dismissals don't fire a rename.
+                                const next = rowRenameDraft.trim();
+                                if (!next || next === (session.title || "Untitled conversation")) {
+                                  setRowRenameId(null);
+                                  return;
+                                }
+                                void renameSessionById(session.id, rowRenameDraft);
+                              }}
                               onChange={(event) => setRowRenameDraft(event.target.value)}
                               onClick={(event) => event.stopPropagation()}
                               onKeyDown={(event) => {
@@ -3020,7 +3030,7 @@ export default function App() {
                     })()}
 
                     {sessionsLoadingMore ? <p className="session-list-note">Loading older conversations...</p> : null}
-                    {!sessionsHasMore && sessions.length && !sessionSearch.trim() ? (
+                    {!sessionsHasMore && sessions.length > 0 && !sessionSearch.trim() ? (
                       <p className="session-list-note">You are looking at the oldest saved conversations available.</p>
                     ) : null}
                   </div>

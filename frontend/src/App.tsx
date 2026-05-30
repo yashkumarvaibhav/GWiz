@@ -3,6 +3,7 @@ import DOMPurify from "dompurify";
 import {
   ArrowUp,
   Copy,
+  MoreHorizontal,
   PanelLeft,
   PanelRightClose,
   PanelRightOpen,
@@ -1030,6 +1031,7 @@ export default function App() {
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [healthError, setHealthError] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [chatActionsMenuOpen, setChatActionsMenuOpen] = useState(false);
   const [dismissedBanners, setDismissedBanners] = useState<Set<string>>(() => new Set());
   const dismissBanner = (key: string) =>
     setDismissedBanners((prev) => {
@@ -1066,7 +1068,39 @@ export default function App() {
   const workspaceColumnsRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const railSearchRef = useRef<HTMLInputElement | null>(null);
+  const chatActionsMenuRef = useRef<HTMLDivElement | null>(null);
+  const chatActionsTriggerRef = useRef<HTMLButtonElement | null>(null);
   const activeGenericPanelService = isGenericPanelService(activeService) ? activeService : null;
+
+  // Chat-actions (···) menu: close on outside click / Escape, with listeners attached
+  // only while the menu is open (avoid leaking document listeners).
+  useEffect(() => {
+    if (!chatActionsMenuOpen) {
+      return undefined;
+    }
+    const handleMouseDown = (event: MouseEvent) => {
+      if (chatActionsMenuRef.current && !chatActionsMenuRef.current.contains(event.target as Node)) {
+        setChatActionsMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setChatActionsMenuOpen(false);
+        chatActionsTriggerRef.current?.focus();
+      }
+    };
+    document.addEventListener("mousedown", handleMouseDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleMouseDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [chatActionsMenuOpen]);
+
+  // Reset the menu when switching conversations.
+  useEffect(() => {
+    setChatActionsMenuOpen(false);
+  }, [activeSession?.session.id]);
 
   // When the collapsed-rail search icon expands the sidebar, the search input only mounts
   // after the expand render, so focus it on the next frame once expanded.
@@ -2876,45 +2910,68 @@ export default function App() {
                           </button>
                         </>
                       ) : activeSession ? (
-                        <>
-                          <button
-                            className="secondary-button compact-button"
-                            disabled={Boolean(sessionActionBusy)}
-                            onClick={() => setSessionRenameOpen(true)}
-                            type="button"
-                          >
-                            Rename
-                          </button>
-                          {sessionDeleteConfirming ? (
-                            <>
-                              <button
-                                className="secondary-button compact-button"
-                                disabled={Boolean(sessionActionBusy)}
-                                onClick={() => setSessionDeleteConfirming(false)}
-                                type="button"
-                              >
-                                Keep
-                              </button>
-                              <button
-                                className="secondary-button compact-button danger-button"
-                                disabled={sessionActionBusy === "delete"}
-                                onClick={() => void deleteCurrentSession()}
-                                type="button"
-                              >
-                                {sessionActionBusy === "delete" ? "Deleting..." : "Delete"}
-                              </button>
-                            </>
-                          ) : (
+                        sessionDeleteConfirming ? (
+                          <>
                             <button
-                              className="secondary-button compact-button danger-button"
+                              className="secondary-button compact-button"
                               disabled={Boolean(sessionActionBusy)}
-                              onClick={() => setSessionDeleteConfirming(true)}
+                              onClick={() => setSessionDeleteConfirming(false)}
                               type="button"
                             >
-                              Delete
+                              Keep
                             </button>
-                          )}
-                        </>
+                            <button
+                              className="secondary-button compact-button danger-button"
+                              disabled={sessionActionBusy === "delete"}
+                              onClick={() => void deleteCurrentSession()}
+                              type="button"
+                            >
+                              {sessionActionBusy === "delete" ? "Deleting..." : "Delete"}
+                            </button>
+                          </>
+                        ) : (
+                          <div className="chat-actions-menu-wrap" ref={chatActionsMenuRef}>
+                            <button
+                              aria-expanded={chatActionsMenuOpen}
+                              aria-haspopup="menu"
+                              aria-label="Conversation actions"
+                              className="icon-button"
+                              disabled={Boolean(sessionActionBusy)}
+                              onClick={() => setChatActionsMenuOpen((current) => !current)}
+                              ref={chatActionsTriggerRef}
+                              title="Conversation actions"
+                              type="button"
+                            >
+                              <MoreHorizontal size={18} aria-hidden="true" />
+                            </button>
+                            {chatActionsMenuOpen ? (
+                              <div className="chat-actions-menu" role="menu">
+                                <button
+                                  className="chat-actions-menu-item"
+                                  onClick={() => {
+                                    setChatActionsMenuOpen(false);
+                                    setSessionRenameOpen(true);
+                                  }}
+                                  role="menuitem"
+                                  type="button"
+                                >
+                                  Rename
+                                </button>
+                                <button
+                                  className="chat-actions-menu-item danger"
+                                  onClick={() => {
+                                    setChatActionsMenuOpen(false);
+                                    setSessionDeleteConfirming(true);
+                                  }}
+                                  role="menuitem"
+                                  type="button"
+                                >
+                                  Delete
+                                </button>
+                              </div>
+                            ) : null}
+                          </div>
+                        )
                       ) : null}
                     </div>
                   </div>

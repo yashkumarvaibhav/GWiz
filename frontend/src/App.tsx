@@ -1657,46 +1657,9 @@ export default function App() {
   const authStatusLabel =
     status === "loading" ? "Checking access" : status === "authenticated" ? "Connected" : "Ready for sign-in";
   const oauthConfigured = health?.setup.oauth_configured ?? false;
-  const sessionSecretConfigured = health?.setup.session_secret_configured ?? false;
-  const explicitTokenKeyConfigured = health?.setup.explicit_token_key_configured ?? false;
   const gwsAvailable = health?.gws.available ?? false;
   const gwsConfiguredPath = health?.gws.configured_path ?? "";
-  const gwsVersion = health?.gws.version ?? null;
   const demoMode = health?.demo_mode ?? false;
-  const setupCards = [
-    {
-      label: "Identity provider",
-      detail: oauthConfigured
-        ? "Google sign-in is configured and ready for secure browser authentication."
-        : "Google sign-in is not available until the identity configuration is completed.",
-      state: oauthConfigured ? "Connected" : "Required",
-      tone: oauthConfigured ? "ready" : "pending",
-    },
-    {
-      label: "Session security",
-      detail: sessionSecretConfigured
-        ? "Authenticated sessions are protected with a non-default signing secret."
-        : "Session protection still requires a production signing secret.",
-      state: sessionSecretConfigured ? "Protected" : "Required",
-      tone: sessionSecretConfigured ? "ready" : "pending",
-    },
-    {
-      label: "Token protection",
-      detail: explicitTokenKeyConfigured
-        ? "Refresh tokens are encrypted at rest with an explicit AES-256-GCM key."
-        : "Refresh-token encryption is available, but an explicit application key is still recommended.",
-      state: explicitTokenKeyConfigured ? "Encrypted" : "Advisory",
-      tone: explicitTokenKeyConfigured ? "ready" : "advisory",
-    },
-    {
-      label: "Workspace engine",
-      detail: gwsAvailable
-        ? "The gws execution layer is connected and ready for Workspace API operations."
-        : "The gws execution layer is not connected yet.",
-      state: gwsAvailable ? "Connected" : "Pending",
-      tone: gwsAvailable ? "ready" : "pending",
-    },
-  ] as const;
 
   const syncSessionSummary = (session: ChatSessionSummary) => {
     setSessions((currentSessions) => {
@@ -4357,13 +4320,8 @@ export default function App() {
   return (
     <LandingPage
       authStatusLabel={authStatusLabel}
-      gwsAvailable={gwsAvailable}
-      gwsConfiguredPath={gwsConfiguredPath}
-      gwsVersion={gwsVersion}
-      health={health}
       oauthConfigured={oauthConfigured}
       onSignIn={startGoogleLogin}
-      setupCards={setupCards}
       status={status}
       systemBanners={landingSystemBanners}
     />

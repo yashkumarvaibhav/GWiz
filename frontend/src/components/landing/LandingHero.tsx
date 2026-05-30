@@ -33,7 +33,7 @@ export function LandingHero({ oauthConfigured, onSignIn, status }: LandingHeroPr
         <div className="lp-hero-visual" data-reveal>
           <div className="lp-hero-illo" aria-hidden="true">
             <span className="lp-hero-illo-top" />
-            <MousePointer2 size={150} strokeWidth={1.7} />
+            <MousePointer2 size={220} strokeWidth={1.55} />
           </div>
         </div>
       </div>

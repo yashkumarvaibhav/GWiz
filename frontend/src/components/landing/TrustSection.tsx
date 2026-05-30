@@ -8,7 +8,6 @@ export function TrustSection() {
     <section className="lp-section lp-section-alt" aria-labelledby="lp-trust-title">
       <div className="lp-section-inner lp-trust-layout" data-reveal>
         <div className="lp-section-heading">
-          <p className="lp-eyebrow">Trust</p>
           <h2 id="lp-trust-title">Every action stays reviewable</h2>
           <p>
             The strongest part of GWiz is not that it can act across Workspace. It is that important actions pause for you first.

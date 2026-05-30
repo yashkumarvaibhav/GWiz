@@ -8,7 +8,6 @@ export function HowItWorks() {
     <section className="lp-section" id="how" aria-labelledby="lp-how-title">
       <div className="lp-section-inner" data-reveal>
         <div className="lp-section-heading lp-section-heading-centered">
-          <p className="lp-eyebrow">How it works</p>
           <h2 id="lp-how-title">Connect, review, act</h2>
           <p>A simple loop for Workspace work that needs automation without losing human control.</p>
         </div>

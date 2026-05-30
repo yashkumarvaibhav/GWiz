@@ -1,11 +1,11 @@
 import { LogIn } from "lucide-react";
 import { useEffect, useRef } from "react";
 import type { ReactNode } from "react";
-import type { AuthStatus, HealthResponse } from "../../types";
+import type { AuthStatus } from "../../types";
 import { FaqAccordion } from "./FaqAccordion";
 import { FeatureTabs } from "./FeatureTabs";
 import { HowItWorks } from "./HowItWorks";
-import { LandingFooter, type LandingSetupCard } from "./LandingFooter";
+import { LandingFooter } from "./LandingFooter";
 import { LandingHero } from "./LandingHero";
 import { LandingNav } from "./LandingNav";
 import { servicePills } from "./copy";
@@ -15,13 +15,8 @@ import "./landing.css";
 
 type LandingPageProps = {
   authStatusLabel: string;
-  gwsAvailable: boolean;
-  gwsConfiguredPath: string;
-  gwsVersion: string | null;
-  health: HealthResponse | null;
   oauthConfigured: boolean;
   onSignIn: () => void;
-  setupCards: readonly LandingSetupCard[];
   status: AuthStatus;
   systemBanners: ReactNode;
 };
@@ -65,13 +60,8 @@ function useLandingReveal() {
 
 export function LandingPage({
   authStatusLabel,
-  gwsAvailable,
-  gwsConfiguredPath,
-  gwsVersion,
-  health,
   oauthConfigured,
   onSignIn,
-  setupCards,
   status,
   systemBanners,
 }: LandingPageProps) {
@@ -105,7 +95,6 @@ export function LandingPage({
 
         <section className="lp-final-cta" aria-labelledby="lp-final-title">
           <div className="lp-section-inner" data-reveal>
-            <p className="lp-eyebrow">Ready when you are</p>
             <h2 id="lp-final-title">Connect your Workspace and keep every action reviewable.</h2>
             <button className="lp-button lp-button-primary" disabled={signInDisabled} onClick={onSignIn} type="button">
               <LogIn size={17} aria-hidden="true" />
@@ -115,15 +104,7 @@ export function LandingPage({
           </div>
         </section>
       </main>
-      <LandingFooter
-        authStatusLabel={authStatusLabel}
-        gwsAvailable={gwsAvailable}
-        gwsConfiguredPath={gwsConfiguredPath}
-        gwsVersion={gwsVersion}
-        health={health}
-        oauthConfigured={oauthConfigured}
-        setupCards={setupCards}
-      />
+      <LandingFooter />
     </div>
   );
 }

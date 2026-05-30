@@ -23,7 +23,7 @@ export function UseCaseGrid() {
             return (
               <article className="lp-use-card" data-reveal key={useCase.title}>
                 <span className="lp-card-icon">
-                  <Icon size={20} aria-hidden="true" />
+                  <Icon size={32} aria-hidden="true" />
                 </span>
                 <h3>{useCase.title}</h3>
                 <p>{useCase.description}</p>

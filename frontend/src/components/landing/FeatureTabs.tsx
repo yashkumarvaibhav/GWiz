@@ -38,7 +38,6 @@ export function FeatureTabs() {
     <section className="lp-section" id="features" aria-labelledby="lp-features-title">
       <div className="lp-section-inner lp-feature-grid" data-reveal>
         <div className="lp-section-heading">
-          <p className="lp-eyebrow">Features</p>
           <h2 id="lp-features-title">One assistant across your whole Workspace</h2>
           <p>
             Browse source context on one side, ask GWiz on the other, and keep every Workspace action reviewable.

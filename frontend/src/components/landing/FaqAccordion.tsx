@@ -9,7 +9,6 @@ export function FaqAccordion() {
     <section className="lp-section" id="faq" aria-labelledby="lp-faq-title">
       <div className="lp-section-inner lp-faq-layout" data-reveal>
         <div className="lp-section-heading">
-          <p className="lp-eyebrow">FAQ</p>
           <h2 id="lp-faq-title">Questions before you connect</h2>
           <p>Short answers about Workspace access, approvals, and what GWiz can do today.</p>
         </div>

@@ -2992,7 +2992,7 @@ export default function App() {
                       activeSession.messages.length ? (
                       <>
                       <div className="transcript workspace-transcript">
-                        <>
+                        <div className="transcript-inner">
                             {activeSession.messages.map((message, messageIndex) => {
                               const toolCalls = toolCallsForMessage(message);
                               const metadata = parseMessageMetadata(message.metadata_json);
@@ -3091,7 +3091,7 @@ export default function App() {
                               );
                             })}
                             {pendingConfirmationPanel ? <div className="transcript-confirmation">{pendingConfirmationPanel}</div> : null}
-                        </>
+                        </div>
                       </div>
 
                       {composerForm}

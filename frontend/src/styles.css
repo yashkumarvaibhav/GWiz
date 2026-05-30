@@ -2063,8 +2063,9 @@ h3 {
   align-items: center;
 }
 
-/* Constrain the conversation + composer to a comfortable reading measure. */
-.workspace-transcript,
+/* Composer + context banner keep the centered measure. The transcript itself is the
+   FULL-WIDTH scroll container (so its scrollbar rides the chat column's right edge);
+   the messages are centered by an inner wrapper (.transcript-inner). */
 .workspace-chat-content > .composer-form,
 .workspace-chat-content > .chat-context-banner {
   width: 100%;
@@ -2073,15 +2074,24 @@ h3 {
 }
 
 .workspace-transcript {
+  width: 100%;
   flex: 1 1 auto;
   height: auto;
   max-height: none;
   min-height: 0;
-  overflow: auto;
+  overflow-y: auto;
   border: 0;
   background: transparent;
   border-radius: 0;
   padding: 8px 8px 24px;
+}
+
+.transcript-inner {
+  width: 100%;
+  max-width: 768px;
+  margin-inline: auto;
+  display: flex;
+  flex-direction: column;
   gap: 22px;
 }
 

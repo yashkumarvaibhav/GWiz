@@ -342,12 +342,14 @@ def approve_confirmation(
         try:
             argv = build_confirmation_argv(preview, user_id=current_user.id)
         except ValueError as exc:
+            update_confirmation(confirmation_id=confirmation_id, status="pending")
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     else:
         argv = json.loads(str(confirmation_row["argv_json"]))
         try:
             validate_confirmation_argv_recipients(argv, preview)
         except ValueError as exc:
+            update_confirmation(confirmation_id=confirmation_id, status="pending")
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     execution = execute_confirmed_mutation(argv, current_user.id)
@@ -397,11 +399,12 @@ def edit_confirmation(
             status_code=status.HTTP_409_CONFLICT,
             detail="Confirmation is no longer pending (already approved, edited, or cancelled).",
         )
-    preview = json.loads(str(confirmation_row["preview_json"]))
-    merged_preview = _merged_preview(preview, payload)
     try:
+        preview = json.loads(str(confirmation_row["preview_json"]))
+        merged_preview = _merged_preview(preview, payload)
         argv = build_confirmation_argv(merged_preview, user_id=current_user.id)
     except ValueError as exc:
+        update_confirmation(confirmation_id=confirmation_id, status="pending")
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     execution = execute_confirmed_mutation(argv, current_user.id)

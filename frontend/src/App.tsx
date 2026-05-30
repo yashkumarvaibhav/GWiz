@@ -2727,13 +2727,13 @@ export default function App() {
               <aside className={`workspace-conversations panel-surface ${conversationsCollapsed ? "collapsed" : ""}`}>
                 {!conversationsCollapsed ? (
                   <div className="rail-brand">
-                    <img
-                      alt="Indraprastha Institute of Information Technology Delhi"
-                      className="rail-brand-logo"
-                      src="/iiitd-logo.png"
-                    />
+                    <span className="rail-wordmark" title="GWiz — Google WorkSpace assistant">GWiz</span>
                   </div>
-                ) : null}
+                ) : (
+                  <div className="rail-brand collapsed">
+                    <span className="rail-wordmark-mark" title="GWiz — Google WorkSpace assistant" aria-label="GWiz">G</span>
+                  </div>
+                )}
                 <div className={`conversation-rail-toolbar ${conversationsCollapsed ? "collapsed" : ""}`}>
                   <button
                     aria-label={conversationsCollapsed ? "Expand sidebar" : "Collapse sidebar"}

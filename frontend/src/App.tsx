@@ -1077,6 +1077,12 @@ export default function App() {
         "summarize the thread about internship",
       ];
 
+  const greetingHour = new Date().getHours();
+  const greetingTime =
+    greetingHour < 12 ? "Good morning" : greetingHour < 18 ? "Good afternoon" : "Good evening";
+  const greetingName = (user?.name ?? "").trim().split(/\s+/)[0];
+  const greeting = greetingName ? `${greetingTime}, ${greetingName}` : greetingTime;
+
   useEffect(() => {
     let isDisposed = false;
 
@@ -2887,7 +2893,8 @@ export default function App() {
                           </>
                         ) : (
                           <div className="chat-empty">
-                            <h3>Try one of these</h3>
+                            <h1 className="greeting-headline">{greeting}</h1>
+                            <p className="greeting-subtitle">How can I help with your workspace today?</p>
                             <div className="starter-grid">
                               {starterPrompts.map((prompt) => (
                                 <button

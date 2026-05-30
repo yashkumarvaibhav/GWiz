@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Mic, Square } from "lucide-react";
 
 /**
  * Browser-native voice dictation via the Web Speech API.
@@ -137,7 +138,7 @@ export function VoiceDictation({ disabled, onTranscript, onError }: VoiceDictati
         title="Voice input requires Chrome, Edge, or Safari (Firefox does not ship the Web Speech API)."
         type="button"
       >
-        🎤
+        <Mic size={18} aria-hidden="true" />
       </button>
     );
   }
@@ -152,7 +153,7 @@ export function VoiceDictation({ disabled, onTranscript, onError }: VoiceDictati
       title={isListening ? "Stop dictation" : "Dictate your message"}
       type="button"
     >
-      {isListening ? "⏹" : "🎤"}
+      {isListening ? <Square size={16} aria-hidden="true" /> : <Mic size={18} aria-hidden="true" />}
     </button>
   );
 }

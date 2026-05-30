@@ -1,20 +1,56 @@
 :root {
+  /* --- Brand source tokens (color-codes.png). Kept as compatibility aliases during the
+        phased revamp; semantic tokens below are the ones new code should reference. --- */
   --iiitd-teal: #3fada8;
   --ink-900: #333333;
   --ink-800: #4d4d4d;
   --ink-700: #666666;
   --ink-500: #808080;
-  --surface: rgba(255, 255, 255, 0.9);
-  --surface-soft: rgba(248, 250, 250, 0.96);
-  --line: rgba(77, 77, 77, 0.12);
-  --line-strong: rgba(63, 173, 168, 0.26);
-  --shadow: 0 24px 60px rgba(51, 51, 51, 0.08);
-  color: var(--ink-900);
-  font-family: "Segoe UI", Geneva, sans-serif;
-  background:
-    radial-gradient(circle at top left, rgba(63, 173, 168, 0.16), transparent 26%),
-    radial-gradient(circle at bottom right, rgba(128, 128, 128, 0.14), transparent 24%),
-    linear-gradient(180deg, #fcfdfd 0%, #f4f7f7 52%, #eef3f3 100%);
+
+  /* --- Semantic tokens (claude.ai-style flat white + teal system) --- */
+  /* Surfaces */
+  --bg-page: #ffffff;
+  --bg-sidebar: #f5f6f6;
+  --bg-raised: #ffffff;
+  --bg-user-bubble: #eaf4f3;
+  --bg-hover: rgba(51, 51, 51, 0.05);
+  --bg-code: #f4f6f6;
+
+  /* Accent */
+  --accent: var(--iiitd-teal);
+  --accent-hover: #359a95;
+  --accent-soft: rgba(63, 173, 168, 0.12);
+  --accent-contrast: #ffffff;
+
+  /* Text */
+  --text-strong: var(--ink-900);
+  --text-body: var(--ink-800);
+  --text-muted: var(--ink-700);
+  --text-faint: var(--ink-500);
+
+  /* Lines & elevation (flat: hairline borders, minimal shadow) */
+  --border: rgba(51, 51, 51, 0.1);
+  --border-strong: rgba(63, 173, 168, 0.35);
+  --danger: #8d2a2a;
+  --radius-lg: 16px;
+  --radius-md: 12px;
+  --radius-sm: 10px;
+  --shadow-sm: 0 1px 2px rgba(51, 51, 51, 0.06);
+  --shadow: 0 8px 24px rgba(51, 51, 51, 0.08);
+
+  /* Type */
+  --font-sans: "Segoe UI", Geneva, sans-serif;
+  --font-serif: "Newsreader", Georgia, "Times New Roman", serif;
+
+  /* --- Legacy aliases (so untouched phases keep rendering until migrated) --- */
+  --surface: var(--bg-raised);
+  --surface-soft: var(--bg-sidebar);
+  --line: var(--border);
+  --line-strong: var(--border-strong);
+
+  color: var(--text-strong);
+  font-family: var(--font-sans);
+  background: var(--bg-page);
 }
 
 * {
@@ -40,14 +76,10 @@ button {
   overflow: hidden;
 }
 
+/* Decorative grid overlay removed for the flat claude.ai-style page. The element stays
+   in the markup but renders nothing until it is dropped from JSX in a later phase. */
 .page-grid {
-  position: absolute;
-  inset: 0;
-  background-image: linear-gradient(90deg, rgba(77, 77, 77, 0.06) 1px, transparent 1px),
-    linear-gradient(rgba(77, 77, 77, 0.06) 1px, transparent 1px);
-  background-size: 52px 52px;
-  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.8), transparent 92%);
-  pointer-events: none;
+  display: none;
 }
 
 .main-layout {
@@ -228,28 +260,33 @@ button {
 }
 
 .danger-button {
-  border-color: rgba(168, 73, 73, 0.24);
-  color: #8d2a2a;
+  border-color: rgba(141, 42, 42, 0.28);
+  color: var(--danger);
 }
 
 .danger-button:hover:not(:disabled) {
-  border-color: rgba(168, 73, 73, 0.34);
-  background: rgba(168, 73, 73, 0.08);
+  border-color: rgba(141, 42, 42, 0.4);
+  background: rgba(141, 42, 42, 0.07);
 }
 
 .icon-button {
   display: inline-grid;
   gap: 4px;
   place-items: center;
-  border: 1px solid rgba(63, 173, 168, 0.22);
-  border-radius: 14px;
-  background: linear-gradient(180deg, rgba(63, 173, 168, 0.92), rgba(39, 132, 126, 0.92));
-  color: #ffffff;
-  box-shadow: 0 10px 24px rgba(63, 173, 168, 0.18);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
   cursor: pointer;
-  min-width: 42px;
-  min-height: 42px;
-  padding: 10px;
+  min-width: 38px;
+  min-height: 38px;
+  padding: 9px;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.icon-button:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-strong);
 }
 
 .workspace-menu-toggle {
@@ -954,34 +991,38 @@ h3 {
 
 .primary-button,
 .secondary-button {
-  border: 0;
-  border-radius: 18px;
-  padding: 12px 18px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  padding: 9px 16px;
+  font-weight: 500;
   cursor: pointer;
-  transition: transform 160ms ease, box-shadow 160ms ease, background 160ms ease, opacity 160ms ease;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease, opacity 140ms ease;
 }
 
 .primary-button {
-  background: linear-gradient(135deg, var(--iiitd-teal), #52b8b3);
-  color: #ffffff;
-  box-shadow: 0 16px 28px rgba(63, 173, 168, 0.24);
+  background: var(--accent);
+  color: var(--accent-contrast);
 }
 
 .secondary-button {
-  background: rgba(77, 77, 77, 0.08);
-  color: var(--ink-900);
+  background: transparent;
+  border-color: var(--border);
+  color: var(--text-body);
 }
 
-.primary-button:hover,
-.secondary-button:hover {
-  transform: translateY(-1px);
+.primary-button:hover:not(:disabled) {
+  background: var(--accent-hover);
 }
 
-.primary-button:disabled {
-  opacity: 0.6;
+.secondary-button:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--text-faint);
+}
+
+.primary-button:disabled,
+.secondary-button:disabled {
+  opacity: 0.5;
   cursor: not-allowed;
-  box-shadow: none;
-  transform: none;
 }
 
 .loading-state {

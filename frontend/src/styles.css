@@ -2016,12 +2016,11 @@ h3 {
   background: var(--accent-soft);
 }
 
-/* Slim, flat chat title row aligned to the chat measure. */
+/* Slim, flat, full-width chat title row: title hard-left, actions hard-right
+   (only rendered once a conversation has messages). */
 .workspace-chat-shell > .chat-toolbar {
   width: 100%;
-  max-width: 768px;
-  margin-inline: auto;
-  padding: 4px 8px;
+  padding: 8px 12px;
 }
 
 .workspace-chat-shell > .chat-toolbar h3 {

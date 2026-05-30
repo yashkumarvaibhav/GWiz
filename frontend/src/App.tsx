@@ -2793,6 +2793,7 @@ export default function App() {
 
               <section className="workspace-chat-panel panel-surface">
                 <div className="chat-shell workspace-chat-shell">
+                  {activeSession && activeSession.messages.length > 0 ? (
                   <div className="chat-toolbar">
                     <div className="chat-toolbar-title">
                       {sessionRenameOpen ? (
@@ -2872,6 +2873,7 @@ export default function App() {
                       ) : null}
                     </div>
                   </div>
+                  ) : null}
 
                   <div className="workspace-chat-content">
                     {contextLabel ? <div className="info-banner chat-context-banner">{contextLabel}</div> : null}

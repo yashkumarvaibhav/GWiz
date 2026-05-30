@@ -2001,11 +2001,20 @@ h3 {
 .greeting-headline {
   font-family: var(--font-serif);
   font-weight: 500;
-  font-size: clamp(1.7rem, 3vw, 2.1rem);
+  font-size: clamp(2.1rem, 3.2vw, 2.6rem);
   line-height: 1.15;
   letter-spacing: -0.01em;
   color: var(--text-strong);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
   max-width: none;
+}
+
+.greeting-mark {
+  color: var(--accent);
+  flex: 0 0 auto;
 }
 
 .greeting-subtitle {

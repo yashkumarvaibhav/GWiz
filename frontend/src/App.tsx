@@ -8,6 +8,7 @@ import {
   PanelRightOpen,
   Plus,
   Search,
+  Sparkles,
 } from "lucide-react";
 
 import {
@@ -3040,7 +3041,10 @@ export default function App() {
                       </>
                       ) : (
                         <div className="chat-empty-cluster">
-                          <h1 className="greeting-headline">{greeting}</h1>
+                          <h1 className="greeting-headline">
+                            <Sparkles className="greeting-mark" size={26} aria-hidden="true" />
+                            <span>{greeting}</span>
+                          </h1>
                           {composerForm}
                           <div className="starter-grid">
                             {starterPrompts.map((prompt) => (

@@ -222,6 +222,46 @@ button {
   border-radius: 0;
 }
 
+/* --- Phase 10.2: sidebar type scale + thin scrollbars (claude-like) --- */
+.conversation-rail-label {
+  margin: 10px 6px 2px;
+  font-size: 0.7rem;
+  letter-spacing: 0.08em;
+  color: var(--text-faint);
+}
+
+.workspace-conversations .session-row-title {
+  font-size: 0.875rem;
+  font-weight: 450;
+}
+
+.conversation-rail,
+.workspace-transcript {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+.conversation-rail::-webkit-scrollbar,
+.workspace-transcript::-webkit-scrollbar {
+  width: 8px;
+}
+
+.conversation-rail::-webkit-scrollbar-track,
+.workspace-transcript::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.conversation-rail::-webkit-scrollbar-thumb,
+.workspace-transcript::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 999px;
+}
+
+.conversation-rail::-webkit-scrollbar-thumb:hover,
+.workspace-transcript::-webkit-scrollbar-thumb:hover {
+  background: var(--text-faint);
+}
+
 .rail-brand {
   padding: 4px 6px 2px;
 }

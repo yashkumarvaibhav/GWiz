@@ -1004,6 +1004,7 @@ export default function App() {
   const [destructiveConfirmed, setDestructiveConfirmed] = useState(false);
   const [confirmationDraft, setConfirmationDraft] = useState({ to: "", subject: "", body: "" });
   const [conversationsCollapsed, setConversationsCollapsed] = useState(false);
+  const [pendingSearchFocus, setPendingSearchFocus] = useState(false);
   const [sessionSearch, setSessionSearch] = useState("");
   const [draft, setDraft] = useState("");
   const [driveDetailLoading, setDriveDetailLoading] = useState(false);
@@ -1063,7 +1064,19 @@ export default function App() {
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const workspaceColumnsRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  const railSearchRef = useRef<HTMLInputElement | null>(null);
   const activeGenericPanelService = isGenericPanelService(activeService) ? activeService : null;
+
+  // When the collapsed-rail search icon expands the sidebar, the search input only mounts
+  // after the expand render, so focus it on the next frame once expanded.
+  useEffect(() => {
+    if (!conversationsCollapsed && pendingSearchFocus) {
+      const frame = requestAnimationFrame(() => railSearchRef.current?.focus());
+      setPendingSearchFocus(false);
+      return () => cancelAnimationFrame(frame);
+    }
+    return undefined;
+  }, [conversationsCollapsed, pendingSearchFocus]);
 
   // Default the service pane collapsed on narrow viewports (open on desktop). Runs once on
   // mount so it sets the initial state without fighting later manual toggles.
@@ -2719,11 +2732,25 @@ export default function App() {
                       className="rail-search-input"
                       onChange={(event) => setSessionSearch(event.target.value)}
                       placeholder="Search chats"
+                      ref={railSearchRef}
                       type="text"
                       value={sessionSearch}
                     />
                   </div>
-                ) : null}
+                ) : (
+                  <button
+                    aria-label="Search conversations"
+                    className="icon-button rail-collapsed-search"
+                    onClick={() => {
+                      setConversationsCollapsed(false);
+                      setPendingSearchFocus(true);
+                    }}
+                    title="Search"
+                    type="button"
+                  >
+                    <Search size={18} aria-hidden="true" />
+                  </button>
+                )}
 
                 {!conversationsCollapsed ? (
                   <div className="session-list conversation-rail" onScroll={handleSessionListScroll}>
@@ -2788,7 +2815,21 @@ export default function App() {
                       </button>
                     </div>
                   </div>
-                ) : null}
+                ) : (
+                  <button
+                    aria-label="Expand sidebar"
+                    className="rail-collapsed-account"
+                    onClick={() => setConversationsCollapsed(false)}
+                    title={user.email}
+                    type="button"
+                  >
+                    {user.picture_url ? (
+                      <img alt={user.name ?? user.email} className="user-avatar account-avatar" src={user.picture_url} />
+                    ) : (
+                      <div className="user-avatar placeholder account-avatar">{(user.name ?? user.email).slice(0, 1)}</div>
+                    )}
+                  </button>
+                )}
               </aside>
 
               <section className="workspace-chat-panel panel-surface">

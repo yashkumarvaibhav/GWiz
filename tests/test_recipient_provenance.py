@@ -186,6 +186,39 @@ def test_resolve_attendee_multiple_matches_do_not_arm_send(monkeypatch: pytest.M
     assert proposed["confirmation"]["preview"]["to"] == []
 
 
+def test_resolve_attendee_selected_candidate_can_be_re_resolved_and_armed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Continuation flow: after ambiguity, re-resolving the chosen candidate refreshes provenance."""
+    responses = [
+        (
+            [("Anjali Rao", "anjali.rao@example.com"), ("Anjali Mehta", "anjali.mehta@example.com")],
+            [],
+        ),
+        ([("Anjali Mehta", "anjali.mehta@example.com")], []),
+    ]
+
+    def fake_grounded_matches(user_id: str, query: str):
+        return responses.pop(0)
+
+    monkeypatch.setattr(ce, "_grounded_recipient_matches", fake_grounded_matches)
+    ctx = ce.RecipientProvenanceContext()
+
+    first = ce._agent_tool_resolve_attendee("u", query="anjali", context=ctx)
+    assert first["match_count"] == 2
+    assert not ctx.allows("anjali.mehta@example.com")
+
+    selected = ce._agent_tool_resolve_attendee("u", query="Anjali Mehta", context=ctx)
+    assert selected["match_count"] == 1
+    assert ctx.allows("anjali.mehta@example.com")
+
+    proposed = ce._agent_tool_propose_send_email(
+        user_id="u", to=["anjali.mehta@example.com"], subject="x", body="hi", context=ctx
+    )
+    assert proposed["confirmation"]["preview"]["to"] == ["anjali.mehta@example.com"]
+    assert proposed["confirmation"]["argv"]
+
+
 def test_resolve_attendee_multiple_matches_do_not_arm_event(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         ce,

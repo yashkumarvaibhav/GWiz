@@ -2262,7 +2262,8 @@ def _calendar_notification_is_opaque(argv: list[str], body: Mapping[str, Any], a
     if verb not in {"delete", "move", "patch", "update"}:
         return False
     send_updates = _clean_text(str(body.get("sendUpdates") or "")).lower()
-    if send_updates in {"", "none"}:
+    send_notifications = _clean_text(str(body.get("sendNotifications") or "")).lower()
+    if send_updates in {"", "none"} and send_notifications not in {"1", "true", "yes"}:
         return False
     return not attendee_emails
 

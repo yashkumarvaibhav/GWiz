@@ -513,6 +513,16 @@ def test_validate_rejects_opaque_calendar_notification_update() -> None:
         ce._validate_mutation_argv(argv, ce.RecipientProvenanceContext())
 
 
+def test_validate_rejects_legacy_opaque_calendar_notification_update() -> None:
+    argv = [
+        "calendar", "events", "patch",
+        "--params", json.dumps({"calendarId": "primary", "eventId": "e1", "sendNotifications": True}),
+        "--json", json.dumps({"summary": "New title"}),
+    ]
+    with pytest.raises(ValueError, match="hidden attendees"):
+        ce._validate_mutation_argv(argv, ce.RecipientProvenanceContext())
+
+
 def test_validate_rejects_stale_opaque_calendar_notification_confirmation() -> None:
     argv = [
         "calendar", "events", "patch",

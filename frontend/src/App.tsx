@@ -2547,7 +2547,7 @@ export default function App() {
         disabled={chatBusy}
         onChange={(event) => setDraft(event.target.value)}
         onKeyDown={handleComposerKeyDown}
-        placeholder="Ask for Gmail or Calendar reads, or prepare a change that must be approved before execution..."
+        placeholder="How can I help with your workspace?"
         ref={composerRef}
         rows={1}
         value={draft}

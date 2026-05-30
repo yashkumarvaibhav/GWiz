@@ -6,6 +6,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from backend.chat_engine import (
+    RECIPIENT_PREVIEW_KINDS,
     build_confirmation_argv,
     confirmation_cancel_message,
     confirmation_resolution_message,
@@ -313,7 +314,14 @@ def _merged_preview(preview: dict, payload: EditConfirmationRequest | None) -> d
         existing = merged.get("grounded_recipients")
         grounded = list(existing) if isinstance(existing, list) else []
         grounded.extend(payload.to)
-        merged["grounded_recipients"] = grounded
+        deduped_grounded: list[str] = []
+        seen: set[str] = set()
+        for email in grounded:
+            key = str(email).strip().lower()
+            if key and key not in seen:
+                seen.add(key)
+                deduped_grounded.append(str(email))
+        merged["grounded_recipients"] = deduped_grounded
     if payload.subject is not None:
         merged["subject"] = payload.subject
     if payload.body is not None:
@@ -338,7 +346,7 @@ def approve_confirmation(
         )
     preview = json.loads(str(confirmation_row["preview_json"]))
     kind = str(preview.get("kind") or "")
-    if kind in {"gmail.draft", "gmail.send", "calendar.event_invite"}:
+    if kind in RECIPIENT_PREVIEW_KINDS:
         try:
             argv = build_confirmation_argv(preview, user_id=current_user.id)
         except ValueError as exc:

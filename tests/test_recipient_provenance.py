@@ -348,6 +348,16 @@ def test_edit_stamps_manual_recipient_as_grounded() -> None:
     ]
 
 
+def test_edit_dedupes_manual_recipient_provenance() -> None:
+    preview = {
+        "kind": "gmail.send",
+        "to": ["typed@example.com"],
+        "grounded_recipients": ["typed@example.com"],
+    }
+    merged = _merged_preview(preview, EditConfirmationRequest(to=["typed@example.com", "other@example.com"]))
+    assert merged["grounded_recipients"] == ["typed@example.com", "other@example.com"]
+
+
 def test_edit_rejects_invalid_manual_recipient() -> None:
     preview = {"kind": "gmail.send", "to": [], "grounded_recipients": []}
     with pytest.raises(ValueError, match="valid email"):

@@ -1878,6 +1878,7 @@ h3 {
   background: transparent;
   border-radius: 0;
   padding: 8px 8px 24px;
+  gap: 22px;
 }
 
 /* Empty state: centered serif greeting + quiet starter chips. */
@@ -1951,25 +1952,64 @@ h3 {
   color: var(--text-body);
 }
 
+/* --- Phase 5: user bubble / assistant full-width (claude.ai split) --- */
 .message-card {
-  border-radius: 20px;
-  padding: 14px 16px;
-  border: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.92);
+  display: flex;
+  flex-direction: column;
+  border: 0;
+  padding: 0;
+  background: transparent;
 }
 
+/* Assistant: full-width plain prose, no bubble, no avatar. */
+.message-card.assistant {
+  align-items: stretch;
+}
+
+/* User: right-aligned rounded bubble, faint teal tint, capped width. */
 .message-card.user {
-  border-color: rgba(63, 173, 168, 0.24);
-  background: rgba(63, 173, 168, 0.08);
+  align-items: flex-end;
 }
 
-.message-role {
-  display: inline-block;
-  margin-bottom: 8px;
-  font-size: 0.75rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--ink-700);
+.message-card.user .message-body {
+  max-width: 78%;
+  padding: 10px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-user-bubble);
+  color: var(--text-strong);
+}
+
+/* Copy-on-hover action under assistant messages. */
+.message-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 4px;
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+
+.message-card.assistant:hover .message-actions,
+.message-actions:focus-within {
+  opacity: 1;
+}
+
+.message-action-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.message-action-button:hover {
+  background: var(--bg-hover);
+  color: var(--text-strong);
 }
 
 .message-body,

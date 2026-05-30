@@ -1059,6 +1059,7 @@ export default function App() {
   const [threadMetaExpanded, setThreadMetaExpanded] = useState(false);
   const user = useAuthStore((state) => state.user);
   const [expandedMessageIds, setExpandedMessageIds] = useState<string[]>([]);
+  const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const workspaceColumnsRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const activeGenericPanelService = isGenericPanelService(activeService) ? activeService : null;
@@ -2843,12 +2844,32 @@ export default function App() {
                                   : undefined;
                               return (
                                 <article className={`message-card ${message.role === "user" ? "user" : "assistant"}`} key={message.id}>
-                                  <span className="message-role">{message.role === "user" ? "You" : "Assistant"}</span>
                                   {message.role === "assistant" ? (
                                     <MarkdownMessage content={message.content} />
                                   ) : (
                                     <p className="message-body">{message.content}</p>
                                   )}
+                                  {message.role === "assistant" && message.content.trim() ? (
+                                    <div className="message-actions">
+                                      <button
+                                        aria-label="Copy message"
+                                        className="message-action-button"
+                                        onClick={() => {
+                                          void navigator.clipboard?.writeText(message.content);
+                                          setCopiedMessageId(message.id);
+                                          window.setTimeout(
+                                            () => setCopiedMessageId((current) => (current === message.id ? null : current)),
+                                            1500,
+                                          );
+                                        }}
+                                        title="Copy"
+                                        type="button"
+                                      >
+                                        <Copy size={14} aria-hidden="true" />
+                                        <span>{copiedMessageId === message.id ? "Copied" : "Copy"}</span>
+                                      </button>
+                                    </div>
+                                  ) : null}
                                   {showClarification && clarification && activeSession ? (
                                     <ClarificationCard
                                       clarification={clarification}

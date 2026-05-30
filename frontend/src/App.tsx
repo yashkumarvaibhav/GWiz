@@ -1032,6 +1032,10 @@ export default function App() {
   const [healthError, setHealthError] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [chatActionsMenuOpen, setChatActionsMenuOpen] = useState(false);
+  const [rowMenuOpenId, setRowMenuOpenId] = useState<string | null>(null);
+  const [rowRenameId, setRowRenameId] = useState<string | null>(null);
+  const [rowRenameDraft, setRowRenameDraft] = useState("");
+  const [rowDeleteConfirmId, setRowDeleteConfirmId] = useState<string | null>(null);
   const [dismissedBanners, setDismissedBanners] = useState<Set<string>>(() => new Set());
   const dismissBanner = (key: string) =>
     setDismissedBanners((prev) => {
@@ -1097,10 +1101,39 @@ export default function App() {
     };
   }, [chatActionsMenuOpen]);
 
-  // Reset the menu when switching conversations.
+  // Reset the menus when switching conversations.
   useEffect(() => {
     setChatActionsMenuOpen(false);
+    setRowMenuOpenId(null);
+    setRowRenameId(null);
+    setRowDeleteConfirmId(null);
   }, [activeSession?.session.id]);
+
+  // Per-row conversation menu: close on outside click / Escape, listeners only while open.
+  useEffect(() => {
+    if (!rowMenuOpenId) {
+      return undefined;
+    }
+    const handleMouseDown = (event: MouseEvent) => {
+      const target = event.target as Element | null;
+      if (!target?.closest?.(".session-row-menu-wrap")) {
+        setRowMenuOpenId(null);
+        setRowDeleteConfirmId(null);
+      }
+    };
+    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setRowMenuOpenId(null);
+        setRowDeleteConfirmId(null);
+      }
+    };
+    document.addEventListener("mousedown", handleMouseDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleMouseDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [rowMenuOpenId]);
 
   // When the collapsed-rail search icon expands the sidebar, the search input only mounts
   // after the expand render, so focus it on the next frame once expanded.
@@ -1783,6 +1816,56 @@ export default function App() {
       setChatError(requestError instanceof Error ? requestError.message : "Unable to open the selected conversation.");
     } finally {
       setChatBootstrapping(false);
+    }
+  };
+
+  // Id-based rename/delete for the per-row and title menus (operate on any session, not
+  // just the active one).
+  const renameSessionById = async (sessionId: string, nextTitleRaw: string) => {
+    const nextTitle = nextTitleRaw.trim();
+    if (!nextTitle) {
+      setRowRenameId(null);
+      return;
+    }
+    try {
+      const updatedSession = await renameSession(sessionId, nextTitle);
+      syncSessionSummary(updatedSession);
+      setActiveSession((currentSession) =>
+        currentSession && currentSession.session.id === updatedSession.id
+          ? { ...currentSession, session: updatedSession }
+          : currentSession,
+      );
+      setChatError(null);
+    } catch (requestError) {
+      setChatError(requestError instanceof Error ? requestError.message : "Unable to rename the conversation.");
+    } finally {
+      setRowRenameId(null);
+    }
+  };
+
+  const deleteSessionById = async (sessionId: string) => {
+    try {
+      await deleteSession(sessionId);
+      const remainingSessions = sessions.filter((session) => session.id !== sessionId);
+      setSessions(remainingSessions);
+      setRowMenuOpenId(null);
+      setRowDeleteConfirmId(null);
+      setChatError(null);
+
+      // Only re-route the active conversation if it's the one being deleted.
+      if (activeSession?.session.id === sessionId) {
+        if (remainingSessions[0]) {
+          const nextDetail = await fetchSession(remainingSessions[0].id);
+          setActiveSession(nextDetail);
+        } else {
+          const session = await createSession("New conversation");
+          const detail = await fetchSession(session.id);
+          setSessions([session]);
+          setActiveSession(detail);
+        }
+      }
+    } catch (requestError) {
+      setChatError(requestError instanceof Error ? requestError.message : "Unable to delete the conversation.");
     }
   };
 
@@ -2810,15 +2893,96 @@ export default function App() {
                       }
 
                       return visibleSessions.map((session) => (
-                        <button
-                          className={`session-row ${activeSession?.session.id === session.id ? "active" : ""}`}
+                        <div
+                          className={`session-row ${activeSession?.session.id === session.id ? "active" : ""} ${rowMenuOpenId === session.id ? "menu-open" : ""}`}
                           key={session.id}
-                          onClick={() => void openSession(session.id)}
-                          type="button"
                         >
-                          <span className="session-row-title">{session.title || "Untitled conversation"}</span>
-                          <span className="session-row-meta">Updated {formatSessionTimestamp(session.updated_at)}</span>
-                        </button>
+                          {rowRenameId === session.id ? (
+                            <input
+                              aria-label="Rename conversation"
+                              autoFocus
+                              className="session-row-rename"
+                              onBlur={() => void renameSessionById(session.id, rowRenameDraft)}
+                              onChange={(event) => setRowRenameDraft(event.target.value)}
+                              onClick={(event) => event.stopPropagation()}
+                              onKeyDown={(event) => {
+                                if (event.key === "Enter") {
+                                  event.preventDefault();
+                                  void renameSessionById(session.id, rowRenameDraft);
+                                } else if (event.key === "Escape") {
+                                  setRowRenameId(null);
+                                }
+                              }}
+                              value={rowRenameDraft}
+                            />
+                          ) : (
+                            <button
+                              className="session-row-open"
+                              onClick={() => void openSession(session.id)}
+                              onDoubleClick={() => {
+                                setRowRenameId(session.id);
+                                setRowRenameDraft(session.title || "Untitled conversation");
+                              }}
+                              type="button"
+                            >
+                              <span className="session-row-title">{session.title || "Untitled conversation"}</span>
+                              <span className="session-row-meta">Updated {formatSessionTimestamp(session.updated_at)}</span>
+                            </button>
+                          )}
+                          <div className="session-row-menu-wrap">
+                            <button
+                              aria-expanded={rowMenuOpenId === session.id}
+                              aria-haspopup="menu"
+                              aria-label="Conversation actions"
+                              className="session-row-menu-btn"
+                              onClick={() => {
+                                setRowMenuOpenId((current) => (current === session.id ? null : session.id));
+                                setRowDeleteConfirmId(null);
+                              }}
+                              title="Conversation actions"
+                              type="button"
+                            >
+                              <MoreHorizontal size={16} aria-hidden="true" />
+                            </button>
+                            {rowMenuOpenId === session.id ? (
+                              <div className="chat-actions-menu" role="menu">
+                                {rowDeleteConfirmId === session.id ? (
+                                  <button
+                                    className="chat-actions-menu-item danger"
+                                    onClick={() => void deleteSessionById(session.id)}
+                                    role="menuitem"
+                                    type="button"
+                                  >
+                                    Confirm delete
+                                  </button>
+                                ) : (
+                                  <>
+                                    <button
+                                      className="chat-actions-menu-item"
+                                      onClick={() => {
+                                        setRowMenuOpenId(null);
+                                        setRowRenameId(session.id);
+                                        setRowRenameDraft(session.title || "Untitled conversation");
+                                      }}
+                                      role="menuitem"
+                                      type="button"
+                                    >
+                                      Rename
+                                    </button>
+                                    <button
+                                      className="chat-actions-menu-item danger"
+                                      onClick={() => setRowDeleteConfirmId(session.id)}
+                                      role="menuitem"
+                                      type="button"
+                                    >
+                                      Delete
+                                    </button>
+                                  </>
+                                )}
+                              </div>
+                            ) : null}
+                          </div>
+                        </div>
                       ));
                     })()}
 

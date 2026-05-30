@@ -3246,3 +3246,78 @@ h3 {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
+
+/* --- Phase 10.7: per-row conversation menu (Rename / Delete) --- */
+.session-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0;
+}
+
+.session-row-open {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 0;
+  background: transparent;
+  border-radius: var(--radius-sm);
+  color: var(--text-strong);
+  text-align: left;
+  cursor: pointer;
+}
+
+.session-row-rename {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 2px 4px;
+  padding: 6px 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-raised);
+  color: var(--text-strong);
+  font: inherit;
+  font-size: 0.875rem;
+  outline: none;
+}
+
+.session-row-menu-wrap {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.session-row-menu-btn {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin-right: 4px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 140ms ease, background 140ms ease;
+}
+
+.session-row:hover .session-row-menu-btn,
+.session-row.menu-open .session-row-menu-btn,
+.session-row-menu-btn:focus-visible {
+  opacity: 1;
+}
+
+.session-row-menu-btn:hover {
+  background: rgba(51, 51, 51, 0.08);
+  color: var(--text-strong);
+}
+
+.session-row-open:focus-visible,
+.session-row-menu-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}

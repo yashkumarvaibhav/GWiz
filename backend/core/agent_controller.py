@@ -108,11 +108,10 @@ class AgentController:
             resolved_emails = []
             for p in parsed.participants:
                 p_clean = p.lower().strip()
-                if p_clean and p_clean != "you":
-                    if "@" in p_clean:
-                        resolved_emails.append(p_clean)
-                    else:
-                        resolved_emails.append(f"{p_clean}@iiitd.ac.in")
+                # Only check availability for participants given as real email addresses;
+                # never fabricate an org-domain address from a bare name.
+                if p_clean and p_clean != "you" and "@" in p_clean:
+                    resolved_emails.append(p_clean)
             
             for email in resolved_emails:
                 blocks, s_source, error_reason = self.calendar_service.list_availability(
@@ -239,17 +238,14 @@ class AgentController:
 
         recipient_email = extract_email_address(inbox_context.get("sender", ""))
         
-        # MOCK DIRECTORY: Organizational resolution for explicit manual intents lacking email context
+        # Use only recipient addresses the user explicitly provided; never fabricate an
+        # org-domain address from a bare name (recipient-provenance: no @iiitd.ac.in guessing).
         if not recipient_email and parsed.participants:
-            resolved_emails = []
-            for p in parsed.participants:
-                p_clean = p.lower().strip()
-                if p_clean and p_clean != "you":
-                    if "@" in p_clean:
-                        resolved_emails.append(p_clean)
-                    else:
-                        # Simulated directory resolution for same-domain contacts
-                        resolved_emails.append(f"{p_clean}@iiitd.ac.in")
+            resolved_emails = [
+                p.lower().strip()
+                for p in parsed.participants
+                if p and p.lower().strip() not in ("", "you") and "@" in p
+            ]
             if resolved_emails:
                 recipient_email = ", ".join(resolved_emails)
 

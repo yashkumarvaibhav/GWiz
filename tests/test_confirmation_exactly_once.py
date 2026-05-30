@@ -13,6 +13,7 @@ proceed; the other gets HTTP 409.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import tempfile
 import threading
@@ -41,7 +42,12 @@ def temp_db(monkeypatch: pytest.MonkeyPatch) -> Path:
     get_settings.cache_clear()
 
 
-def _seed_pending_conf(conf_id: str = "conf_test") -> None:
+def _seed_pending_conf(
+    conf_id: str = "conf_test",
+    *,
+    argv: list[str] | None = None,
+    preview: dict | None = None,
+) -> None:
     conn = connect()
     try:
         now = datetime.now(UTC).isoformat()
@@ -59,9 +65,14 @@ def _seed_pending_conf(conf_id: str = "conf_test") -> None:
             """
             INSERT INTO confirmations (id, chat_session_id, user_id, argv_json,
                 preview_json, risk_class, status, created_at)
-            VALUES (?, 's1', 'u1', '[]', '{}', 'mutation', 'pending', ?)
+            VALUES (?, 's1', 'u1', ?, ?, 'mutation', 'pending', ?)
             """,
-            (conf_id, now),
+            (
+                conf_id,
+                json.dumps(argv if argv is not None else []),
+                json.dumps(preview if preview is not None else {}),
+                now,
+            ),
         )
         conn.commit()
     finally:
@@ -176,5 +187,63 @@ def test_http_approve_returns_409_on_second_concurrent_request(
         # cause the mutation to fire again.
         resp = client.post("/confirmations/conf_race/approve")
         assert resp.status_code == 409, resp.text
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+
+
+def test_http_approve_validation_failure_restores_pending(temp_db: Path) -> None:
+    from fastapi.testclient import TestClient
+    from backend.dependencies import CurrentUser, get_current_user
+    from backend.main import app
+
+    _seed_pending_conf(
+        "conf_invalid_approve",
+        preview={
+            "kind": "gmail.send",
+            "to": ["not-an-email"],
+            "grounded_recipients": ["not-an-email"],
+            "subject": "x",
+            "body": "hi",
+        },
+    )
+
+    def _user() -> CurrentUser:
+        return CurrentUser(session_id="ws", id="u1", email="u1@x.x", scopes=[])
+
+    app.dependency_overrides[get_current_user] = _user
+    try:
+        client = TestClient(app)
+        resp = client.post("/confirmations/conf_invalid_approve/approve")
+        assert resp.status_code == 400, resp.text
+        assert _get_status("conf_invalid_approve") == "pending"
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+
+
+def test_http_edit_validation_failure_restores_pending(temp_db: Path) -> None:
+    from fastapi.testclient import TestClient
+    from backend.dependencies import CurrentUser, get_current_user
+    from backend.main import app
+
+    _seed_pending_conf(
+        "conf_invalid_edit",
+        preview={
+            "kind": "gmail.send",
+            "to": [],
+            "grounded_recipients": [],
+            "subject": "x",
+            "body": "hi",
+        },
+    )
+
+    def _user() -> CurrentUser:
+        return CurrentUser(session_id="ws", id="u1", email="u1@x.x", scopes=[])
+
+    app.dependency_overrides[get_current_user] = _user
+    try:
+        client = TestClient(app)
+        resp = client.post("/confirmations/conf_invalid_edit/edit", json={"to": ["anjali"]})
+        assert resp.status_code == 400, resp.text
+        assert _get_status("conf_invalid_edit") == "pending"
     finally:
         app.dependency_overrides.pop(get_current_user, None)

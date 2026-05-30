@@ -69,6 +69,7 @@ class _FakeStructuredProvider:
         schema: type[BaseModel],
         system_instruction: str,
         contents: list[types.Content],
+        sampling: Any = None,
     ) -> BaseModel:
         self.calls.append({
             "schema": schema,

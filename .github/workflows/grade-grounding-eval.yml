@@ -1,0 +1,93 @@
+# HALLUCINATION_MITIGATION_PLAN.md §6 + §14 PR-3 #24.
+#
+# Runs the grade-grounding eval suite (tests/eval/grade_grounding/) on every
+# PR that touches the files which can break R1/R2/R3/R4/R5 contracts:
+# - backend/chat_engine.py            — the LLM loop + dispatcher
+# - backend/agents/planner_graph.py   — the planner + synthesize
+# - backend/agents/planner.py         — process_turn surfacing
+# - backend/llm/providers.py          — provider interface + sampling
+# - backend/services/gws_compose.py   — composers (R3)
+# - backend/core/present_table.py     — R2 validator
+# - backend/core/markdown_table_detector.py — R2 prose gate
+# - backend/observability/grounding.py — R6 telemetry
+# - backend/api/sessions.py           — telemetry + tool_grounded wiring
+# - backend/api/confirmations.py / clarifications.py — ToolExecution.id pass-through
+# - tests/eval/grade_grounding/**      — the eval set itself
+#
+# The job runs the eval-only path (~ 1 second locally) plus the broader
+# suites the eval depends on (the R1 gate, the present_table validator,
+# the markdown-table detector, the panel-snapshot extractor, and the
+# synthesize bypass). Anything red blocks the merge.
+
+name: grade-grounding-eval
+
+on:
+  pull_request:
+    paths:
+      - "backend/chat_engine.py"
+      - "backend/agents/planner_graph.py"
+      - "backend/agents/planner.py"
+      - "backend/llm/providers.py"
+      - "backend/services/gws_compose.py"
+      - "backend/core/present_table.py"
+      - "backend/core/markdown_table_detector.py"
+      - "backend/observability/grounding.py"
+      - "backend/api/sessions.py"
+      - "backend/api/confirmations.py"
+      - "backend/api/clarifications.py"
+      - "tests/eval/grade_grounding/**"
+      - "tests/test_verification_intent_gate.py"
+      - "tests/test_present_table_validator.py"
+      - "tests/test_markdown_table_detector.py"
+      - "tests/test_structured_blocks_transport.py"
+      - "tests/test_panel_snapshot_grounding.py"
+      - "tests/test_grounding_telemetry.py"
+      - "tests/agents/test_synthesize_structured_blocks.py"
+      - "pyproject.toml"
+      - "requirements.txt"
+      - ".github/workflows/grade-grounding-eval.yml"
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .
+          # Tests require pytest separately (not a runtime dep).
+          pip install pytest pytest-asyncio
+
+      - name: Run the grade-grounding eval set
+        run: |
+          # The eval set is fast (~1s) and covers AC1/AC2/AC4 end-to-end
+          # for the simple-loop path with stubbed gws_compose payloads.
+          python -m pytest tests/eval/grade_grounding/ -q --no-header
+
+      - name: Run the R1/R2/R4/R6 protection suites
+        run: |
+          # These suites guard the structural primitives the eval set
+          # depends on. If they regress the eval would still pass on
+          # happy-path inputs but the protective contracts would be
+          # broken. Running them here catches that.
+          python -m pytest \
+            tests/test_verification_intent_gate.py \
+            tests/test_present_table_validator.py \
+            tests/test_markdown_table_detector.py \
+            tests/test_structured_blocks_transport.py \
+            tests/test_panel_snapshot_grounding.py \
+            tests/test_grounding_telemetry.py \
+            tests/agents/test_synthesize_structured_blocks.py \
+            tests/agents/test_plan_execute_progress.py \
+            tests/test_chat_engine_characterisation.py \
+            tests/test_gws_compose.py \
+            -q --no-header

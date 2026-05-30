@@ -17,11 +17,14 @@ Design:
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
+
+_logger = logging.getLogger("workspace_chat.observability")
 
 # langsmith is in pyproject.toml as a required dep, but the helper is built
 # defensively in case future packaging changes make it optional.
@@ -280,3 +283,28 @@ def tool_span(
             yield run
     except Exception:  # pragma: no cover
         yield _NullSpan()
+
+
+def emit_event(name: str, *, metadata: dict[str, Any] | None = None) -> None:
+    """Fire-and-forget structured observability event.
+
+    Always logs via the python logger (so events are visible in stdout/file
+    logs even when LangSmith is off). When tracing is enabled this could
+    additionally attach to the active langsmith run, but doing so reliably
+    from outside an open `with` block requires deeper integration than this
+    helper provides today — the log line is the durable record.
+
+    HALLUCINATION_MITIGATION_PLAN.md §5 R1 fires
+    `verification_intent_gate.retry` and `verification_intent_gate.refused`.
+    §5 R6 will use the same helper for `numeric_grounding.turn_summary`.
+
+    Never raises: telemetry failures must not break chat (invariant I4).
+    """
+    try:
+        _logger.info("observability.event", extra={
+            "event": name,
+            "event_metadata": metadata or {},
+        })
+    except Exception:
+        # The python logger should never fail, but be defensive anyway.
+        pass

@@ -137,6 +137,17 @@ class Settings(BaseSettings):
     # simple loop) but planner spans appear in LangSmith. M3 lands real
     # planning behavior behind this same flag.
     chat_planner_mode: str = "off"
+    # HALLUCINATION_MITIGATION_PLAN.md §5 R1 + §12: backend verification-intent
+    # gate. When 'on' (default), a "recheck"/"verify"-style user message after
+    # a tool-grounded assistant turn must trigger a fresh read-only tool call
+    # or return a fixed refusal. 'off' restores the legacy advisory-only
+    # behaviour and is used for soak comparisons.
+    verification_intent_gate: str = "on"
+    # HALLUCINATION_MITIGATION_PLAN.md §5 B4 + §12: how stale a panel
+    # snapshot can be before B4 stops trusting it as a grounding source.
+    # Default 30 s. Codex amendment #8 binds the invariant to
+    # "freshness + same-turn-scope"; the exact number is configurable.
+    panel_snapshot_max_age_seconds: int = 30
 
     @property
     def cors_origin_list(self) -> list[str]:

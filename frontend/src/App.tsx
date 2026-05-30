@@ -38,6 +38,7 @@ import {
   submitClarificationAnswer,
 } from "./api";
 import { ClarificationCard } from "./components/ClarificationCard";
+import { StructuredBlocksRenderer } from "./components/StructuredBlocksRenderer";
 import { DismissibleBanner } from "./components/DismissibleBanner";
 import { MarkdownMessage } from "./components/MarkdownMessage";
 import { SettingsPanel } from "./components/SettingsPanel";
@@ -93,6 +94,12 @@ type GenericPanelState = {
   activeCollectionId: string | null;
   query: string;
   activeItem: GenericPanelRow | null;
+  // HALLUCINATION_MITIGATION_PLAN.md §5 B4 + post-PR-3 review fix:
+  // ISO8601 timestamp captured when activeItem was last refreshed. Used
+  // by buildViewContext to assemble the panel_snapshot so the backend's
+  // _extract_fresh_panel_snapshot can decide whether to trust the
+  // snapshot under PANEL_SNAPSHOT_MAX_AGE_SECONDS (default 30s).
+  activeItemFetchedAt: string | null;
   loading: boolean;
   detailLoading: boolean;
   error: string | null;
@@ -108,6 +115,7 @@ function createEmptyGenericPanelState(): GenericPanelState {
     activeCollectionId: null,
     query: "",
     activeItem: null,
+    activeItemFetchedAt: null,
     loading: false,
     detailLoading: false,
     error: null,
@@ -1607,6 +1615,7 @@ export default function App() {
             collections: listing.collections,
             activeCollectionId,
             activeItem: detail?.item ?? null,
+            activeItemFetchedAt: detail?.item ? new Date().toISOString() : null,
             loading: false,
             detailLoading: false,
             error: null,
@@ -1971,6 +1980,7 @@ export default function App() {
       setGenericPanel((current) => ({
         ...current,
         activeItem: detail.item,
+        activeItemFetchedAt: new Date().toISOString(),
         error: null,
       }));
     } catch (requestError) {
@@ -2095,6 +2105,23 @@ export default function App() {
       }
     }
 
+    // HALLUCINATION_MITIGATION_PLAN.md §5 B4 + post-PR-3 review fix:
+    // attach a panel_snapshot when the user is staring at a classroom
+    // course panel. The backend's _extract_fresh_panel_snapshot wraps
+    // this into a synthetic ToolExecution the present_table validator
+    // can cite, so the LLM doesn't need to re-fetch the same data.
+    const panelSnapshot = (
+      activeGenericPanelService === "classroom"
+      && genericPanel.activeItem
+      && genericPanel.activeItemFetchedAt
+    )
+      ? {
+          service: "classroom",
+          fetched_at: genericPanel.activeItemFetchedAt,
+          payload: genericPanel.activeItem as unknown as Record<string, unknown>,
+        }
+      : undefined;
+
     if (activeGenericPanelService) {
       if (genericPanel.selectedRowIds.length > 0) {
         const selection = genericPanel.selectedRowIds
@@ -2109,7 +2136,11 @@ export default function App() {
           .filter((item): item is Record<string, unknown> => item !== null);
 
         if (selection.length > 0) {
-          return { active_service: activeGenericPanelService, selection };
+          return {
+            active_service: activeGenericPanelService,
+            selection,
+            ...(panelSnapshot ? { panel_snapshot: panelSnapshot } : {}),
+          };
         }
       }
 
@@ -2117,6 +2148,7 @@ export default function App() {
         return {
           active_service: activeGenericPanelService,
           selection: [buildGenericPanelSelectionItem(activeGenericPanelService, genericPanel.activeItem)],
+          ...(panelSnapshot ? { panel_snapshot: panelSnapshot } : {}),
         };
       }
     }
@@ -3171,6 +3203,41 @@ export default function App() {
                               const isLastAssistant =
                                 message.role === "assistant" &&
                                 messageIndex === activeSession.messages.length - 1;
+                              // Review fix High #5 + Round 3 Medium C:
+                              // "Refresh from source" re-asks the user's
+                              // ORIGINAL question prefixed with a
+                              // verification phrase. Walking back one
+                              // message is wrong when the immediately-
+                              // preceding user message is a clarification
+                              // answer — that would yield e.g.
+                              // "recheck: GRS" instead of "recheck:
+                              // marks?". We walk past clarification
+                              // answers (which carry _clarification_answer_for
+                              // in metadata_json) to find the original
+                              // user prompt.
+                              const originalUserMessage = (() => {
+                                if (!isLastAssistant) return undefined;
+                                for (let i = messageIndex - 1; i >= 0; i -= 1) {
+                                  const m = activeSession.messages[i];
+                                  if (!m || m.role !== "user") continue;
+                                  const meta = parseMessageMetadata(m.metadata_json);
+                                  // Skip clarification answers — they're
+                                  // not "the question". Use widened
+                                  // index access since the typed
+                                  // MessageMetadata doesn't list this
+                                  // internal-only key.
+                                  if (meta && (meta as unknown as Record<string, unknown>)._clarification_answer_for) {
+                                    continue;
+                                  }
+                                  return m;
+                                }
+                                return undefined;
+                              })();
+                              const refreshText = (
+                                originalUserMessage
+                                  ? `recheck: ${originalUserMessage.content}`
+                                  : "recheck"
+                              );
                               const clarification = metadata?._planner_clarification;
                               const showClarification =
                                 Boolean(clarification) && isLastAssistant && !pendingConfirmation;
@@ -3188,6 +3255,23 @@ export default function App() {
                                   ) : (
                                     <p className="message-body">{message.content}</p>
                                   )}
+                                  {message.role === "assistant" ? (
+                                    <StructuredBlocksRenderer
+                                      blocks={metadata?.structured_blocks}
+                                      onRefreshFromSource={
+                                        // PR-3 #23 + High #5 review fix:
+                                        // only show on the most recent
+                                        // assistant message; send the
+                                        // original question prefixed with
+                                        // "recheck:" so R1 arms AND the
+                                        // model knows WHAT to re-verify.
+                                        isLastAssistant
+                                          ? () => void sendMessage(refreshText)
+                                          : undefined
+                                      }
+                                      refreshDisabled={chatBusy}
+                                    />
+                                  ) : null}
                                   {message.role === "assistant" && message.content.trim() ? (
                                     <div className="message-actions">
                                       <button

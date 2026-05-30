@@ -202,6 +202,7 @@ def test_calendar_invite_argv_uses_ist_time_zone(monkeypatch: pytest.MonkeyPatch
         start=start_at.isoformat(),
         end=end_at.isoformat(),
         when_label=ce._format_calendar_event_window(start_at.isoformat(), end_at.isoformat(), False),
+        grounded=[email],
     )
 
     monkeypatch.setattr(
@@ -292,6 +293,7 @@ def test_calendar_invite_approval_rechecks_manually_entered_email(monkeypatch: p
         start=ce._rfc3339(start_at),
         end=ce._rfc3339(end_at),
         when_label=ce._format_calendar_event_window(ce._rfc3339(start_at), ce._rfc3339(end_at), False),
+        grounded=[email],  # a manually entered/edited recipient is user_supplied provenance
     )
 
     monkeypatch.setattr(
@@ -408,7 +410,7 @@ def test_calendar_invite_preview_exposes_body_and_editable_fields(monkeypatch: p
 
 def test_llm_intent_fallback_handles_freeform_invite(monkeypatch: pytest.MonkeyPatch) -> None:
     class FakeProvider:
-        def generate_content(self, *, contents, system_instruction, function_declarations):  # type: ignore[no-untyped-def]
+        def generate_content(self, *, contents, system_instruction, function_declarations, sampling=None):  # type: ignore[no-untyped-def]
             payload = {
                 "kind": "calendar.invite",
                 "attendees": ["vaibhav"],
@@ -447,7 +449,7 @@ class _ScriptedProvider:
     def __init__(self, script: list[object]) -> None:
         self._script = list(script)
 
-    def generate_content(self, *, contents, system_instruction, function_declarations):  # type: ignore[no-untyped-def]
+    def generate_content(self, *, contents, system_instruction, function_declarations, sampling=None):  # type: ignore[no-untyped-def]
         if not self._script:
             return ce.LLMResponse(text="done")
         head = self._script.pop(0)
@@ -463,6 +465,7 @@ class _ScriptedProvider:
 def test_calendar_agent_resolves_and_proposes_event(monkeypatch: pytest.MonkeyPatch) -> None:
     email = "vaibhav25006@iiitd.ac.in"
     monkeypatch.setattr(ce, "_lookup_recipient_matches", lambda user_id, query: ([("Vaibhav Tripathi", email)], []))
+    monkeypatch.setattr(ce, "_grounded_recipient_matches", lambda user_id, query: ([("Vaibhav Tripathi", email)], []))
     monkeypatch.setattr(
         ce,
         "_calendar_freebusy_query",
@@ -564,6 +567,11 @@ def test_calendar_agent_adds_attendee_to_event(monkeypatch: pytest.MonkeyPatch) 
         "_lookup_recipient_matches",
         lambda user_id, query: ([("Priya", "priya@example.com")], []),
     )
+    monkeypatch.setattr(
+        ce,
+        "_grounded_recipient_matches",
+        lambda user_id, query: ([("Priya", "priya@example.com")], []),
+    )
 
     provider = _ScriptedProvider([
         [("find_event", {"query": "standup"})],
@@ -601,6 +609,7 @@ def test_calendar_agent_attaches_attendee_chips_on_multi_match(monkeypatch: pyte
         ("Vaibhav Tripathi", "vaibhav25006@iiitd.ac.in"),
     ]
     monkeypatch.setattr(ce, "_lookup_recipient_matches", lambda user_id, query: (candidates, []))
+    monkeypatch.setattr(ce, "_grounded_recipient_matches", lambda user_id, query: (candidates, []))
 
     provider = _ScriptedProvider([
         [("resolve_attendee", {"query": "vaibhav"})],
@@ -667,6 +676,7 @@ def test_calendar_agent_skips_non_workspace_messages() -> None:
 def test_calendar_agent_routes_mail_intent_to_propose_send_email(monkeypatch: pytest.MonkeyPatch) -> None:
     email = "vaibhav25006@iiitd.ac.in"
     monkeypatch.setattr(ce, "_lookup_recipient_matches", lambda user_id, query: ([("Vaibhav Tripathi", email)], []))
+    monkeypatch.setattr(ce, "_grounded_recipient_matches", lambda user_id, query: ([("Vaibhav Tripathi", email)], []))
     monkeypatch.setattr(
         ce,
         "_gmail_send_as_for_user",
@@ -783,6 +793,103 @@ def test_agent_propose_reply_builds_threaded_send(monkeypatch: pytest.MonkeyPatc
     assert preview["thread_id"] == "thr-1"
     assert preview["in_reply_to"] == "<abc@mail.example.com>"
     assert preview["references"] == "<old@mail.example.com>"
+
+
+def test_agent_propose_reply_uses_last_non_self_sender(monkeypatch: pytest.MonkeyPatch) -> None:
+    reply_thread = {
+        "id": "thr-1",
+        "messages": [
+            {
+                "payload": {
+                    "headers": [
+                        {"name": "Subject", "value": "Project Atlas"},
+                        {"name": "From", "value": "Priya <priya@example.com>"},
+                        {"name": "Message-ID", "value": "<priya@mail.example.com>"},
+                    ]
+                }
+            },
+            {
+                "payload": {
+                    "headers": [
+                        {"name": "Subject", "value": "Re: Project Atlas"},
+                        {"name": "From", "value": "Me <me@example.com>"},
+                        {"name": "Message-ID", "value": "<me@mail.example.com>"},
+                        {"name": "References", "value": "<priya@mail.example.com>"},
+                    ]
+                }
+            },
+        ],
+    }
+    monkeypatch.setattr(ce, "gws_exec", lambda argv, user_id: _tool(reply_thread))
+    monkeypatch.setattr(
+        ce,
+        "_gmail_send_as_for_user",
+        lambda user_id: {
+            "signature_html": "",
+            "signature_text": "",
+            "send_as_email": "me@example.com",
+            "send_as_emails": ["me@example.com", "alias@example.com"],
+            "display_name": "Me",
+        },
+    )
+
+    result = ce._agent_tool_propose_reply("user-1", thread_id="thr-1", body="Thanks.")
+
+    preview = result["confirmation"]["preview"]
+    assert preview["to"] == ["priya@example.com"]
+    assert preview["in_reply_to"] == "<me@mail.example.com>"
+    assert preview["references"] == "<priya@mail.example.com>"
+
+
+def test_prepare_reply_uses_last_non_self_sender(monkeypatch: pytest.MonkeyPatch) -> None:
+    thread = {
+        "id": "thr-2",
+        "messages": [
+            {
+                "payload": {
+                    "headers": [
+                        {"name": "Subject", "value": "Project Atlas"},
+                        {"name": "From", "value": "Priya <priya@example.com>"},
+                        {"name": "Message-ID", "value": "<priya@mail.example.com>"},
+                    ]
+                }
+            },
+            {
+                "payload": {
+                    "headers": [
+                        {"name": "Subject", "value": "Re: Project Atlas"},
+                        {"name": "From", "value": "Alias <alias@example.com>"},
+                        {"name": "Message-ID", "value": "<alias@mail.example.com>"},
+                        {"name": "References", "value": "<priya@mail.example.com>"},
+                    ]
+                }
+            },
+        ],
+    }
+    monkeypatch.setattr(ce, "_locate_thread_by_topic", lambda user_id, target: (thread, []))
+    monkeypatch.setattr(
+        ce,
+        "_gmail_send_as_for_user",
+        lambda user_id: {
+            "signature_html": "",
+            "signature_text": "",
+            "send_as_email": "me@example.com",
+            "send_as_emails": ["me@example.com", "alias@example.com"],
+            "display_name": "Me",
+        },
+    )
+
+    confirmation, _tool_calls = ce._prepare_reply_confirmation(
+        user_id="user-1",
+        target="atlas",
+        body="Thanks.",
+    )
+
+    preview = confirmation["preview"]
+    assert preview["kind"] == "gmail.draft"
+    assert preview["to"] == ["priya@example.com"]
+    assert preview["in_reply_to"] == "<alias@mail.example.com>"
+    assert preview["references"] == "<priya@mail.example.com>"
 
 
 def test_agent_propose_thread_archive_produces_modify_argv(monkeypatch: pytest.MonkeyPatch) -> None:

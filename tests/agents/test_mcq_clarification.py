@@ -134,7 +134,7 @@ class _ScriptedProvider:
     def __init__(self, item) -> None:
         self.item = item
         self.calls = 0
-    def generate_structured(self, *, schema, system_instruction, contents):
+    def generate_structured(self, *, schema, system_instruction, contents, sampling=None):
         self.calls += 1
         assert isinstance(self.item, schema)
         return self.item
@@ -312,7 +312,7 @@ def test_check_progress_prompt_keeps_full_contact_candidates(
     captured = {}
 
     class _CapturingProvider:
-        def generate_structured(self, *, schema, system_instruction, contents):
+        def generate_structured(self, *, schema, system_instruction, contents, sampling=None):
             captured["text"] = contents[0].parts[0].text
             return ProgressDecisionOutput(
                 next_action="continue",
@@ -438,7 +438,7 @@ def test_plan_prompt_includes_prior_clarification_answer(
     captured = {}
 
     class _PlanProvider:
-        def generate_structured(self, *, schema, system_instruction, contents):
+        def generate_structured(self, *, schema, system_instruction, contents, sampling=None):
             captured["contents"] = contents
             return PlanOutput(steps=[
                 PlanStepOutput(

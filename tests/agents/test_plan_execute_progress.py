@@ -97,7 +97,7 @@ class _ScriptedProvider:
         self.script = list(script)
         self.calls: list[dict] = []
 
-    def generate_structured(self, *, schema, system_instruction, contents):
+    def generate_structured(self, *, schema, system_instruction, contents, sampling=None):
         self.calls.append({"schema": schema, "contents": contents})
         if not self.script:
             raise RuntimeError("scripted provider out of canned responses")
@@ -191,6 +191,78 @@ def test_execute_step_delegates_and_captures_result(
     assert sr.final_text == "step output text"
     assert "gws_exec" in sr.tool_calls_summary
     assert result["current_step_index"] == 1
+
+
+def test_execute_step_propagates_structured_blocks(
+    monkeypatch: pytest.MonkeyPatch, temp_db: Path
+) -> None:
+    """HALLUCINATION_MITIGATION_PLAN.md §5 R4 + §14 PR-2 #16: validated
+    present_table blocks attached to the sub-turn's TurnResult.metadata
+    must land on the resulting StepResult.structured_blocks so synthesize
+    (PR-2 #17) can splice them by code rather than re-paraphrase."""
+    conn = connect()
+    try:
+        _seed_user_session_message(conn)
+    finally:
+        conn.close()
+
+    fake_block = {
+        "title": "GRS marks",
+        "columns": [{"key": "grade", "label": "Grade"}],
+        "rows": [{"cells": {"grade": {"value": 30, "source": {"tool_call_id": "tc-x", "json_path": "$.x"}}}}],
+        "notes": None,
+        "source_tool_call_ids": ["tc-x"],
+    }
+
+    def stub_run(**kwargs):
+        return TurnResult(
+            assistant_content="GRS marks table.",
+            tool_calls=[ToolExecution(tool="present_table", argv=[], result_json=fake_block,
+                                       exit_code=0, duration_ms=0)],
+            metadata={"structured_blocks": [fake_block]},
+        )
+
+    import backend.chat_engine as chat_engine_module
+    monkeypatch.setattr(chat_engine_module, "_run_existing_turn_path", stub_run)
+
+    plan_steps = [PlanStep(step_id="s1", description="grades", sub_prompt="get GRS grades")]
+    state = {
+        "user_id": "u1", "session_id": "s1", "user_message_id": "m1",
+        "prompt": "marks?", "plan": plan_steps, "current_step_index": 0, "step_results": [],
+    }
+    result = execute_step(state)  # type: ignore[arg-type]
+    sr = result["step_results"][0]
+    assert sr.structured_blocks == [fake_block]
+
+
+def test_execute_step_handles_metadata_without_structured_blocks(
+    monkeypatch: pytest.MonkeyPatch, temp_db: Path
+) -> None:
+    """Sub-turn with metadata but no structured_blocks key → empty list,
+    not a crash. Also: metadata=None case (legacy) must still work."""
+    conn = connect()
+    try:
+        _seed_user_session_message(conn)
+    finally:
+        conn.close()
+
+    def stub_run(**kwargs):
+        return TurnResult(
+            assistant_content="text",
+            tool_calls=[],
+            metadata={"tool_grounded": False},
+        )
+
+    import backend.chat_engine as chat_engine_module
+    monkeypatch.setattr(chat_engine_module, "_run_existing_turn_path", stub_run)
+
+    plan_steps = [PlanStep(step_id="s1", description="x", sub_prompt="x")]
+    state = {
+        "user_id": "u1", "session_id": "s1", "user_message_id": "m1",
+        "prompt": "x", "plan": plan_steps, "current_step_index": 0, "step_results": [],
+    }
+    result = execute_step(state)  # type: ignore[arg-type]
+    assert result["step_results"][0].structured_blocks == []
 
 
 def test_execute_step_beyond_plan_end_is_noop(monkeypatch: pytest.MonkeyPatch) -> None:

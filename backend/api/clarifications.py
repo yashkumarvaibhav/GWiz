@@ -371,6 +371,7 @@ def _submit_clarification_answer_locked(
             exit_code=tool_call.exit_code,
             duration_ms=tool_call.duration_ms,
             metadata=tool_call.metadata,
+            id=tool_call.id,
         )
         persisted_tool_calls.append(_serialize_tool_call(tool_call_row))
 

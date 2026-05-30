@@ -5,7 +5,15 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from backend.chat_engine import build_confirmation_argv, confirmation_cancel_message, confirmation_resolution_message, execute_confirmed_mutation
+from backend.chat_engine import (
+    RECIPIENT_PREVIEW_KINDS,
+    build_confirmation_argv,
+    confirmation_cancel_message,
+    confirmation_resolution_message,
+    execute_confirmed_mutation,
+    validate_confirmation_argv_recipients,
+    validate_recipient_email_addresses,
+)
 from backend.persistence.db import append_message, claim_pending_confirmation, create_execution, create_tool_call, get_chat_session, get_confirmation, update_confirmation
 
 
@@ -167,6 +175,7 @@ def _finalize_confirmation_messages(
             exit_code=execution.exit_code,
             duration_ms=execution.duration_ms,
             metadata=execution.metadata,
+            id=execution.id,
         )
         receipt_messages = _append_receipt_if_applicable()
         return assistant_message, [_serialize_tool_call(tool_call_row)], receipt_messages
@@ -203,6 +212,7 @@ def _finalize_confirmation_messages(
         exit_code=execution.exit_code,
         duration_ms=execution.duration_ms,
         metadata=execution.metadata,
+        id=execution.id,
     )
 
     receipt_messages = _append_receipt_if_applicable()
@@ -272,6 +282,7 @@ def _maybe_resume_planner(
             exit_code=tool_call.exit_code,
             duration_ms=tool_call.duration_ms,
             metadata=tool_call.metadata,
+            id=tool_call.id,
         )
         extra_tool_calls.append(_serialize_tool_call(tool_call_row))
     return [follow_up], extra_tool_calls
@@ -299,7 +310,21 @@ def _merged_preview(preview: dict, payload: EditConfirmationRequest | None) -> d
 
     merged = dict(preview)
     if payload.to is not None:
+        validate_recipient_email_addresses(payload.to, label="Edited recipients")
         merged["to"] = payload.to
+        # A manual edit is explicit user authorization (user_supplied provenance). Record the
+        # edited recipients as grounded so the send guard accepts them (recipient-provenance R-C).
+        existing = merged.get("grounded_recipients")
+        grounded = list(existing) if isinstance(existing, list) else []
+        grounded.extend(payload.to)
+        deduped_grounded: list[str] = []
+        seen: set[str] = set()
+        for email in grounded:
+            key = str(email).strip().lower()
+            if key and key not in seen:
+                seen.add(key)
+                deduped_grounded.append(str(email))
+        merged["grounded_recipients"] = deduped_grounded
     if payload.subject is not None:
         merged["subject"] = payload.subject
     if payload.body is not None:
@@ -324,13 +349,19 @@ def approve_confirmation(
         )
     preview = json.loads(str(confirmation_row["preview_json"]))
     kind = str(preview.get("kind") or "")
-    if kind in {"gmail.draft", "gmail.send", "calendar.event_invite"}:
+    if kind in RECIPIENT_PREVIEW_KINDS:
         try:
             argv = build_confirmation_argv(preview, user_id=current_user.id)
         except ValueError as exc:
+            update_confirmation(confirmation_id=confirmation_id, status="pending")
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     else:
         argv = json.loads(str(confirmation_row["argv_json"]))
+        try:
+            validate_confirmation_argv_recipients(argv, preview)
+        except ValueError as exc:
+            update_confirmation(confirmation_id=confirmation_id, status="pending")
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     execution = execute_confirmed_mutation(argv, current_user.id)
     create_execution(
@@ -379,11 +410,12 @@ def edit_confirmation(
             status_code=status.HTTP_409_CONFLICT,
             detail="Confirmation is no longer pending (already approved, edited, or cancelled).",
         )
-    preview = json.loads(str(confirmation_row["preview_json"]))
-    merged_preview = _merged_preview(preview, payload)
     try:
+        preview = json.loads(str(confirmation_row["preview_json"]))
+        merged_preview = _merged_preview(preview, payload)
         argv = build_confirmation_argv(merged_preview, user_id=current_user.id)
     except ValueError as exc:
+        update_confirmation(confirmation_id=confirmation_id, status="pending")
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     execution = execute_confirmed_mutation(argv, current_user.id)

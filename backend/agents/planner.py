@@ -214,22 +214,64 @@ def process_turn(
     # Real planner completion. M3.5 lands the synthesize node which
     # populates final_response. M2.3 with always-bypass never reaches
     # here, but the structure is in place for M3+.
-    final_text = result.get("final_response") or ""
     update_status(
         run_id=planner_run["id"],
         next_status="completed",
         metadata={"completion_reason": "synthesized"},
     )
-    return TurnResult(
-        assistant_content=final_text,
-        tool_calls=[],
-        metadata={"_planner_used": True},
+    return _build_planner_turn_result(
+        result,
+        base_metadata={"_planner_used": True},
     )
 
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+def _build_planner_turn_result(
+    result: dict[str, Any],
+    *,
+    base_metadata: dict[str, Any],
+) -> TurnResult:
+    """Surface the planner's graph result as a TurnResult.
+
+    Review fix Block #1: the prior version returned tool_calls=[] always.
+    That blanked R1's tool_grounded signal AND lost the present_table
+    tool_call_ids the frontend needs for provenance click-through.
+
+    This helper:
+    - Aggregates every sub-turn ToolExecution from step_results (each
+      StepResult now carries the sub-turn's tool_calls — see
+      planner_graph.py StepResult).
+    - Folds final_structured_blocks onto metadata.structured_blocks so
+      sessions.py's R6 telemetry + the frontend renderer pick them up
+      identically to the simple-loop path.
+    - Preserves caller-supplied base metadata keys (e.g.
+      _planner_resumed, _planner_run_id) so existing API contracts
+      keep working.
+    """
+    final_text = result.get("final_response") or ""
+    final_blocks = result.get("final_structured_blocks") or []
+
+    aggregated_tool_calls: list[Any] = []
+    for sr in result.get("step_results") or []:
+        # StepResult.tool_calls was added in this fix. It defaults to an
+        # empty list so older state shapes (e.g. fallback runs that built
+        # a StepResult by hand) still work.
+        sub_calls = getattr(sr, "tool_calls", None) or []
+        aggregated_tool_calls.extend(sub_calls)
+
+    metadata = dict(base_metadata)
+    if final_blocks:
+        metadata["structured_blocks"] = list(final_blocks)
+
+    return TurnResult(
+        assistant_content=final_text,
+        tool_calls=aggregated_tool_calls,
+        metadata=metadata,
+    )
 
 
 def _extract_interrupt_payload(exc: GraphInterrupt) -> Any:
@@ -469,7 +511,6 @@ def resume_with_confirmation_decision(
     if interrupt_payload:
         return _handle_interrupt(run, interrupt_payload)
 
-    final_text = result.get("final_response") or ""
     try:
         update_status(
             run_id=planner_run_id,
@@ -478,10 +519,9 @@ def resume_with_confirmation_decision(
         )
     except (ValueError, RuntimeError, LookupError) as exc:
         logger.warning("could not mark run %s completed after confirm resume: %s", planner_run_id, exc)
-    return TurnResult(
-        assistant_content=final_text,
-        tool_calls=[],
-        metadata={
+    return _build_planner_turn_result(
+        result,
+        base_metadata={
             "_planner_used": True,
             "_planner_run_id": planner_run_id,
             "_planner_resumed": True,
@@ -574,7 +614,6 @@ def resume_with_clarification_answer(
     if interrupt_payload:
         return _handle_interrupt(run, interrupt_payload)
 
-    final_text = result.get("final_response") or ""
     try:
         update_status(
             run_id=planner_run_id,
@@ -583,10 +622,9 @@ def resume_with_clarification_answer(
         )
     except (ValueError, RuntimeError, LookupError) as exc:
         logger.warning("could not mark run %s completed after resume: %s", planner_run_id, exc)
-    return TurnResult(
-        assistant_content=final_text,
-        tool_calls=[],
-        metadata={
+    return _build_planner_turn_result(
+        result,
+        base_metadata={
             "_planner_used": True,
             "_planner_run_id": planner_run_id,
             "_planner_resumed": True,

@@ -214,6 +214,7 @@ button {
   border: 0;
   border-radius: 0;
   background: transparent;
+  padding: 0;
 }
 
 .workspace-service {
@@ -2062,13 +2063,8 @@ h3 {
   padding: 16px;
 }
 
-/* --- Phase 3: flat, centered chat column (claude.ai single-column measure) --- */
-.workspace-chat-panel {
-  border: 0;
-  background: transparent;
-  padding: 0;
-}
-
+/* --- Phase 3: flat, centered chat column (claude.ai single-column measure).
+   (.workspace-chat-panel flattening is consolidated into the full-bleed block above.) --- */
 .workspace-chat-content {
   align-items: center;
 }

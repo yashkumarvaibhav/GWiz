@@ -1729,7 +1729,7 @@ def _plain_text_signature(signature_html: str) -> str:
     return "\n".join(cleaned_lines).strip()
 
 
-def _gmail_send_as_for_user(user_id: str) -> dict[str, str]:
+def _gmail_send_as_for_user(user_id: str) -> dict[str, Any]:
     params = {"userId": "me"}
     execution = gws_exec(["gmail", "users", "settings", "sendAs", "list", "--params", json.dumps(params)], user_id)
     user_row = get_user_identity(user_id)
@@ -1742,6 +1742,7 @@ def _gmail_send_as_for_user(user_id: str) -> dict[str, str]:
             "signature_html": "",
             "signature_text": "",
             "send_as_email": fallback_email,
+            "send_as_emails": [fallback_email] if fallback_email else [],
             "display_name": resolved_name,
         }
 
@@ -1752,8 +1753,22 @@ def _gmail_send_as_for_user(user_id: str) -> dict[str, str]:
             "signature_html": "",
             "signature_text": "",
             "send_as_email": fallback_email,
+            "send_as_emails": [fallback_email] if fallback_email else [],
             "display_name": resolved_name,
         }
+
+    send_as_emails: list[str] = []
+    seen_send_as: set[str] = set()
+    for entry in send_as_entries:
+        if not isinstance(entry, dict):
+            continue
+        email = _normalize_email(entry.get("sendAsEmail"))
+        if email and email not in seen_send_as:
+            seen_send_as.add(email)
+            send_as_emails.append(email)
+    fallback_normalized = _normalize_email(fallback_email)
+    if fallback_normalized and fallback_normalized not in seen_send_as:
+        send_as_emails.append(fallback_normalized)
 
     primary_entry = next(
         (
@@ -1773,6 +1788,7 @@ def _gmail_send_as_for_user(user_id: str) -> dict[str, str]:
             "signature_html": "",
             "signature_text": "",
             "send_as_email": fallback_email,
+            "send_as_emails": send_as_emails or ([fallback_email] if fallback_email else []),
             "display_name": resolved_name,
         }
 
@@ -1787,8 +1803,36 @@ def _gmail_send_as_for_user(user_id: str) -> dict[str, str]:
         "signature_html": signature_html,
         "signature_text": _plain_text_signature(signature_html),
         "send_as_email": send_as_email,
+        "send_as_emails": send_as_emails or ([send_as_email] if send_as_email else []),
         "display_name": display_name,
     }
+
+
+def _self_reply_email_set(user_id: str, send_as: Mapping[str, Any]) -> set[str]:
+    emails: set[str] = set()
+    emails.add(_normalize_email(send_as.get("send_as_email")))
+    send_as_emails = send_as.get("send_as_emails")
+    if isinstance(send_as_emails, (list, tuple, set)):
+        for email in send_as_emails:
+            emails.add(_normalize_email(email))
+
+    user_row = get_user_identity(user_id)
+    if user_row is not None:
+        emails.add(_normalize_email(user_row["email"]))
+    return emails - {""}
+
+
+def _reply_recipient_from_thread_messages(messages: object, self_emails: set[str]) -> str | None:
+    if not isinstance(messages, list):
+        return None
+    for message in reversed(messages):
+        if not isinstance(message, Mapping):
+            continue
+        headers = _header_map(message)
+        recipient = parseaddr(_clean_text(headers.get("from") or ""))[1]
+        if recipient and _normalize_email(recipient) not in self_emails:
+            return recipient
+    return None
 
 
 def _gws_attribution_text(display_name: str) -> str:
@@ -3879,8 +3923,10 @@ def _prepare_reply_confirmation(*, user_id: str, target: str, body: str) -> tupl
     if not isinstance(latest_message, dict):
         raise ValueError("I could not read the selected thread well enough to draft a reply.")
 
+    send_as = _gmail_send_as_for_user(user_id)
+    self_emails = _self_reply_email_set(user_id, send_as)
     headers = _header_map(latest_message)
-    recipient = parseaddr(_clean_text(headers.get("from")))[1]
+    recipient = _reply_recipient_from_thread_messages(messages, self_emails)
     if not recipient:
         raise ValueError("I could not determine the reply recipient from the selected thread.")
 
@@ -3888,7 +3934,6 @@ def _prepare_reply_confirmation(*, user_id: str, target: str, body: str) -> tupl
     in_reply_to = _clean_text(headers.get("message-id")) or None
     references = _clean_text(headers.get("references")) or in_reply_to
     body = _sanitize_email_draft_body(body)
-    send_as = _gmail_send_as_for_user(user_id)
     preview_body, _ = _compose_email_bodies(
         body,
         send_as["signature_html"],
@@ -3904,7 +3949,7 @@ def _prepare_reply_confirmation(*, user_id: str, target: str, body: str) -> tupl
         thread_id=str(best_thread.get("id") or ""),
         in_reply_to=in_reply_to,
         references=references,
-        grounded=[recipient],  # workspace_derived: thread From header
+        grounded=[recipient],  # workspace_derived: newest non-self thread sender
     )
     return {
         "argv": build_confirmation_argv(preview, user_id=user_id),
@@ -5268,8 +5313,10 @@ def _agent_tool_propose_reply(
     latest = messages[-1] if isinstance(messages, list) and messages else None
     if not isinstance(latest, Mapping):
         return {"error": "thread has no messages"}
+    send_as = _gmail_send_as_for_user(user_id)
+    self_emails = _self_reply_email_set(user_id, send_as)
     headers = _header_map(latest)
-    recipient = parseaddr(_clean_text(headers.get("from") or ""))[1]
+    recipient = _reply_recipient_from_thread_messages(messages, self_emails)
     if not recipient:
         return {"error": "could not determine reply recipient"}
 
@@ -5278,7 +5325,6 @@ def _agent_tool_propose_reply(
     references = _clean_text(headers.get("references") or "") or in_reply_to
 
     body_clean = _sanitize_email_draft_body(body_clean)
-    send_as = _gmail_send_as_for_user(user_id)
     preview_body, _ = _compose_email_bodies(
         body_clean,
         send_as["signature_html"],
@@ -5294,7 +5340,7 @@ def _agent_tool_propose_reply(
         thread_id=str(detail.result_json.get("id") or thread_id_clean),
         in_reply_to=in_reply_to,
         references=references,
-        grounded=[recipient],  # workspace_derived: sender of the thread being replied to
+        grounded=[recipient],  # workspace_derived: newest non-self sender in the thread
     )
     return {
         "type": "confirmation_request",

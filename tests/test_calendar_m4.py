@@ -795,6 +795,103 @@ def test_agent_propose_reply_builds_threaded_send(monkeypatch: pytest.MonkeyPatc
     assert preview["references"] == "<old@mail.example.com>"
 
 
+def test_agent_propose_reply_uses_last_non_self_sender(monkeypatch: pytest.MonkeyPatch) -> None:
+    reply_thread = {
+        "id": "thr-1",
+        "messages": [
+            {
+                "payload": {
+                    "headers": [
+                        {"name": "Subject", "value": "Project Atlas"},
+                        {"name": "From", "value": "Priya <priya@example.com>"},
+                        {"name": "Message-ID", "value": "<priya@mail.example.com>"},
+                    ]
+                }
+            },
+            {
+                "payload": {
+                    "headers": [
+                        {"name": "Subject", "value": "Re: Project Atlas"},
+                        {"name": "From", "value": "Me <me@example.com>"},
+                        {"name": "Message-ID", "value": "<me@mail.example.com>"},
+                        {"name": "References", "value": "<priya@mail.example.com>"},
+                    ]
+                }
+            },
+        ],
+    }
+    monkeypatch.setattr(ce, "gws_exec", lambda argv, user_id: _tool(reply_thread))
+    monkeypatch.setattr(
+        ce,
+        "_gmail_send_as_for_user",
+        lambda user_id: {
+            "signature_html": "",
+            "signature_text": "",
+            "send_as_email": "me@example.com",
+            "send_as_emails": ["me@example.com", "alias@example.com"],
+            "display_name": "Me",
+        },
+    )
+
+    result = ce._agent_tool_propose_reply("user-1", thread_id="thr-1", body="Thanks.")
+
+    preview = result["confirmation"]["preview"]
+    assert preview["to"] == ["priya@example.com"]
+    assert preview["in_reply_to"] == "<me@mail.example.com>"
+    assert preview["references"] == "<priya@mail.example.com>"
+
+
+def test_prepare_reply_uses_last_non_self_sender(monkeypatch: pytest.MonkeyPatch) -> None:
+    thread = {
+        "id": "thr-2",
+        "messages": [
+            {
+                "payload": {
+                    "headers": [
+                        {"name": "Subject", "value": "Project Atlas"},
+                        {"name": "From", "value": "Priya <priya@example.com>"},
+                        {"name": "Message-ID", "value": "<priya@mail.example.com>"},
+                    ]
+                }
+            },
+            {
+                "payload": {
+                    "headers": [
+                        {"name": "Subject", "value": "Re: Project Atlas"},
+                        {"name": "From", "value": "Alias <alias@example.com>"},
+                        {"name": "Message-ID", "value": "<alias@mail.example.com>"},
+                        {"name": "References", "value": "<priya@mail.example.com>"},
+                    ]
+                }
+            },
+        ],
+    }
+    monkeypatch.setattr(ce, "_locate_thread_by_topic", lambda user_id, target: (thread, []))
+    monkeypatch.setattr(
+        ce,
+        "_gmail_send_as_for_user",
+        lambda user_id: {
+            "signature_html": "",
+            "signature_text": "",
+            "send_as_email": "me@example.com",
+            "send_as_emails": ["me@example.com", "alias@example.com"],
+            "display_name": "Me",
+        },
+    )
+
+    confirmation, _tool_calls = ce._prepare_reply_confirmation(
+        user_id="user-1",
+        target="atlas",
+        body="Thanks.",
+    )
+
+    preview = confirmation["preview"]
+    assert preview["kind"] == "gmail.draft"
+    assert preview["to"] == ["priya@example.com"]
+    assert preview["in_reply_to"] == "<alias@mail.example.com>"
+    assert preview["references"] == "<priya@mail.example.com>"
+
+
 def test_agent_propose_thread_archive_produces_modify_argv(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         ce,

@@ -2280,10 +2280,15 @@ def _validate_mutation_argv(
     if service == "gmail":
         is_send = argv[:4] == ["gmail", "users", "messages", "send"]
         is_draft = argv[:4] == ["gmail", "users", "drafts", "create"]
+        if argv[:4] == ["gmail", "users", "drafts", "send"]:
+            raise ValueError(
+                "I can't send an existing Gmail draft by id because its recipients are hidden from "
+                "the review guard. Open the draft or ask me to prepare the email again."
+            )
         recipients = _gmail_recipients_from_body(body)
         if recipients is None:
             # send/draft-create require a payload; other gmail mutations (label, trash,
-            # drafts.send by id) legitimately carry no recipients and need no check.
+            # etc.) legitimately carry no recipients and need no check.
             if is_send:
                 raise ValueError(
                     "The generated Gmail send command is missing a valid RFC822 raw payload. "
@@ -2306,6 +2311,12 @@ def _validate_mutation_argv(
                 if not context.allows(email):
                     raise ValueError(_UNGROUNDED_RECIPIENT_MSG.format(email=email))
         return
+
+    if argv[:3] == ["calendar", "events", "quickAdd"]:
+        raise ValueError(
+            "I can't use Calendar quickAdd for invites because Google may infer guests from free text. "
+            "Use the reviewed Calendar invite flow with explicit attendees."
+        )
 
     # service == "calendar": any event mutation that carries attendees must ground them
     # (insert / patch / update / etc.; sendUpdates=all mails them). (Codex F2/F8/R2-1)

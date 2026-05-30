@@ -447,6 +447,17 @@ def test_generic_confirmation_persists_grounded_recipients_for_approval() -> Non
     ce.validate_confirmation_argv_recipients(argv, conf["preview"])
 
 
+def test_validate_rejects_drafts_send_by_id() -> None:
+    """Existing draft recipients are hidden from the generic validator."""
+    argv = [
+        "gmail", "users", "drafts", "send",
+        "--params", json.dumps({"userId": "me"}),
+        "--json", json.dumps({"id": "draft-1"}),
+    ]
+    with pytest.raises(ValueError, match="hidden"):
+        ce._validate_mutation_argv(argv, ce.RecipientProvenanceContext())
+
+
 def test_validate_blocks_to_param_send_without_raw() -> None:
     """R2-1: the executor accepts a {to: ...} param without a raw payload; still guard it."""
     ctx = ce.RecipientProvenanceContext()
@@ -480,6 +491,16 @@ def test_validate_blocks_ungrounded_calendar_update_attendee() -> None:
     ]
     with pytest.raises(ValueError, match="verified"):
         ce._validate_mutation_argv(argv, ctx)
+
+
+def test_validate_rejects_calendar_quickadd() -> None:
+    argv = [
+        "calendar", "events", "quickAdd",
+        "--params", json.dumps({"calendarId": "primary", "sendUpdates": "all"}),
+        "--json", json.dumps({"text": "meet anjali@iiitd.ac.in tomorrow at 10"}),
+    ]
+    with pytest.raises(ValueError, match="quickAdd"):
+        ce._validate_mutation_argv(argv, ce.RecipientProvenanceContext())
 
 
 def test_read_thread_does_not_ground_new_recipient_provenance(monkeypatch: pytest.MonkeyPatch) -> None:

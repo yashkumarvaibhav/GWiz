@@ -1012,9 +1012,19 @@ h3 {
 
 .milestone-card,
 .setup-card {
-  border-radius: 22px;
-  border: 1px solid var(--line);
-  background: var(--surface-soft);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg-sidebar);
+}
+
+/* --- Phase 7: login/unauth screen polish --- */
+.hero-panel h1 {
+  font-family: var(--font-serif);
+  font-weight: 500;
+  font-size: clamp(2rem, 3.4vw, 3rem);
+  line-height: 1.1;
+  letter-spacing: -0.015em;
+  max-width: 16ch;
 }
 
 .milestone-card {
@@ -2815,7 +2825,6 @@ h3 {
   }
 
   .chat-toolbar,
-  .composer-actions,
   .confirmation-header,
   .confirmation-actions {
     align-items: flex-start;
@@ -2878,6 +2887,27 @@ h3 {
     max-height: none;
     overflow: visible;
   }
+
+  /* Stacked: let the service pane sit full-width below the chat. */
+  .workspace-service.collapsed {
+    width: 100%;
+    flex-direction: row;
+    justify-content: flex-start;
+  }
+}
+
+/* --- Phase 8: keyboard focus a11y --- */
+.session-row:focus-visible,
+.new-chat-button:focus-visible,
+.icon-button:focus-visible,
+.composer-send:focus-visible,
+.primary-button:focus-visible,
+.secondary-button:focus-visible,
+.starter-button:focus-visible,
+.message-action-button:focus-visible,
+.service-expand-tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 /* Phase 7 M4.3 — clarification card */
 .clarification-card {

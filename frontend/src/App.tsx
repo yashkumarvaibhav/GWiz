@@ -1065,6 +1065,14 @@ export default function App() {
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const activeGenericPanelService = isGenericPanelService(activeService) ? activeService : null;
 
+  // Default the service pane collapsed on narrow viewports (open on desktop). Runs once on
+  // mount so it sets the initial state without fighting later manual toggles.
+  useEffect(() => {
+    if (typeof window !== "undefined" && window.innerWidth < 1024) {
+      setServicePaneCollapsed(true);
+    }
+  }, []);
+
   // Auto-grow the composer textarea from a min height up to a capped max, then scroll.
   // Runs on every draft change so programmatic updates (voice, starter chips) resize too.
   useEffect(() => {

@@ -2255,8 +2255,23 @@ def _gmail_recipients_from_body(body: Mapping[str, Any]) -> dict[str, list[str]]
     return {"to": to, "cc": cc, "bcc": bcc}
 
 
+def _calendar_notification_is_opaque(argv: list[str], body: Mapping[str, Any], attendee_emails: Sequence[str]) -> bool:
+    if argv[:2] != ["calendar", "events"]:
+        return False
+    verb = argv[2] if len(argv) > 2 else ""
+    if verb not in {"delete", "move", "patch", "update"}:
+        return False
+    send_updates = _clean_text(str(body.get("sendUpdates") or "")).lower()
+    if send_updates in {"", "none"}:
+        return False
+    return not attendee_emails
+
+
 def _validate_mutation_argv(
-    argv: list[str], context: "RecipientProvenanceContext | None" = None
+    argv: list[str],
+    context: "RecipientProvenanceContext | None" = None,
+    *,
+    allow_opaque_calendar_notifications: bool = False,
 ) -> None:
     """Default-deny recipient guard for Gmail/Calendar mutations on the generic gws_exec path.
 
@@ -2333,6 +2348,12 @@ def _validate_mutation_argv(
                 "Ask me to send a meeting invite to <name or email> from 4pm to 5pm."
             )
         return
+    if _calendar_notification_is_opaque(argv, body, attendee_emails) and not allow_opaque_calendar_notifications:
+        raise ValueError(
+            "I can't review this Calendar event mutation because sendUpdates may notify hidden attendees. "
+            "Use the reviewed Calendar event tools so the event is object-bound before notifications are sent."
+        )
+
     if context is not None:
         for email in attendee_emails:
             if not context.allows(email):
@@ -2364,7 +2385,24 @@ def validate_confirmation_argv_recipients(argv: list[str], preview: Mapping[str,
     grounded = preview.get("grounded_recipients")
     if isinstance(grounded, list):
         context.add(grounded)
-    _validate_mutation_argv(argv, context)
+    _validate_mutation_argv(
+        argv,
+        context,
+        allow_opaque_calendar_notifications=_preview_authorizes_opaque_calendar_notification(argv, preview),
+    )
+
+
+def _preview_authorizes_opaque_calendar_notification(argv: list[str], preview: Mapping[str, Any]) -> bool:
+    kind = str(preview.get("kind") or "")
+    if kind not in {"calendar.event_update", "calendar.event_cancel"}:
+        return False
+    body = _merged_request_body(argv)
+    preview_event_id = _clean_text(str(preview.get("event_id") or ""))
+    if not preview_event_id or _clean_text(str(body.get("eventId") or "")) != preview_event_id:
+        return False
+    preview_calendar_id = _clean_text(str(preview.get("calendar_id") or "")) or "primary"
+    argv_calendar_id = _clean_text(str(body.get("calendarId") or "")) or "primary"
+    return argv_calendar_id == preview_calendar_id
 
 
 def _harvest_provenance_from_read(
@@ -4902,6 +4940,11 @@ def _agent_tool_propose_event_cancel(
     title = _clean_text(str(event.get("summary") or "Untitled event"))
     start, end, is_all_day = _calendar_event_window_from_item(event) if event else (None, None, False)
     when_label = _format_calendar_event_window(start, end, is_all_day) if start else "the selected time"
+    grounded_recipients = [
+        _clean_text(str(attendee.get("email") or ""))
+        for attendee in (event.get("attendees") or [])
+        if isinstance(attendee, Mapping) and _clean_text(str(attendee.get("email") or ""))
+    ]
 
     preview = {
         "kind": "calendar.event_cancel",
@@ -4912,6 +4955,7 @@ def _agent_tool_propose_event_cancel(
         "when_label": when_label,
         "start": start,
         "end": end,
+        "grounded_recipients": grounded_recipients,
         "editable_fields": [],
     }
     argv = [
@@ -5011,6 +5055,17 @@ def _agent_tool_propose_event_update(
         return {"error": "no fields to update"}
 
     title_label = _clean_text(str(current.get("summary") or "the event"))
+    grounded_recipients = [
+        _clean_text(str(attendee.get("email") or ""))
+        for attendee in (current.get("attendees") or [])
+        if isinstance(attendee, Mapping) and _clean_text(str(attendee.get("email") or ""))
+    ]
+    if "attendees" in patch:
+        grounded_recipients = [
+            _clean_text(str(attendee.get("email") or ""))
+            for attendee in (patch.get("attendees") or [])
+            if isinstance(attendee, Mapping) and _clean_text(str(attendee.get("email") or ""))
+        ]
     preview = {
         "kind": "calendar.event_update",
         "summary": f'Review the update to "{title_label}".',
@@ -5018,6 +5073,7 @@ def _agent_tool_propose_event_update(
         "event_id": event_id_clean,
         "calendar_id": cal_id,
         "patch": patch,
+        "grounded_recipients": grounded_recipients,
         "editable_fields": [],
     }
     argv = [

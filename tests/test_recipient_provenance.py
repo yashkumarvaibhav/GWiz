@@ -503,6 +503,54 @@ def test_validate_rejects_calendar_quickadd() -> None:
         ce._validate_mutation_argv(argv, ce.RecipientProvenanceContext())
 
 
+def test_validate_rejects_opaque_calendar_notification_update() -> None:
+    argv = [
+        "calendar", "events", "patch",
+        "--params", json.dumps({"calendarId": "primary", "eventId": "e1", "sendUpdates": "all"}),
+        "--json", json.dumps({"summary": "New title"}),
+    ]
+    with pytest.raises(ValueError, match="hidden attendees"):
+        ce._validate_mutation_argv(argv, ce.RecipientProvenanceContext())
+
+
+def test_validate_rejects_stale_opaque_calendar_notification_confirmation() -> None:
+    argv = [
+        "calendar", "events", "patch",
+        "--params", json.dumps({"calendarId": "primary", "eventId": "other-event", "sendUpdates": "all"}),
+        "--json", json.dumps({"summary": "New title"}),
+    ]
+    preview = {"kind": "calendar.event_update", "event_id": "selected-event", "calendar_id": "primary"}
+    with pytest.raises(ValueError, match="hidden attendees"):
+        ce.validate_confirmation_argv_recipients(argv, preview)
+
+
+def test_structured_calendar_update_authorizes_object_bound_notifications() -> None:
+    argv = [
+        "calendar", "events", "patch",
+        "--params", json.dumps({"calendarId": "primary", "eventId": "selected-event", "sendUpdates": "all"}),
+        "--json", json.dumps({"summary": "New title"}),
+    ]
+    preview = {"kind": "calendar.event_update", "event_id": "selected-event", "calendar_id": "primary"}
+    ce.validate_confirmation_argv_recipients(argv, preview)
+
+
+def test_structured_event_update_persists_attendee_provenance(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        ce, "_calendar_event_get",
+        lambda user_id, *, event_id, calendar_id="primary": {
+            "summary": "Standup",
+            "attendees": [{"email": "existing@corp.com"}],
+        },
+    )
+    ctx = ce.RecipientProvenanceContext(allowed={"new@corp.com"})
+    out = ce._agent_tool_propose_event_update(
+        user_id="u", event_id="selected-event", add_attendee_emails=["new@corp.com"], context=ctx
+    )
+    conf = out["confirmation"]
+    assert conf["preview"]["grounded_recipients"] == ["existing@corp.com", "new@corp.com"]
+    ce.validate_confirmation_argv_recipients(conf["argv"], conf["preview"])
+
+
 def test_read_thread_does_not_ground_new_recipient_provenance(monkeypatch: pytest.MonkeyPatch) -> None:
     """C5: read_thread cannot authorize a new email/invite recipient."""
     monkeypatch.setattr(

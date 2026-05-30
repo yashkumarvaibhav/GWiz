@@ -2638,6 +2638,15 @@ export default function App() {
               style={workspaceColumnsStyle}
             >
               <aside className={`workspace-conversations panel-surface ${conversationsCollapsed ? "collapsed" : ""}`}>
+                {!conversationsCollapsed ? (
+                  <div className="rail-brand">
+                    <img
+                      alt="Indraprastha Institute of Information Technology Delhi"
+                      className="rail-brand-logo"
+                      src="/iiitd-logo.png"
+                    />
+                  </div>
+                ) : null}
                 <div className={`conversation-rail-toolbar ${conversationsCollapsed ? "collapsed" : ""}`}>
                   <button
                     aria-label={conversationsCollapsed ? "Expand sidebar" : "Collapse sidebar"}

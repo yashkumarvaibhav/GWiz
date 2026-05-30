@@ -130,11 +130,19 @@ button {
 .workspace-frame {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 0;
   height: 100vh;
-  padding: 12px;
+  padding: 0;
   background: var(--bg-page);
   overflow: hidden;
+}
+
+/* Banners are direct frame children; inset them so the edge-to-edge frame doesn't glue
+   them to the window edges. */
+.workspace-frame > .demo-mode-banner,
+.workspace-frame > .error-banner,
+.workspace-frame > .info-banner {
+  margin: 8px 12px 0;
 }
 
 .brand-header {
@@ -164,7 +172,7 @@ button {
 .workspace-columns {
   display: grid;
   grid-template-columns: var(--conversation-column-width, 260px) minmax(320px, 1fr) 12px minmax(540px, var(--service-column-width, 700px));
-  gap: 12px;
+  gap: 0;
   flex: 1 1 auto;
   min-height: 0;
 }
@@ -188,14 +196,30 @@ button {
   grid-template-rows: auto minmax(0, 1fr);
 }
 
-/* Sidebar is a flex column: list grows, account chip pins to the bottom. */
+/* Sidebar is a flat, full-height plane flush to the window's left edge. */
 .workspace-conversations {
   display: flex;
   flex-direction: column;
   gap: 10px;
   background: var(--bg-sidebar);
   border: 0;
+  border-right: 1px solid var(--border);
+  border-radius: 0;
   padding: 12px 10px;
+}
+
+/* Full-bleed flat: no rounded column cards. Chat panel transparent; service pane gets a
+   hairline left divider. */
+.workspace-chat-panel {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.workspace-service {
+  border: 0;
+  border-left: 1px solid var(--border);
+  border-radius: 0;
 }
 
 .rail-brand {

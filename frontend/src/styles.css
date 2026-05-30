@@ -2073,6 +2073,7 @@ h3 {
    FULL-WIDTH scroll container (so its scrollbar rides the chat column's right edge);
    the messages are centered by an inner wrapper (.transcript-inner). */
 .workspace-chat-content > .composer-form,
+.workspace-chat-content > .composer-disclaimer,
 .workspace-chat-content > .chat-context-banner {
   width: 100%;
   max-width: 768px;
@@ -3075,6 +3076,15 @@ h3 {
 .composer-form:focus-within {
   border-color: var(--border-strong);
   box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.composer-disclaimer {
+  margin: 4px 0 0;
+  text-align: center;
+  font-size: 0.72rem;
+  color: var(--text-faint);
+  line-height: 1.4;
+  user-select: none;
 }
 
 .composer-textarea {

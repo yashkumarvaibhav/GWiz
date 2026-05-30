@@ -957,6 +957,39 @@ const GMAIL_MAILBOXES = [
   { labelId: "TRASH", label: "Trash" },
 ] as const;
 
+const CHAT_ROUTE_PREFIX = "/chat";
+
+function chatPathForSession(sessionId: string): string {
+  return `${CHAT_ROUTE_PREFIX}/${encodeURIComponent(sessionId)}`;
+}
+
+function sessionIdFromPath(pathname: string): string | null {
+  const match = /^\/chat\/([^/]+)\/?$/.exec(pathname);
+  if (!match) {
+    return null;
+  }
+
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return match[1];
+  }
+}
+
+function syncSessionPath(sessionId: string, mode: "push" | "replace" = "push"): void {
+  const nextPath = chatPathForSession(sessionId);
+  if (window.location.pathname === nextPath) {
+    return;
+  }
+
+  if (mode === "replace") {
+    window.history.replaceState(null, "", nextPath);
+    return;
+  }
+
+  window.history.pushState(null, "", nextPath);
+}
+
 function mergeSessionPages(
   currentSessions: ChatSessionSummary[],
   incomingSessions: ChatSessionSummary[],
@@ -1064,6 +1097,22 @@ export default function App() {
 
   // Chat-actions (···) menu: close on outside click / Escape, with listeners attached
   // only while the menu is open (avoid leaking document listeners).
+  // Strip OAuth redirect params (?login=success, ?auth_error=...) from the URL
+  // on first render so they don't persist across navigation.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.has("login") || params.has("auth_error")) {
+      params.delete("login");
+      params.delete("auth_error");
+      const newSearch = params.toString();
+      window.history.replaceState(
+        null,
+        "",
+        newSearch ? `${window.location.pathname}?${newSearch}` : window.location.pathname,
+      );
+    }
+  }, []);
+
   useEffect(() => {
     if (!chatActionsMenuOpen) {
       return undefined;
@@ -1236,7 +1285,31 @@ export default function App() {
     void (async () => {
       try {
         let sessionList = await fetchSessions(SESSION_PAGE_SIZE, 0);
+        const routedSessionId = sessionIdFromPath(window.location.pathname);
         let selectedSession = sessionList[0];
+
+        if (routedSessionId) {
+          const routedSession = sessionList.find((session) => session.id === routedSessionId);
+          if (routedSession) {
+            selectedSession = routedSession;
+          } else {
+            try {
+              const routedDetail = await fetchSession(routedSessionId);
+              sessionList = mergeSessionPages([routedDetail.session], sessionList);
+
+              if (!isDisposed) {
+                setSessions(sessionList);
+                setSessionsHasMore(sessionList.length === SESSION_PAGE_SIZE);
+                setActiveSession(routedDetail);
+                syncSessionPath(routedDetail.session.id, "replace");
+                setChatError(null);
+              }
+              return;
+            } catch {
+              selectedSession = sessionList[0];
+            }
+          }
+        }
 
         if (!selectedSession) {
           selectedSession = await createSession("Inbox review");
@@ -1249,6 +1322,7 @@ export default function App() {
           setSessions(sessionList);
           setSessionsHasMore(sessionList.length === SESSION_PAGE_SIZE);
           setActiveSession(detail);
+          syncSessionPath(detail.session.id, "replace");
           setChatError(null);
         }
       } catch (requestError) {
@@ -1266,6 +1340,60 @@ export default function App() {
       isDisposed = true;
     };
   }, [status]);
+
+  useEffect(() => {
+    if (status !== "authenticated") {
+      return undefined;
+    }
+
+    const handlePopState = () => {
+      const routedSessionId = sessionIdFromPath(window.location.pathname);
+      if (routedSessionId === activeSession?.session.id) {
+        return;
+      }
+
+      setChatBootstrapping(true);
+      void (async () => {
+        try {
+          let nextSummary = routedSessionId
+            ? sessions.find((session) => session.id === routedSessionId) ?? null
+            : sessions[0] ?? null;
+
+          if (!nextSummary && routedSessionId) {
+            const routedDetail = await fetchSession(routedSessionId);
+            if (routedDetail) {
+              setSessions((currentSessions) => {
+                const remaining = currentSessions.filter((session) => session.id !== routedDetail.session.id);
+                return [routedDetail.session, ...remaining];
+              });
+              setActiveSession(routedDetail);
+              setChatError(null);
+              return;
+            }
+          }
+
+          if (!nextSummary) {
+            nextSummary = await createSession("Inbox review");
+            setSessions([nextSummary]);
+          }
+
+          const detail = await fetchSession(nextSummary.id);
+          setActiveSession(detail);
+          syncSessionPath(detail.session.id, "replace");
+          setChatError(null);
+        } catch (requestError) {
+          setChatError(requestError instanceof Error ? requestError.message : "Unable to open the selected conversation.");
+        } finally {
+          setChatBootstrapping(false);
+        }
+      })();
+    };
+
+    window.addEventListener("popstate", handlePopState);
+    return () => {
+      window.removeEventListener("popstate", handlePopState);
+    };
+  }, [activeSession?.session.id, sessions, status]);
 
   useEffect(() => {
     if (!serviceResizeState) {
@@ -1668,6 +1796,17 @@ export default function App() {
     });
   };
 
+  const activateSession = (
+    detail: SessionDetailResponse,
+    historyMode: "push" | "replace" | "none" = "push",
+  ) => {
+    syncSessionSummary(detail.session);
+    setActiveSession(detail);
+    if (historyMode !== "none") {
+      syncSessionPath(detail.session.id, historyMode);
+    }
+  };
+
   const applyConfirmationResolution = (response: ResolveConfirmationResponse) => {
     syncSessionSummary(response.session);
     setActiveSession((currentSession) => {
@@ -1741,12 +1880,12 @@ export default function App() {
 
       if (remainingSessions[0]) {
         const nextDetail = await fetchSession(remainingSessions[0].id);
-        setActiveSession(nextDetail);
+        activateSession(nextDetail, "replace");
       } else {
         const session = await createSession("New conversation");
         const detail = await fetchSession(session.id);
         setSessions([session]);
-        setActiveSession(detail);
+        activateSession(detail, "replace");
       }
     } catch (requestError) {
       setChatError(requestError instanceof Error ? requestError.message : "Unable to delete the conversation.");
@@ -1759,7 +1898,7 @@ export default function App() {
     setChatBootstrapping(true);
     try {
       const detail = await fetchSession(sessionId);
-      setActiveSession(detail);
+      activateSession(detail);
       setChatError(null);
     } catch (requestError) {
       setChatError(requestError instanceof Error ? requestError.message : "Unable to open the selected conversation.");
@@ -1805,12 +1944,12 @@ export default function App() {
       if (activeSession?.session.id === sessionId) {
         if (remainingSessions[0]) {
           const nextDetail = await fetchSession(remainingSessions[0].id);
-          setActiveSession(nextDetail);
+          activateSession(nextDetail, "replace");
         } else {
           const session = await createSession("New conversation");
           const detail = await fetchSession(session.id);
           setSessions([session]);
-          setActiveSession(detail);
+          activateSession(detail, "replace");
         }
       }
     } catch (requestError) {
@@ -1823,8 +1962,7 @@ export default function App() {
     try {
       const session = await createSession("New conversation");
       const detail = await fetchSession(session.id);
-      syncSessionSummary(session);
-      setActiveSession(detail);
+      activateSession(detail);
       setChatError(null);
     } catch (requestError) {
       setChatError(requestError instanceof Error ? requestError.message : "Unable to start a new conversation.");
@@ -2597,40 +2735,43 @@ export default function App() {
   // Single composer, rendered in both the empty (centered cluster) and conversation
   // (bottom-pinned) states so it stays identical, claude.ai-style.
   const composerForm = !pendingConfirmation ? (
-    <form className="composer-form" onSubmit={handleSubmit}>
-      <textarea
-        className="composer-textarea"
-        disabled={chatBusy}
-        onChange={(event) => setDraft(event.target.value)}
-        onKeyDown={handleComposerKeyDown}
-        placeholder="How can I help with your workspace?"
-        ref={composerRef}
-        rows={1}
-        value={draft}
-      />
-      <div className="composer-actions">
-        <VoiceDictation
+    <>
+      <form className="composer-form" onSubmit={handleSubmit}>
+        <textarea
+          className="composer-textarea"
           disabled={chatBusy}
-          onError={(message) => setChatError(message)}
-          onTranscript={(text, isFinal) => {
-            if (!isFinal) return;
-            setDraft((current) => (current ? `${current.trimEnd()} ${text}` : text));
-          }}
+          onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={handleComposerKeyDown}
+          placeholder="How can I help with your workspace?"
+          ref={composerRef}
+          rows={1}
+          value={draft}
         />
-        <div className="composer-actions-right">
-          <span className="composer-hint" aria-hidden="true">⏎ send · ⇧⏎ newline</span>
-          <button
-            aria-label={chatBusy ? "Working" : "Send message"}
-            className="composer-send"
-            disabled={chatBusy || !draft.trim()}
-            title="Send"
-            type="submit"
-          >
-            <ArrowUp size={18} aria-hidden="true" />
-          </button>
+        <div className="composer-actions">
+          <VoiceDictation
+            disabled={chatBusy}
+            onError={(message) => setChatError(message)}
+            onTranscript={(text, isFinal) => {
+              if (!isFinal) return;
+              setDraft((current) => (current ? `${current.trimEnd()} ${text}` : text));
+            }}
+          />
+          <div className="composer-actions-right">
+            <span className="composer-hint" aria-hidden="true">⏎ send · ⇧⏎ newline</span>
+            <button
+              aria-label={chatBusy ? "Working" : "Send message"}
+              className="composer-send"
+              disabled={chatBusy || !draft.trim()}
+              title="Send"
+              type="submit"
+            >
+              <ArrowUp size={18} aria-hidden="true" />
+            </button>
+          </div>
         </div>
-      </div>
-    </form>
+      </form>
+      <p className="composer-disclaimer">GWiz is AI and can make mistakes. Please double-check responses.</p>
+    </>
   ) : null;
 
   if (status === "authenticated" && user) {

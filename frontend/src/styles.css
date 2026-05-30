@@ -315,11 +315,23 @@ button {
   flex: 1 1 auto;
 }
 
-/* Collapsed icon rail (68px track): stacked icons + account pinned at the bottom. */
+/* Collapsed icon rail (60px track): flat stacked ghost icons + account pinned at bottom. */
 .workspace-conversations.collapsed {
   align-items: center;
   gap: 8px;
-  padding: 12px 8px;
+  padding: 12px 6px;
+}
+
+/* Borderless ghost icons in the collapsed rail (no bordered card look). */
+.workspace-conversations.collapsed .icon-button {
+  border: 0;
+  background: transparent;
+  min-width: 36px;
+  min-height: 36px;
+}
+
+.workspace-conversations.collapsed .icon-button:hover:not(:disabled) {
+  background: var(--bg-hover);
 }
 
 .rail-collapsed-account {

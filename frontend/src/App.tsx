@@ -1259,7 +1259,7 @@ export default function App() {
         return;
       }
 
-      const conversationWidth = conversationsCollapsed ? 68 : 260;
+      const conversationWidth = conversationsCollapsed ? 60 : 260;
       const splitterWidth = 12;
       const minServiceWidth = 500;
       const minChatWidth = 300;
@@ -1298,7 +1298,7 @@ export default function App() {
       return;
     }
 
-    const conversationWidth = conversationsCollapsed ? 68 : 260;
+    const conversationWidth = conversationsCollapsed ? 60 : 260;
     const splitterWidth = 12;
     const minServiceWidth = 500;
     const minChatWidth = 300;
@@ -2227,7 +2227,7 @@ export default function App() {
           : null;
 
   const workspaceColumnsStyle: CSSProperties = {
-    "--conversation-column-width": conversationsCollapsed ? "68px" : "260px",
+    "--conversation-column-width": conversationsCollapsed ? "60px" : "260px",
     "--service-column-width": `${servicePaneWidth}px`,
   } as CSSProperties;
   const serviceGridStyle: CSSProperties = {

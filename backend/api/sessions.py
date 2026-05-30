@@ -6,7 +6,8 @@ import re
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from backend.api.session_locks import get_session_lock as _get_session_lock
-from backend.chat_engine import handle_chat_turn
+from backend.chat_engine import compute_tool_grounded, handle_chat_turn
+from backend.observability.grounding import emit_grounding_telemetry
 from backend.observability.langsmith_helpers import redact_for_trace, turn_span
 from backend.config.config import get_settings as _get_settings_for_planner
 from backend.persistence.db import append_message, create_chat_session, create_confirmation, create_tool_call, delete_chat_session, get_chat_session, get_pending_confirmation, list_chat_sessions, list_messages, list_tool_calls, update_chat_session_title
@@ -294,16 +295,30 @@ def _post_message_locked(
                     user_message=payload.text,
                     conversation_history=conversation_history,
                 )
-        assistant_metadata_json = (
-            json.dumps(turn_result.metadata, ensure_ascii=False)
-            if turn_result.metadata
-            else None
-        )
+        # R1 (verification-intent gate) reads metadata.tool_grounded on the
+        # PRIOR assistant turn to decide whether a subsequent "recheck"-style
+        # message must re-execute a tool. Computing it here — the public-API
+        # boundary — guarantees every turn (simple-loop or planner) is
+        # tagged, without touching the 50+ TurnResult construction sites.
+        assistant_metadata = dict(turn_result.metadata) if turn_result.metadata else {}
+        assistant_metadata["tool_grounded"] = compute_tool_grounded(turn_result.tool_calls)
+        turn_result.metadata = assistant_metadata
+        assistant_metadata_json = json.dumps(assistant_metadata, ensure_ascii=False)
         assistant_message = append_message(
             chat_session_id=session_id,
             role="assistant",
             content=turn_result.assistant_content,
             metadata_json=assistant_metadata_json,
+        )
+
+        # R6: per-turn numeric grounding telemetry (never blocks chat).
+        # Emits numeric_grounding.turn_summary for every turn, and numeric_grounding.alert
+        # when ungrounded numbers appear in prose with no structured blocks rendered.
+        emit_grounding_telemetry(
+            session_id=session_id,
+            assistant_content=turn_result.assistant_content,
+            tool_calls=turn_result.tool_calls,
+            structured_blocks=assistant_metadata.get("structured_blocks"),
         )
         pending_confirmation = None
 
@@ -330,6 +345,9 @@ def _post_message_locked(
 
         persisted_tool_calls: list[ToolCallRecord] = []
         for tool_call in turn_result.tool_calls:
+            # PR-2 #7: pass the in-memory ToolExecution.id so the persisted
+            # row's id matches the value the LLM (and later present_table's
+            # validator) saw at dispatch time.
             tool_call_row = create_tool_call(
                 message_id=assistant_message["id"],
                 tool=tool_call.tool,
@@ -338,6 +356,7 @@ def _post_message_locked(
                 exit_code=tool_call.exit_code,
                 duration_ms=tool_call.duration_ms,
                 metadata=tool_call.metadata,
+                id=tool_call.id,
             )
             persisted_tool_calls.append(_serialize_tool_call(tool_call_row))
 

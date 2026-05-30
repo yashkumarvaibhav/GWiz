@@ -175,6 +175,7 @@ def _finalize_confirmation_messages(
             exit_code=execution.exit_code,
             duration_ms=execution.duration_ms,
             metadata=execution.metadata,
+            id=execution.id,
         )
         receipt_messages = _append_receipt_if_applicable()
         return assistant_message, [_serialize_tool_call(tool_call_row)], receipt_messages
@@ -211,6 +212,7 @@ def _finalize_confirmation_messages(
         exit_code=execution.exit_code,
         duration_ms=execution.duration_ms,
         metadata=execution.metadata,
+        id=execution.id,
     )
 
     receipt_messages = _append_receipt_if_applicable()
@@ -280,6 +282,7 @@ def _maybe_resume_planner(
             exit_code=tool_call.exit_code,
             duration_ms=tool_call.duration_ms,
             metadata=tool_call.metadata,
+            id=tool_call.id,
         )
         extra_tool_calls.append(_serialize_tool_call(tool_call_row))
     return [follow_up], extra_tool_calls

@@ -1720,6 +1720,153 @@ h3 {
   white-space: pre-wrap;
 }
 
+/* HALLUCINATION_MITIGATION_PLAN.md §5 R2, §14 PR-2 #14.
+ * Deterministic structured-block renderer. Every cell here is
+ * provenance-validated on the backend; the styling intentionally mirrors
+ * panel tables so users learn the visual cue "this is grounded data". */
+.structured-blocks {
+  margin: 12px 0 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.structured-block {
+  border: 1px solid var(--ink-100, rgba(0, 0, 0, 0.08));
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--surface-0, #fff);
+}
+
+.structured-block-title {
+  font-size: 0.95rem;
+  font-weight: 600;
+  margin: 0;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--ink-100, rgba(0, 0, 0, 0.08));
+  background: var(--surface-1, rgba(0, 0, 0, 0.02));
+}
+
+.structured-block-table-wrapper {
+  overflow-x: auto;
+}
+
+.structured-block-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+.structured-block-table th,
+.structured-block-table td {
+  text-align: left;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--ink-50, rgba(0, 0, 0, 0.04));
+}
+
+.structured-block-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.structured-block-cell-unknown {
+  color: var(--ink-500, rgba(0, 0, 0, 0.45));
+  font-style: italic;
+}
+
+.structured-block-empty {
+  text-align: center;
+  color: var(--ink-500, rgba(0, 0, 0, 0.45));
+  font-style: italic;
+}
+
+.structured-block-notes {
+  margin: 0;
+  padding: 6px 12px;
+  font-size: 0.85rem;
+  color: var(--ink-700, rgba(0, 0, 0, 0.7));
+  border-top: 1px solid var(--ink-100, rgba(0, 0, 0, 0.08));
+  background: var(--surface-1, rgba(0, 0, 0, 0.02));
+}
+
+/* PR-3 #23: provenance toggle on each cited cell. The cell value sits to
+ * the left; the toggle is a small info-circle next to it. Clicking the
+ * toggle reveals the tool_call_id + json_path. */
+.structured-block-cell-value {
+  display: inline;
+}
+
+.structured-block-provenance-toggle {
+  appearance: none;
+  margin-left: 6px;
+  padding: 0 5px;
+  border: 1px solid var(--ink-100, rgba(0, 0, 0, 0.18));
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-500, rgba(0, 0, 0, 0.55));
+  font-size: 0.78rem;
+  line-height: 1.2;
+  cursor: pointer;
+  vertical-align: baseline;
+}
+
+.structured-block-provenance-toggle:hover {
+  color: var(--ink-900, rgba(0, 0, 0, 0.9));
+  border-color: var(--ink-300, rgba(0, 0, 0, 0.32));
+}
+
+.structured-block-provenance-toggle-on {
+  background: var(--surface-1, rgba(0, 0, 0, 0.05));
+  color: var(--ink-900, rgba(0, 0, 0, 0.9));
+}
+
+.structured-block-provenance {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 4px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: var(--surface-1, rgba(0, 0, 0, 0.04));
+  font-size: 0.78rem;
+}
+
+.structured-block-provenance-id,
+.structured-block-provenance-path {
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  word-break: break-all;
+  color: var(--ink-700, rgba(0, 0, 0, 0.7));
+}
+
+/* PR-3 #23: "Refresh from source" action below the table(s). Triggers a
+ * verification-intent turn ("recheck") so R1 forces a fresh read-only
+ * call before re-rendering. */
+.structured-blocks-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 4px;
+}
+
+.structured-blocks-refresh {
+  appearance: none;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--ink-100, rgba(0, 0, 0, 0.16));
+  background: var(--surface-0, #fff);
+  color: var(--ink-700, rgba(0, 0, 0, 0.72));
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.structured-blocks-refresh:hover:not(:disabled) {
+  border-color: var(--ink-300, rgba(0, 0, 0, 0.3));
+  color: var(--ink-900, rgba(0, 0, 0, 0.9));
+}
+
+.structured-blocks-refresh:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 .message-body {
   color: var(--ink-900);
   line-height: 1.62;

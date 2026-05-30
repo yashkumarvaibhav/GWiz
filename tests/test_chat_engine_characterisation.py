@@ -83,6 +83,32 @@ def test_dataclasses_shape_unchanged():
     assert call.args == {}
 
 
+# -- PR-2 #7: ToolExecution.id -------------------------------------------------
+
+
+def test_tool_execution_has_auto_generated_id():
+    """Every ToolExecution gets a uuid4 id at construction time, so
+    callers (chat dispatcher, planner, tests) don't need to pass one
+    explicitly. R2's present_table validator (PR-2 #12) cites this id."""
+    a = ToolExecution(tool="gws_exec", argv=["x", "list"], result_json={}, exit_code=0, duration_ms=1)
+    b = ToolExecution(tool="gws_exec", argv=["x", "list"], result_json={}, exit_code=0, duration_ms=1)
+    assert isinstance(a.id, str) and len(a.id) >= 16
+    assert a.id != b.id  # uniqueness
+
+
+def test_tool_execution_id_can_be_overridden():
+    """Tests and replay fixtures that need a stable id can pass one."""
+    call = ToolExecution(
+        tool="gws_exec",
+        argv=["x", "list"],
+        result_json={},
+        exit_code=0,
+        duration_ms=1,
+        id="known-id",
+    )
+    assert call.id == "known-id"
+
+
 # -- Verb-set classification ---------------------------------------------------
 
 
@@ -148,6 +174,258 @@ def test_argv_risk_class(argv, expected):
 )
 def test_read_only_argv(argv, expected):
     assert _read_only_argv(argv) is expected
+
+
+# -- tool_grounded flag (R1 precondition signal) -------------------------------
+
+
+def _exec(argv, exit_code=0):
+    return ToolExecution(tool="gws_exec", argv=argv, result_json={}, exit_code=exit_code, duration_ms=1)
+
+
+def test_compute_tool_grounded_empty_list_is_false():
+    from backend.chat_engine import compute_tool_grounded
+
+    assert compute_tool_grounded([]) is False
+
+
+def test_compute_tool_grounded_single_read_only_success_is_true():
+    from backend.chat_engine import compute_tool_grounded
+
+    assert compute_tool_grounded([_exec(["classroom", "courses", "list"])]) is True
+
+
+def test_compute_tool_grounded_read_only_with_failed_exit_is_false():
+    from backend.chat_engine import compute_tool_grounded
+
+    assert compute_tool_grounded([_exec(["classroom", "courses", "list"], exit_code=2)]) is False
+
+
+def test_compute_tool_grounded_mutation_call_is_false():
+    from backend.chat_engine import compute_tool_grounded
+
+    assert compute_tool_grounded([_exec(["gmail", "messages", "send"])]) is False
+
+
+def test_compute_tool_grounded_destructive_call_is_false():
+    from backend.chat_engine import compute_tool_grounded
+
+    assert compute_tool_grounded([_exec(["gmail", "messages", "delete"])]) is False
+
+
+def test_compute_tool_grounded_mixed_read_and_mutation_is_true():
+    """A turn that reads data and also prepares a mutation still counts."""
+    from backend.chat_engine import compute_tool_grounded
+
+    calls = [_exec(["gmail", "messages", "send"]), _exec(["calendar", "events", "list"])]
+    assert compute_tool_grounded(calls) is True
+
+
+def test_compute_tool_grounded_empty_argv_is_false():
+    """Defensive: helper tools like remember have a non-workspace argv shape."""
+    from backend.chat_engine import compute_tool_grounded
+
+    assert compute_tool_grounded([ToolExecution(tool="remember", argv=[], result_json={"ok": True}, exit_code=0, duration_ms=1)]) is False
+
+
+def test_compute_tool_grounded_gws_help_is_false():
+    """gws_help fetches documentation, not user data. Even though its stored
+    argv may tail in a read-only verb (e.g. ['gmail','users','messages','get']),
+    the tool name is gws_help, not gws_exec, so it is excluded from the
+    SOURCE_DATA_TOOLS set and must not trigger the flag."""
+    from backend.chat_engine import compute_tool_grounded
+
+    call = ToolExecution(tool="gws_help", argv=["gmail", "users", "messages", "get"], result_json={"text": "..."}, exit_code=0, duration_ms=1)
+    assert compute_tool_grounded([call]) is False
+
+
+def test_compute_tool_grounded_gws_schema_is_false():
+    """Same reasoning as gws_help: schema lookups are documentation, not source data."""
+    from backend.chat_engine import compute_tool_grounded
+
+    call = ToolExecution(tool="gws_schema", argv=["classroom.courses.list"], result_json={}, exit_code=0, duration_ms=1)
+    assert compute_tool_grounded([call]) is False
+
+
+# -- A3: truncation hard-stop --------------------------------------------------
+
+
+def test_tool_payload_for_model_passes_small_payloads_through():
+    """Below the truncation threshold the payload is sent intact."""
+    from backend.chat_engine import _tool_payload_for_model
+
+    call = ToolExecution(
+        tool="gws_exec",
+        argv=["classroom", "courses", "list"],
+        result_json={"courses": [{"id": "abc", "name": "GRS"}]},
+        exit_code=0,
+        duration_ms=12,
+    )
+    payload = _tool_payload_for_model(call)
+    assert payload["result"] == {"courses": [{"id": "abc", "name": "GRS"}]}
+    assert "truncated" not in str(payload["result"])  # not a truncation shape
+
+
+def test_tool_payload_for_model_surfaces_tool_call_id():
+    """Review round 8: the payload sent back to the model MUST include the
+    tool_call_id so present_table cells can cite a resolvable source.
+    Without it, the model only knows its own function_call.id and the
+    validator (keyed on ToolExecution.id) would reject every citation."""
+    from backend.chat_engine import _tool_payload_for_model
+
+    call = ToolExecution(
+        tool="gws_compose",
+        argv=["classroom", "grade_summary", "--course", "c1"],
+        result_json={"coursework": []},
+        exit_code=0,
+        duration_ms=1,
+        id="the-id-to-cite",
+    )
+    payload = _tool_payload_for_model(call)
+    assert payload["tool_call_id"] == "the-id-to-cite"
+
+
+def test_tool_payload_for_model_truncates_without_preview():
+    """Above the threshold, the payload returned to the model carries
+    `truncated: True` and an `instruction` to re-query but NO `preview`.
+    The preview is what tempts the model to fabricate values past the cut
+    (HALLUCINATION_MITIGATION_PLAN.md §5 A3)."""
+    from backend.chat_engine import MAX_TOOL_RESULT_CHARS, _tool_payload_for_model
+
+    huge_payload = {"items": [{"x": "value-" + str(i)} for i in range(MAX_TOOL_RESULT_CHARS)]}
+    call = ToolExecution(
+        tool="gws_exec",
+        argv=["classroom", "courses", "courseWork", "studentSubmissions", "list"],
+        result_json=huge_payload,
+        exit_code=0,
+        duration_ms=42,
+    )
+    payload = _tool_payload_for_model(call)
+    result = payload["result"]
+    assert isinstance(result, dict)
+    assert result.get("truncated") is True
+    assert "preview" not in result, (
+        "Truncated payload must NOT include a preview — the preview is what "
+        "tempts the model to fabricate cells past the cut."
+    )
+    assert "instruction" in result
+    assert "forbidden" in result["instruction"].lower() or "narrower" in result["instruction"].lower()
+    assert isinstance(result.get("original_length"), int) and result["original_length"] > 0
+
+
+# -- R1: verification-intent detector ------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("recheck", True),
+        ("RECHECK!", True),
+        ("can you re-check that?", True),
+        ("Verify the grade for PA01", True),
+        ("are you sure those are right?", True),
+        ("Is that right", True),
+        ("is that accurate?", True),
+        ("double check please", True),
+        ("Double-check please", True),
+        ("check again", True),
+        ("confirm the time", True),
+        ("is that correct?", True),  # matches "that correct?"
+        ("hello there", False),
+        ("what are my marks", False),
+        ("recheckEnabled flag", False),  # phrase inside identifier
+        ("Conference is confirmed", False),  # "confirmed" ≠ "confirm"; lookahead rejects
+        ("verifying things", False),  # "verifying" ≠ "verify"
+        ("", False),
+    ],
+)
+def test_is_verification_intent(text, expected):
+    from backend.chat_engine import is_verification_intent
+
+    assert is_verification_intent(text) is expected
+
+
+# -- R1: prior-assistant tool-grounded inspector -------------------------------
+
+
+def test_prior_assistant_tool_grounded_true():
+    from backend.chat_engine import prior_assistant_was_tool_grounded
+
+    history = [
+        {"role": "user", "content": "marks?"},
+        {"role": "assistant", "content": "table", "metadata_json": '{"tool_grounded": true}'},
+        {"role": "user", "content": "recheck"},
+    ]
+    assert prior_assistant_was_tool_grounded(history) is True
+
+
+def test_prior_assistant_tool_grounded_false_when_flag_absent():
+    from backend.chat_engine import prior_assistant_was_tool_grounded
+
+    history = [
+        {"role": "user", "content": "marks?"},
+        {"role": "assistant", "content": "table", "metadata_json": '{}'},
+        {"role": "user", "content": "recheck"},
+    ]
+    assert prior_assistant_was_tool_grounded(history) is False
+
+
+def test_prior_assistant_tool_grounded_false_when_no_prior_assistant():
+    from backend.chat_engine import prior_assistant_was_tool_grounded
+
+    history = [{"role": "user", "content": "first message"}]
+    assert prior_assistant_was_tool_grounded(history) is False
+
+
+def test_prior_assistant_tool_grounded_walks_backwards():
+    """If the most recent assistant message lacks the flag but an earlier
+    one had it, we only consult the MOST RECENT assistant message — older
+    state is not what R1 needs."""
+    from backend.chat_engine import prior_assistant_was_tool_grounded
+
+    history = [
+        {"role": "user", "content": "first"},
+        {"role": "assistant", "content": "first", "metadata_json": '{"tool_grounded": true}'},
+        {"role": "user", "content": "casual"},
+        {"role": "assistant", "content": "casual reply", "metadata_json": '{"tool_grounded": false}'},
+        {"role": "user", "content": "recheck"},
+    ]
+    assert prior_assistant_was_tool_grounded(history) is False
+
+
+def test_prior_assistant_tool_grounded_handles_dict_metadata():
+    """Some callers pass already-parsed dicts (e.g. tests construct history
+    in-memory); the helper must accept either form."""
+    from backend.chat_engine import prior_assistant_was_tool_grounded
+
+    history = [{"role": "assistant", "content": "x", "metadata_json": {"tool_grounded": True}}]
+    assert prior_assistant_was_tool_grounded(history) is True
+
+
+def test_prior_assistant_tool_grounded_handles_malformed_json():
+    from backend.chat_engine import prior_assistant_was_tool_grounded
+
+    history = [{"role": "assistant", "content": "x", "metadata_json": "{not json"}]
+    assert prior_assistant_was_tool_grounded(history) is False
+
+
+def test_tool_payload_for_model_truncation_carries_exit_code_and_argv():
+    """The truncation shape is on `result` only; other top-level fields stay intact."""
+    from backend.chat_engine import MAX_TOOL_RESULT_CHARS, _tool_payload_for_model
+
+    huge_payload = {"items": ["x" * 100 for _ in range(MAX_TOOL_RESULT_CHARS)]}
+    call = ToolExecution(
+        tool="gws_exec",
+        argv=["gmail", "users", "messages", "list"],
+        result_json=huge_payload,
+        exit_code=0,
+        duration_ms=10,
+    )
+    payload = _tool_payload_for_model(call)
+    assert payload["tool"] == "gws_exec"
+    assert payload["argv"] == ["gmail", "users", "messages", "list"]
+    assert payload["exit_code"] == 0
+    assert payload["duration_ms"] == 10
 
 
 # -- Function declarations schema ----------------------------------------------

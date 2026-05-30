@@ -58,7 +58,8 @@ from google.genai import types
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, Field
 
-from backend.llm.providers import LLMProvider, get_llm_provider
+from backend.core.markdown_table_detector import contains_markdown_table
+from backend.llm.providers import LLMProvider, SamplingParams, get_llm_provider
 
 
 logger = logging.getLogger(__name__)
@@ -340,29 +341,65 @@ there are no more steps AND no choice the user needs to make.
 # ---------------------------------------------------------------------------
 
 
+class StructuredBlockRef(BaseModel):
+    """A reference to a structured block produced by an earlier execute_step.
+    Used by synthesize to declare placement order without paraphrasing cells."""
+    step_id: str = Field(description="The step_id whose StepResult contains this block")
+    index: int = Field(description="Zero-based index into that step's structured_blocks list")
+
+
 class SynthesizeOutput(BaseModel):
-    """Final response generated from collected step results."""
-    response: str = Field(
+    """Final-response output from synthesize (R4 / PR-2 #17).
+
+    The synthesize node never paraphrases numeric cells. It writes prose and
+    declares the order in which structured blocks (already validated by R2's
+    present_table dispatcher in the per-step sub-turn) should be spliced in.
+    Code does the splice; the LLM does not see cell values as editable prose.
+    """
+    response_prose: str = Field(
         description=(
-            "the final natural-language response to the user. Should be "
-            "coherent and directly address the user's original prompt, "
-            "synthesizing across the step results. Use markdown when helpful "
-            "(tables, lists, links). Do NOT repeat the user's prompt back to "
-            "them. Do NOT fabricate information not present in the step results."
+            "natural-language prose around the structured blocks. MUST NOT "
+            "transcribe numeric cell values from any step's structured_blocks "
+            "into the prose — the blocks are rendered separately by code "
+            "below the prose. May reference blocks using placeholders of the "
+            "form {{block_<step_id>_<index>}} which code substitutes with the "
+            "block's title. Do NOT emit Markdown tables for tool-grounded "
+            "data — the structured blocks ARE the tables."
         )
+    )
+    structured_block_order: list[StructuredBlockRef] = Field(
+        default_factory=list,
+        description=(
+            "Order in which structured blocks should be rendered. "
+            "Blocks not listed here are appended at the end in the order "
+            "they were produced. Duplicates are dropped."
+        ),
     )
 
 
 SYNTHESIZE_SYSTEM_PROMPT = """\
 You are the final-response stage of a Google Workspace assistant's planner. \
 Given the user's original prompt, the inferred intents, the executed plan, \
-and each step's result, produce a single coherent natural-language response \
-that directly addresses the user's question.
+each step's prose result, and the validated STRUCTURED BLOCKS some steps \
+produced, write a single coherent natural-language response.
+
+CRITICAL — STRUCTURED BLOCKS RULE:
+- Each step may have produced one or more validated structured tables. \
+  They appear in the "STRUCTURED BLOCKS" section below as (step_id, index, \
+  title) entries. They are already provenance-checked by the backend.
+- You MUST NOT transcribe their numeric cell values into your prose. \
+  Code splices them into the rendered output below the prose.
+- Reference them inline using `{{block_<step_id>_<index>}}` placeholders \
+  (e.g. "Your grades are summarised in {{block_s1_0}}."). Code substitutes \
+  each placeholder with the block's title.
+- Declare placement order in structured_block_order. Any block you don't \
+  reference is appended at the end in produced order. Duplicates ignored.
+- Do NOT emit Markdown tables anywhere in response_prose. The structured \
+  blocks ARE the tables.
 
 PRINCIPLES:
 - Synthesize across step results. Do not just dump them.
-- Use markdown when it helps readability (tables for tabular data, lists \
-  for enumerations, links when URLs are available).
+- Use markdown sparingly: bold, italics, lists, links. NO TABLES.
 - Do NOT fabricate. If a step failed or returned nothing useful, say so \
   honestly instead of inventing content.
 - Do NOT repeat the user's prompt back to them.
@@ -632,6 +669,18 @@ class StepResult:
     tool_calls_summary: list[str] = field(default_factory=list)
     pending_confirmation_id: str | None = None
     error: str | None = None
+    # HALLUCINATION_MITIGATION_PLAN.md §5 R4 + §14 PR-2 #16. Validated
+    # `present_table` blocks produced inside this step's sub-turn. PR-2 #17
+    # consumes these in synthesize: the final response is assembled by code
+    # via placeholder substitution, so cells are never paraphrased by the
+    # synthesize LLM.
+    structured_blocks: list[dict[str, Any]] = field(default_factory=list)
+    # Review fix Block #1: full ToolExecutions from the sub-turn. Without
+    # this, planner.py's process_turn returns tool_calls=[] and sessions.py
+    # both (a) marks the turn as not tool-grounded (R1 won't arm next
+    # turn) and (b) never persists the present_table tool_call_ids the
+    # frontend needs for provenance click-through.
+    tool_calls: list[Any] = field(default_factory=list)
 
 
 class PlannerState(TypedDict, total=False):
@@ -674,6 +723,10 @@ class PlannerState(TypedDict, total=False):
 
     # Output
     final_response: str | None
+    # R4 / PR-2 #17: validated structured blocks spliced into the final
+    # response by code (NOT paraphrased by synthesize). Surfaced on
+    # TurnResult.metadata.structured_blocks by planner.process_turn.
+    final_structured_blocks: list[dict[str, Any]]
     error_category: str | None
 
 
@@ -1103,10 +1156,17 @@ def execute_step(state: PlannerState) -> dict[str, Any]:
             "current_step_index": index + 1,
         }
 
+    # R4 / PR-2 #16: propagate validated structured blocks from the
+    # sub-turn's TurnResult.metadata onto this StepResult so synthesize
+    # (PR-2 #17) can splice them by code without re-paraphrasing.
+    sub_turn_metadata = turn_result.metadata or {}
+    sub_turn_blocks = sub_turn_metadata.get("structured_blocks") or []
     step_result = StepResult(
         step_id=step.step_id,
         final_text=turn_result.assistant_content,
         tool_calls_summary=[c.tool for c in turn_result.tool_calls],
+        structured_blocks=list(sub_turn_blocks) if isinstance(sub_turn_blocks, list) else [],
+        tool_calls=list(turn_result.tool_calls),
     )
     return {
         "step_results": [*(state.get("step_results") or []), step_result],
@@ -1222,24 +1282,259 @@ def check_progress(state: PlannerState) -> dict[str, Any]:
     return update
 
 
-def synthesize(state: PlannerState) -> dict[str, Any]:
-    """Generate the final natural-language response via structured output.
+_PLACEHOLDER_RE = re.compile(r"\{\{block_([A-Za-z0-9_-]+)_(\d+)\}\}")
 
-    Phase 7 M3.5. Consumes user prompt + plan + step results; produces
-    a single coherent response. Falls back to a bland concatenation if
-    no provider is available (so chat completes even with no LLM
-    configured).
+
+def _index_blocks_by_step(step_results: list[StepResult]) -> dict[str, list[dict[str, Any]]]:
+    """Return {step_id: [structured_block, ...]} keyed for placeholder lookup."""
+    out: dict[str, list[dict[str, Any]]] = {}
+    for sr in step_results:
+        if sr.structured_blocks:
+            out[sr.step_id] = list(sr.structured_blocks)
+    return out
+
+
+def assemble_synthesized_response(
+    response_prose: str,
+    structured_block_order: list[StructuredBlockRef],
+    blocks_by_step: dict[str, list[dict[str, Any]]],
+) -> tuple[str, list[dict[str, Any]]]:
+    """Splice validated structured blocks into the final response by code.
+
+    HALLUCINATION_MITIGATION_PLAN.md §5 R4 + §14 PR-2 #17. The synthesize
+    LLM proposes prose and a placement order; this function — pure Python —
+    does the splice. Synthesize never sees cell values, so it cannot drift
+    numbers; we assemble the final response deterministically.
+
+    Strategy:
+    - Walk through `structured_block_order` first, dropping duplicates
+      and unknown references. Build an ordered list of (step_id, index,
+      block) triples.
+    - For any block in blocks_by_step that is NOT in the ordered list,
+      append at the end in produced-order. Codex amendment: "if a
+      structured block is in structured_block_order but not referenced
+      in prose, append at the end in order; if a placeholder references
+      a non-existent block, drop the placeholder."
+    - Substitute every `{{block_<step>_<index>}}` placeholder in prose
+      with the block's title in italics. Placeholders pointing at
+      unknown blocks are dropped (replaced with empty string).
+    - Return (assembled_prose, ordered_blocks).
+    """
+    # 1. Build the ordered block list (deduped by (step_id, index)).
+    seen: set[tuple[str, int]] = set()
+    ordered_blocks: list[dict[str, Any]] = []
+    for ref in structured_block_order:
+        key = (ref.step_id, ref.index)
+        if key in seen:
+            continue
+        blocks_for_step = blocks_by_step.get(ref.step_id) or []
+        if 0 <= ref.index < len(blocks_for_step):
+            ordered_blocks.append(blocks_for_step[ref.index])
+            seen.add(key)
+        # Unknown references silently dropped — Codex's "do not crash on
+        # malformed placeholder" contract.
+
+    # 2. Append any unreferenced blocks at the end in produced order.
+    for step_id, blocks in blocks_by_step.items():
+        for index, block in enumerate(blocks):
+            if (step_id, index) not in seen:
+                ordered_blocks.append(block)
+                seen.add((step_id, index))
+
+    # 3. Substitute placeholders in prose.
+    def _substitute(match: re.Match[str]) -> str:
+        step_id = match.group(1)
+        try:
+            index = int(match.group(2))
+        except ValueError:
+            return ""
+        blocks_for_step = blocks_by_step.get(step_id) or []
+        if 0 <= index < len(blocks_for_step):
+            title = str(blocks_for_step[index].get("title") or "table").strip()
+            return f"*{title}*" if title else ""
+        return ""
+
+    assembled = _PLACEHOLDER_RE.sub(_substitute, response_prose)
+    return assembled, ordered_blocks
+
+
+_SYNTHESIZE_TABLE_FALLBACK_PROSE = (
+    "Here are the results — see the structured tables below for the "
+    "validated values."
+)
+
+
+_SYNTHESIZE_UNGROUNDED_NUMBER_RETRY_INSTRUCTION = (
+    "Your previous response_prose contained a numeric token that is NOT "
+    "present in any of the validated structured blocks. Do not invent or "
+    "guess numbers. The blocks below carry the only numeric values you "
+    "may reference; everything else must be qualitative prose or the "
+    "block placeholder. Re-issue the response with no ungrounded numbers."
+)
+
+
+_SYNTHESIZE_RETRY_INSTRUCTION = (
+    "Your previous response_prose contained a Markdown table. For ANY "
+    "tool-grounded tabular data you MUST reference the structured blocks "
+    "by their `{{block_<step_id>_<index>}}` placeholder; the backend "
+    "renders them deterministically below the prose. Re-issue the "
+    "response without any Markdown tables in response_prose."
+)
+
+
+def _flatten_blocks(blocks_by_step: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    """Flatten blocks_by_step preserving produced order."""
+    out: list[dict[str, Any]] = []
+    for blocks in blocks_by_step.values():
+        out.extend(blocks)
+    return out
+
+
+def _synthesize_fallback(step_results: list["StepResult"]) -> dict[str, Any]:
+    """Deterministic last-resort response — used when no LLM provider is
+    available and when the synthesize call raises.
+
+    Review fix round 5 (Copilot Low #3): only concatenate prose from steps
+    that produced NO structured blocks. A step WITH blocks contributes the
+    blocks alone; its `final_text` is redacted exactly as in the normal
+    synthesize input (see the results_summary build). Otherwise the
+    fallback would re-expose sub-turn prose numbers that the main path
+    deliberately keeps out of the model's hands — an inconsistency the
+    reviewer flagged.
+    """
+    fragments = [
+        sr.final_text.strip()
+        for sr in step_results
+        if sr.final_text and not sr.structured_blocks
+    ]
+    all_blocks: list[dict[str, Any]] = []
+    for sr in step_results:
+        all_blocks.extend(sr.structured_blocks)
+
+    if fragments:
+        final = "\n\n".join(fragments)
+    elif all_blocks:
+        # No non-block prose, but we have validated tables to show.
+        final = _SYNTHESIZE_TABLE_FALLBACK_PROSE
+    else:
+        final = "Plan completed without textual output."
+    return {"final_response": final, "final_structured_blocks": all_blocks}
+
+
+def _extract_block_numeric_tokens(blocks_by_step: dict[str, list[dict[str, Any]]]) -> set[str]:
+    """Union of numeric tokens drawn from validated structured-block CELL
+    VALUES only — `rows[*].cells[*].value`.
+
+    Reuses the R6 telemetry extractor so the "grounded number" set is
+    defined in one place. Per the Round 4 fix, ONLY cell values count:
+    titles, notes, column keys, and provenance metadata (json_path
+    indices like `[0]`, tool_call_id digits) are deliberately excluded,
+    because a fabricated prose number must not be whitelisted just
+    because it collides with metadata. See
+    backend.observability.grounding.extract_structured_block_numbers.
+    """
+    from backend.observability.grounding import extract_structured_block_numbers
+    return extract_structured_block_numbers(_flatten_blocks(blocks_by_step))
+
+
+def _ungrounded_prose_numbers(
+    response_prose: str,
+    blocks_by_step: dict[str, list[dict[str, Any]]],
+) -> set[str]:
+    """Return the set of numeric tokens that appear in `response_prose`
+    but are NOT present in any structured block from this turn.
+
+    Review fix Round 3 Blocker B: synthesize's prior gate only checked
+    `contains_markdown_table`. A response like
+    "Your grade appears to be 999 in {{block_s1_0}}." passes the
+    markdown check yet contains a fabricated number (the block says
+    30). This helper catches that: prose 999 not in block tokens →
+    fabricated.
+
+    Placeholders are stripped before the numeric scan so the digits in
+    `{{block_s1_0}}` (the `1` and `0`) don't count as prose numbers.
+    """
+    from backend.observability.grounding import extract_numeric_tokens
+    stripped = _PLACEHOLDER_RE.sub("", response_prose)
+    prose_numbers = extract_numeric_tokens(stripped)
+    if not prose_numbers:
+        return set()
+    block_numbers = _extract_block_numeric_tokens(blocks_by_step)
+    return prose_numbers - block_numbers
+
+
+def _synthesize_with_markdown_gate(
+    *,
+    provider: LLMProvider,
+    contents: list[types.Content],
+    sampling: SamplingParams | None,
+    blocks_by_step: dict[str, list[dict[str, Any]]],
+) -> "SynthesizeOutput":
+    """Call synthesize; if response_prose violates EITHER the
+    no-Markdown-tables rule OR the numbers-must-be-grounded rule,
+    retry ONCE with an explicit override. Caller still verifies the
+    final output and falls back if the retry also fails.
+
+    Review fix Round 3 Blocker B: extends Block #2's markdown-table
+    gate with a numeric-grounding check. Without this a synthesize
+    response like "Your grade appears to be 999 in {{block_s1_0}}."
+    slips through — the markdown detector ignores prose digits, and
+    the assembled output displays "999" while the validated block
+    still says 30. The fix scans response_prose for numeric tokens
+    not present in any structured-block cell and refuses such prose.
+    """
+    structured: SynthesizeOutput = provider.generate_structured(  # type: ignore[assignment]
+        schema=SynthesizeOutput,
+        system_instruction=SYNTHESIZE_SYSTEM_PROMPT,
+        contents=contents,
+        sampling=sampling,
+    )
+    if not blocks_by_step:
+        return structured
+
+    has_table = contains_markdown_table(structured.response_prose)
+    ungrounded = _ungrounded_prose_numbers(structured.response_prose, blocks_by_step)
+    if not has_table and not ungrounded:
+        return structured
+
+    # Build a retry instruction naming whichever rule(s) was violated.
+    retry_pieces: list[str] = []
+    if has_table:
+        retry_pieces.append(_SYNTHESIZE_RETRY_INSTRUCTION)
+    if ungrounded:
+        retry_pieces.append(
+            _SYNTHESIZE_UNGROUNDED_NUMBER_RETRY_INSTRUCTION
+            + " Specifically, these numeric tokens do not appear in any "
+            + "structured block: " + ", ".join(sorted(ungrounded)) + "."
+        )
+    retry_instruction = SYNTHESIZE_SYSTEM_PROMPT + "\n\n" + "\n\n".join(retry_pieces)
+    structured = provider.generate_structured(  # type: ignore[assignment]
+        schema=SynthesizeOutput,
+        system_instruction=retry_instruction,
+        contents=contents,
+        sampling=sampling,
+    )
+    return structured
+
+
+def synthesize(state: PlannerState) -> dict[str, Any]:
+    """Generate the final natural-language response and assemble the
+    structured blocks BY CODE.
+
+    HALLUCINATION_MITIGATION_PLAN.md §5 R4 + §14 PR-2 #17. The synthesize
+    LLM only writes prose and proposes block placement order — code
+    splices the blocks. Cells are never paraphrased.
     """
     step_results: list[StepResult] = state.get("step_results") or []
     if not step_results:
-        return {"final_response": "I wasn't able to complete any planning steps."}
+        return {"final_response": "I wasn't able to complete any planning steps.", "final_structured_blocks": []}
+
+    blocks_by_step = _index_blocks_by_step(step_results)
 
     provider = _get_planner_provider()
     if provider is None:
-        # Safe default: concatenate step text fragments.
-        fragments = [sr.final_text.strip() for sr in step_results if sr.final_text]
-        final = "\n\n".join(fragments) if fragments else "Plan completed without textual output."
-        return {"final_response": final}
+        # No LLM to propose ordering → deterministic fallback.
+        return _synthesize_fallback(step_results)
 
     prompt = state.get("prompt", "")
     plan_steps: list[PlanStep] = state.get("plan") or []
@@ -1253,36 +1548,107 @@ def synthesize(state: PlannerState) -> dict[str, Any]:
         f"- [{step.step_id}] {step.description}"
         for step in plan_steps
     ) or "(no plan)"
-    results_summary = "\n\n".join(
-        f"### Step {sr.step_id}\n{sr.final_text}" for sr in step_results if sr.final_text
-    ) or "(no step output)"
+    # Review fix Block #2: when a step produced structured_blocks, redact
+    # its final_text from the synthesis input. The sub-turn's prose can
+    # contain the same numeric cell values that the blocks already carry,
+    # and synthesize would otherwise be able to copy those numbers into
+    # response_prose. The placeholders + block-titles summary below give
+    # synthesize everything it needs to reference the block without seeing
+    # editable numeric content.
+    results_fragments: list[str] = []
+    for sr in step_results:
+        if not sr.final_text and not sr.structured_blocks:
+            continue
+        if sr.structured_blocks:
+            block_refs = ", ".join(
+                f"{{{{block_{sr.step_id}_{idx}}}}}"
+                for idx in range(len(sr.structured_blocks))
+            )
+            results_fragments.append(
+                f"### Step {sr.step_id}\n"
+                f"[Step output is rendered via structured blocks: {block_refs}. "
+                f"Reference the blocks; do not transcribe cell values.]"
+            )
+        elif sr.final_text:
+            results_fragments.append(f"### Step {sr.step_id}\n{sr.final_text}")
+    results_summary = "\n\n".join(results_fragments) or "(no step output)"
+
+    # R4 / PR-2 #17: list the available structured blocks by (step_id, index,
+    # title) WITHOUT showing their cell values. The LLM uses these to write
+    # placeholder references; code splices the real blocks.
+    if blocks_by_step:
+        block_lines: list[str] = []
+        for step_id, blocks in blocks_by_step.items():
+            for index, block in enumerate(blocks):
+                title = str(block.get("title") or "untitled").strip() or "untitled"
+                block_lines.append(
+                    f"- step_id={step_id}, index={index}, title={title!r} "
+                    f"→ placeholder `{{{{block_{step_id}_{index}}}}}`"
+                )
+        blocks_summary = "\n".join(block_lines)
+    else:
+        blocks_summary = "(none — no validated structured blocks from any step)"
 
     synthesis_input = (
         f"USER PROMPT:\n{prompt}\n\n"
         f"INFERRED INTENTS:\n{intents_summary}\n\n"
         f"EXECUTED PLAN:\n{plan_summary}\n\n"
         f"STEP RESULTS:\n{results_summary}\n\n"
-        "Produce the final response to the user."
+        f"STRUCTURED BLOCKS available to reference (do NOT transcribe cells):\n"
+        f"{blocks_summary}\n\n"
+        "Write your response_prose and declare placement in structured_block_order."
     )
     contents = [types.Content(role="user", parts=[types.Part(text=synthesis_input)])]
 
+    # R7 / PR-3 #22: when this synthesize call has structured blocks to
+    # splice, pin temperature=0 so the placement-order proposal and prose
+    # phrasing are as deterministic as possible. AC6 expects byte-stable
+    # numeric cells across reruns — code already guarantees the cells, this
+    # makes the prose around them stable too.
+    sampling: SamplingParams | None = None
+    if blocks_by_step:
+        sampling = SamplingParams(temperature=0.0)
+
+    # Review fix Block #2: markdown-table detector + one retry. The
+    # synthesize LLM may emit a Markdown table in response_prose despite
+    # the system prompt forbidding it. The detector catches it; we
+    # re-prompt with an explicit "no tables" override; on second
+    # offense, fall back to structured-blocks-only with safe prose.
     try:
-        structured: SynthesizeOutput = provider.generate_structured(  # type: ignore[assignment]
-            schema=SynthesizeOutput,
-            system_instruction=SYNTHESIZE_SYSTEM_PROMPT,
+        structured = _synthesize_with_markdown_gate(
+            provider=provider,
             contents=contents,
+            sampling=sampling,
+            blocks_by_step=blocks_by_step,
         )
-        return {"final_response": structured.response}
+        assembled, ordered_blocks = assemble_synthesized_response(
+            response_prose=structured.response_prose,
+            structured_block_order=structured.structured_block_order,
+            blocks_by_step=blocks_by_step,
+        )
+        # Belt-and-suspenders: even after the gate, verify the ASSEMBLED
+        # prose against BOTH rules. Placeholder substitution can't
+        # introduce a Markdown table, but the LLM could still slip
+        # fabricated numbers past the retry — fall back to safe prose +
+        # blocks-only when that happens.
+        if blocks_by_step and (
+            contains_markdown_table(assembled)
+            or _ungrounded_prose_numbers(assembled, blocks_by_step)
+        ):
+            logger.warning(
+                "synthesize emitted forbidden content after gate "
+                "(markdown table or ungrounded numbers); "
+                "falling back to structured-blocks-only response"
+            )
+            return {
+                "final_response": _SYNTHESIZE_TABLE_FALLBACK_PROSE,
+                "final_structured_blocks": list(_flatten_blocks(blocks_by_step)),
+            }
+        return {"final_response": assembled, "final_structured_blocks": ordered_blocks}
     except Exception:
-        # Final-stage failure: surface the partial concatenation so the user
-        # at least sees what was gathered. This is NOT a silent quality
-        # regression because process_turn's _classify_failure path already
-        # logged the upstream LLM failure if there was one; synthesize
-        # falling back here is the last-resort UX preservation.
+        # Final-stage failure: surface what was gathered as a last resort.
         logger.warning("synthesize provider call failed; falling back to concatenation", exc_info=True)
-        fragments = [sr.final_text.strip() for sr in step_results if sr.final_text]
-        final = "\n\n".join(fragments) if fragments else "Plan completed without textual output."
-        return {"final_response": final}
+        return _synthesize_fallback(step_results)
 
 
 # ---------------------------------------------------------------------------

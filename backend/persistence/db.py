@@ -682,8 +682,14 @@ def create_tool_call(
     duration_ms: int,
     result_full_path: str | None = None,
     metadata: dict[str, object] | None = None,
+    id: str | None = None,
 ) -> sqlite3.Row:
-    tool_call_id = new_ulid("tool")
+    # HALLUCINATION_MITIGATION_PLAN.md §11, §14 PR-2 #7: accept the in-memory
+    # ToolExecution.id so the LLM-visible provenance id (the value
+    # present_table cites at validation time) is the same string that gets
+    # persisted. Callers that don't pass `id` get the legacy ULID,
+    # preserving back-compat for non-chat callers.
+    tool_call_id = id if id else new_ulid("tool")
     now = utc_now()
 
     with connect() as connection:

@@ -1060,7 +1060,19 @@ export default function App() {
   const user = useAuthStore((state) => state.user);
   const [expandedMessageIds, setExpandedMessageIds] = useState<string[]>([]);
   const workspaceColumnsRef = useRef<HTMLDivElement | null>(null);
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const activeGenericPanelService = isGenericPanelService(activeService) ? activeService : null;
+
+  // Auto-grow the composer textarea from a min height up to a capped max, then scroll.
+  // Runs on every draft change so programmatic updates (voice, starter chips) resize too.
+  useEffect(() => {
+    const node = composerRef.current;
+    if (!node) {
+      return;
+    }
+    node.style.height = "auto";
+    node.style.height = `${Math.min(node.scrollHeight, 200)}px`;
+  }, [draft]);
 
   const starterPrompts = user
     ? [
@@ -2919,6 +2931,8 @@ export default function App() {
                             onChange={(event) => setDraft(event.target.value)}
                             onKeyDown={handleComposerKeyDown}
                             placeholder="Ask for Gmail or Calendar reads, or prepare a change that must be approved before execution..."
+                            ref={composerRef}
+                            rows={1}
                             value={draft}
                           />
                           <div className="composer-actions">
@@ -2931,11 +2945,13 @@ export default function App() {
                               }}
                             />
                             <button
-                              className="primary-button"
+                              aria-label={chatBusy ? "Working" : "Send message"}
+                              className="composer-send"
                               disabled={chatBusy || !draft.trim()}
+                              title="Send"
                               type="submit"
                             >
-                              {chatBusy ? "Working..." : "Send"}
+                              <ArrowUp size={18} aria-hidden="true" />
                             </button>
                           </div>
                         </form>

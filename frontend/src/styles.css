@@ -1125,14 +1125,12 @@ h3 {
 }
 
 .chat-shell,
-.chat-empty,
-.composer-form {
+.chat-empty {
   display: grid;
   gap: 14px;
 }
 
-.workspace-chat-shell,
-.composer-form {
+.workspace-chat-shell {
   grid-template-rows: auto minmax(0, 1fr);
 }
 
@@ -1711,8 +1709,7 @@ h3 {
   font-size: 0.88rem;
 }
 
-.starter-button,
-.composer-textarea {
+.starter-button {
   border: 1px solid var(--line);
   border-radius: 18px;
   background: var(--surface-soft);
@@ -2596,12 +2593,62 @@ h3 {
   cursor: not-allowed;
 }
 
+/* --- Phase 4: enclosed claude.ai composer box --- */
+.composer-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-raised);
+  box-shadow: var(--shadow-sm);
+  padding: 12px 14px 10px;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.composer-form:focus-within {
+  border-color: var(--border-strong);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
 .composer-textarea {
   width: 100%;
-  min-height: 118px;
-  padding: 14px 16px;
-  resize: vertical;
-  color: var(--ink-900);
+  min-height: 24px;
+  max-height: 200px;
+  border: 0;
+  background: transparent;
+  padding: 2px 2px 0;
+  resize: none;
+  color: var(--text-strong);
+  font: inherit;
+  line-height: 1.5;
+  outline: none;
+}
+
+.composer-textarea::placeholder {
+  color: var(--text-faint);
+}
+
+.composer-send {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-contrast);
+  cursor: pointer;
+  transition: background 140ms ease, opacity 140ms ease;
+}
+
+.composer-send:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.composer-send:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 .setup-grid {

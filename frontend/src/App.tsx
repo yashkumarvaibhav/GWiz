@@ -1054,6 +1054,7 @@ export default function App() {
   const [scopeUpgradeBusy, setScopeUpgradeBusy] = useState(false);
   const status = useAuthStore((state) => state.status);
   const [servicePaneWidth, setServicePaneWidth] = useState(760);
+  const [servicePaneCollapsed, setServicePaneCollapsed] = useState(false);
   const [serviceResizeState, setServiceResizeState] = useState<{ startX: number; startWidth: number } | null>(null);
   const [threadLoading, setThreadLoading] = useState(false);
   const [threadMetaExpanded, setThreadMetaExpanded] = useState(false);
@@ -1202,7 +1203,7 @@ export default function App() {
         return;
       }
 
-      const conversationWidth = conversationsCollapsed ? 68 : 248;
+      const conversationWidth = conversationsCollapsed ? 68 : 260;
       const splitterWidth = 12;
       const minServiceWidth = 500;
       const minChatWidth = 300;
@@ -1235,7 +1236,13 @@ export default function App() {
       return;
     }
 
-    const conversationWidth = conversationsCollapsed ? 68 : 248;
+    // While the service pane is collapsed it has no grid track, so skip clamping and
+    // preserve the last open width for restore-on-expand.
+    if (servicePaneCollapsed) {
+      return;
+    }
+
+    const conversationWidth = conversationsCollapsed ? 68 : 260;
     const splitterWidth = 12;
     const minServiceWidth = 500;
     const minChatWidth = 300;
@@ -1246,7 +1253,7 @@ export default function App() {
     if (servicePaneWidth > maxServiceWidth) {
       setServicePaneWidth(maxServiceWidth);
     }
-  }, [conversationsCollapsed, servicePaneWidth]);
+  }, [conversationsCollapsed, servicePaneCollapsed, servicePaneWidth]);
 
   useEffect(() => {
     let isDisposed = false;
@@ -2164,7 +2171,7 @@ export default function App() {
           : null;
 
   const workspaceColumnsStyle: CSSProperties = {
-    "--conversation-column-width": conversationsCollapsed ? "68px" : "248px",
+    "--conversation-column-width": conversationsCollapsed ? "68px" : "260px",
     "--service-column-width": `${servicePaneWidth}px`,
   } as CSSProperties;
   const serviceGridStyle: CSSProperties = {
@@ -2617,7 +2624,11 @@ export default function App() {
               </DismissibleBanner>
             ) : null}
 
-            <div className="workspace-columns" ref={workspaceColumnsRef} style={workspaceColumnsStyle}>
+            <div
+              className={`workspace-columns ${servicePaneCollapsed ? "service-collapsed" : ""}`}
+              ref={workspaceColumnsRef}
+              style={workspaceColumnsStyle}
+            >
               <aside className={`workspace-conversations panel-surface ${conversationsCollapsed ? "collapsed" : ""}`}>
                 <div className={`conversation-rail-toolbar ${conversationsCollapsed ? "collapsed" : ""}`}>
                   <button
@@ -2983,33 +2994,55 @@ export default function App() {
                 </div>
               </section>
 
-              <div
-                aria-label="Resize workspace service"
-                className="workspace-splitter"
-                onMouseDown={(event) => {
-                  event.preventDefault();
-                  setServiceResizeState({ startX: event.clientX, startWidth: servicePaneWidth });
-                }}
-                role="separator"
-              />
+              {!servicePaneCollapsed ? (
+                <div
+                  aria-label="Resize workspace service"
+                  className="workspace-splitter"
+                  onMouseDown={(event) => {
+                    event.preventDefault();
+                    setServiceResizeState({ startX: event.clientX, startWidth: servicePaneWidth });
+                  }}
+                  role="separator"
+                />
+              ) : null}
 
-              <section className="workspace-service panel-surface">
+              <section className={`workspace-service panel-surface ${servicePaneCollapsed ? "collapsed" : ""}`}>
+                <button
+                  aria-label="Open workspace panel"
+                  className="service-expand-tab"
+                  onClick={() => setServicePaneCollapsed(false)}
+                  title="Open workspace panel"
+                  type="button"
+                >
+                  <PanelRightOpen size={18} aria-hidden="true" />
+                </button>
                 <div className="workspace-pane-header service-pane-header">
                   <div>
                     <p className="eyebrow">Workspace service</p>
                     <h3>{activeServiceLabel}</h3>
                   </div>
-                  <select
-                    className="service-switcher"
-                    onChange={(event) => setActiveService(event.target.value as WorkspaceService)}
-                    value={activeService}
-                  >
-                    {WORKSPACE_SERVICES.map((service) => (
-                      <option key={service.id} value={service.id}>
-                        {service.label}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="service-pane-header-actions">
+                    <select
+                      className="service-switcher"
+                      onChange={(event) => setActiveService(event.target.value as WorkspaceService)}
+                      value={activeService}
+                    >
+                      {WORKSPACE_SERVICES.map((service) => (
+                        <option key={service.id} value={service.id}>
+                          {service.label}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      aria-label="Collapse workspace panel"
+                      className="icon-button"
+                      onClick={() => setServicePaneCollapsed(true)}
+                      title="Collapse panel"
+                      type="button"
+                    >
+                      <PanelRightClose size={18} aria-hidden="true" />
+                    </button>
+                  </div>
                 </div>
 
                 <div className="service-grid" style={serviceGridStyle}>

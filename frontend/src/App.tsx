@@ -1653,9 +1653,7 @@ export default function App() {
   const query = new URLSearchParams(window.location.search);
   const banner = query.get("auth_error")
     ? "Google sign-in could not be completed. Please try again."
-    : query.get("login") === "success"
-      ? "Workspace access is now connected."
-      : "";
+    : "";
   const authStatusLabel =
     status === "loading" ? "Checking access" : status === "authenticated" ? "Connected" : "Ready for sign-in";
   const oauthConfigured = health?.setup.oauth_configured ?? false;

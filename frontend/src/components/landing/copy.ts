@@ -75,33 +75,33 @@ export const servicePills = ["Gmail", "Calendar", "Drive", "Docs", "Sheets", "Sl
 export const useCases: UseCase[] = [
   {
     icon: "mail",
-    title: "Draft and send email",
-    description: "Turn a short instruction into a polished Gmail draft, then approve or edit it before send.",
+    title: "Draft from Gmail context",
+    description: "GWiz reads the selected thread, drafts the reply, and keeps send behind your approval.",
   },
   {
     icon: "calendar",
-    title: "Plan from your calendar",
-    description: "Review the week, find conflicts, and prepare invites with event context already visible.",
+    title: "Prepare from your calendar",
+    description: "Scan the week, find conflicts, pull meeting context, and stage invites you can inspect.",
   },
   {
     icon: "folder",
     title: "Organize Drive files",
-    description: "Select files, ask for a structure, and keep move or share actions behind confirmation.",
+    description: "Sort files into a cleaner structure, flag duplicates, and review moves before they run.",
   },
   {
     icon: "threads",
-    title: "Summarize long threads",
-    description: "Condense crowded conversations into next steps without losing the source thread.",
+    title: "Summarize long conversations",
+    description: "Turn crowded threads into decisions and next steps while the source stays close.",
   },
   {
     icon: "meeting",
-    title: "Schedule meetings",
-    description: "Use attendee and availability context to stage calendar changes you can inspect first.",
+    title: "Schedule follow-up work",
+    description: "Use attendee and availability context to prepare holds, rooms, and reminders.",
   },
   {
-    icon: "classroom",
-    title: "Prep classroom materials",
-    description: "Browse courses, assignments, and files before asking GWiz to prepare follow-up work.",
+    icon: "mail",
+    title: "Clean up inbox noise",
+    description: "Collect promotional or low-priority emails into a review list before anything is archived.",
   },
 ];
 

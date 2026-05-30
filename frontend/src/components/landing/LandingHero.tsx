@@ -1,6 +1,5 @@
-import { ArrowDown, LogIn } from "lucide-react";
+import { ArrowDown, LogIn, MousePointer2 } from "lucide-react";
 import type { AuthStatus } from "../../types";
-import { ProductPreview } from "./ProductPreview";
 
 type LandingHeroProps = {
   oauthConfigured: boolean;
@@ -15,7 +14,6 @@ export function LandingHero({ oauthConfigured, onSignIn, status }: LandingHeroPr
     <section className="lp-hero" aria-labelledby="lp-hero-title">
       <div className="lp-hero-inner">
         <div className="lp-hero-copy" data-reveal>
-          <p className="lp-eyebrow">IIIT Delhi · Google Workspace assistant</p>
           <h1 id="lp-hero-title">Your Google Workspace, handled.</h1>
           <p className="lp-hero-subhead">
             GWiz drafts emails, plans your calendar, and organizes Drive. Every change waits for your review before it happens.
@@ -33,7 +31,10 @@ export function LandingHero({ oauthConfigured, onSignIn, status }: LandingHeroPr
           <p className="lp-hero-note">Authentication stays with Google. Workspace changes stay behind approval.</p>
         </div>
         <div className="lp-hero-visual" data-reveal>
-          <ProductPreview />
+          <div className="lp-hero-illo" aria-hidden="true">
+            <span className="lp-hero-illo-top" />
+            <MousePointer2 size={150} strokeWidth={1.7} />
+          </div>
         </div>
       </div>
     </section>

@@ -2452,38 +2452,6 @@ export default function App() {
         <div className="page-grid" />
         <main className="workspace-layout">
           <section className="workspace-frame">
-            <header className="workspace-topbar">
-              <div className="workspace-brand">
-                <img
-                  alt="Indraprastha Institute of Information Technology Delhi"
-                  className="brand-logo workspace-brand-logo"
-                  src="/iiitd-logo.png"
-                />
-                <div>
-                  <p className="eyebrow">IIIT Delhi Research Platform</p>
-                  <h2>Workspace Chat Companion</h2>
-                </div>
-              </div>
-              <div className="workspace-topbar-actions workspace-identity">
-                {user.picture_url ? (
-                  <img alt={user.name ?? user.email} className="user-avatar workspace-avatar" src={user.picture_url} />
-                ) : (
-                  <div className="user-avatar placeholder workspace-avatar">{(user.name ?? user.email).slice(0, 1)}</div>
-                )}
-                <p className="workspace-email">{user.email}</p>
-                <button
-                  aria-label="Open settings"
-                  className="secondary-button"
-                  onClick={() => setSettingsOpen(true)}
-                  type="button"
-                >
-                  Settings
-                </button>
-                <button className="secondary-button" onClick={() => void signOut()} type="button">
-                  Sign out
-                </button>
-              </div>
-            </header>
             <SettingsPanel open={settingsOpen} onClose={() => setSettingsOpen(false)} />
 
             {demoMode ? (
@@ -2660,6 +2628,32 @@ export default function App() {
                     {!sessionsHasMore && sessions.length ? (
                       <p className="session-list-note">You are looking at the oldest saved conversations available.</p>
                     ) : null}
+                  </div>
+                ) : null}
+
+                {!conversationsCollapsed ? (
+                  <div className="conversation-rail-footer">
+                    <div className="account-chip">
+                      {user.picture_url ? (
+                        <img alt={user.name ?? user.email} className="user-avatar account-avatar" src={user.picture_url} />
+                      ) : (
+                        <div className="user-avatar placeholder account-avatar">{(user.name ?? user.email).slice(0, 1)}</div>
+                      )}
+                      <span className="account-email">{user.email}</span>
+                    </div>
+                    <div className="account-actions">
+                      <button
+                        aria-label="Open settings"
+                        className="secondary-button compact-button"
+                        onClick={() => setSettingsOpen(true)}
+                        type="button"
+                      >
+                        Settings
+                      </button>
+                      <button className="secondary-button compact-button" onClick={() => void signOut()} type="button">
+                        Sign out
+                      </button>
+                    </div>
                   </div>
                 ) : null}
               </aside>

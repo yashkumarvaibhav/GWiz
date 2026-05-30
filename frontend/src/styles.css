@@ -102,11 +102,9 @@ button {
 
 .hero-panel,
 .auth-panel {
-  border-radius: 28px;
-  border: 1px solid var(--line);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(249, 251, 251, 0.9));
-  box-shadow: var(--shadow);
-  backdrop-filter: blur(14px);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+  background: var(--bg-raised);
 }
 
 .hero-panel {
@@ -120,25 +118,22 @@ button {
   gap: 18px;
 }
 
-.panel-surface,
-.workspace-frame {
-  border-radius: 28px;
-  border: 1px solid var(--line);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(249, 251, 251, 0.9));
-  box-shadow: var(--shadow);
-  backdrop-filter: blur(14px);
-}
-
+/* Flat card surface: hairline border, no blur/gradient/heavy shadow. */
 .panel-surface {
-  padding: 22px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+  background: var(--bg-raised);
+  padding: 18px;
 }
 
+/* Outer frame is full-bleed flat white (claude.ai has no outer card chrome). */
 .workspace-frame {
-  display: grid;
-  grid-template-rows: auto auto 1fr;
-  gap: 16px;
-  height: calc(100vh - 20px);
-  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: 100vh;
+  padding: 12px;
+  background: var(--bg-page);
   overflow: hidden;
 }
 
@@ -168,8 +163,9 @@ button {
 
 .workspace-columns {
   display: grid;
-  grid-template-columns: var(--conversation-column-width, 248px) minmax(320px, 1fr) 12px minmax(540px, var(--service-column-width, 700px));
-  gap: 16px;
+  grid-template-columns: var(--conversation-column-width, 260px) minmax(320px, 1fr) 12px minmax(540px, var(--service-column-width, 700px));
+  gap: 12px;
+  flex: 1 1 auto;
   min-height: 0;
 }
 
@@ -192,9 +188,61 @@ button {
   grid-template-rows: auto minmax(0, 1fr);
 }
 
+/* Sidebar is a flex column: list grows, account chip pins to the bottom. */
+.workspace-conversations {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--bg-sidebar);
+  border: 0;
+  padding: 12px 10px;
+}
+
+.workspace-conversations .session-list {
+  flex: 1 1 auto;
+}
+
+.conversation-rail-footer {
+  margin-top: auto;
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+  display: grid;
+  gap: 8px;
+}
+
+.account-chip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.account-avatar {
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  flex: 0 0 auto;
+}
+
+.account-email {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.account-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.account-actions .secondary-button {
+  flex: 1 1 auto;
+}
+
 .workspace-conversations.collapsed {
-  align-content: start;
-  justify-items: center;
+  align-items: center;
   padding: 14px 10px;
 }
 
@@ -1060,10 +1108,14 @@ h3 {
 .user-avatar.placeholder {
   display: grid;
   place-items: center;
-  background: linear-gradient(135deg, var(--iiitd-teal), #5ec0bb);
-  color: #ffffff;
+  background: var(--accent);
+  color: var(--accent-contrast);
   font-size: 1.6rem;
   text-transform: uppercase;
+}
+
+.account-avatar.placeholder {
+  font-size: 0.85rem;
 }
 
 .scopes-section,

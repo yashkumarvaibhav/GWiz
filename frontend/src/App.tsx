@@ -2490,6 +2490,42 @@ export default function App() {
     return activeSession?.tool_calls.filter((toolCall) => toolCall.message_id === message.id) ?? [];
   };
 
+  // Single composer, rendered in both the empty (centered cluster) and conversation
+  // (bottom-pinned) states so it stays identical, claude.ai-style.
+  const composerForm = !pendingConfirmation ? (
+    <form className="composer-form" onSubmit={handleSubmit}>
+      <textarea
+        className="composer-textarea"
+        disabled={chatBusy}
+        onChange={(event) => setDraft(event.target.value)}
+        onKeyDown={handleComposerKeyDown}
+        placeholder="Ask for Gmail or Calendar reads, or prepare a change that must be approved before execution..."
+        ref={composerRef}
+        rows={1}
+        value={draft}
+      />
+      <div className="composer-actions">
+        <VoiceDictation
+          disabled={chatBusy}
+          onError={(message) => setChatError(message)}
+          onTranscript={(text, isFinal) => {
+            if (!isFinal) return;
+            setDraft((current) => (current ? `${current.trimEnd()} ${text}` : text));
+          }}
+        />
+        <button
+          aria-label={chatBusy ? "Working" : "Send message"}
+          className="composer-send"
+          disabled={chatBusy || !draft.trim()}
+          title="Send"
+          type="submit"
+        >
+          <ArrowUp size={18} aria-hidden="true" />
+        </button>
+      </div>
+    </form>
+  ) : null;
+
   if (status === "authenticated" && user) {
     return (
       <div className="page-shell workspace-page-shell">
@@ -2849,10 +2885,10 @@ export default function App() {
                     ) : null}
 
                     {activeSession ? (
+                      activeSession.messages.length ? (
                       <>
                       <div className="transcript workspace-transcript">
-                        {activeSession.messages.length ? (
-                          <>
+                        <>
                             {activeSession.messages.map((message, messageIndex) => {
                               const toolCalls = toolCallsForMessage(message);
                               const metadata = parseMessageMetadata(message.metadata_json);
@@ -2951,61 +2987,29 @@ export default function App() {
                               );
                             })}
                             {pendingConfirmationPanel ? <div className="transcript-confirmation">{pendingConfirmationPanel}</div> : null}
-                          </>
-                        ) : (
-                          <div className="chat-empty">
-                            <h1 className="greeting-headline">{greeting}</h1>
-                            <p className="greeting-subtitle">How can I help with your workspace today?</p>
-                            <div className="starter-grid">
-                              {starterPrompts.map((prompt) => (
-                                <button
-                                  className="starter-button"
-                                  key={prompt}
-                                  onClick={() => void sendMessage(prompt)}
-                                  type="button"
-                                >
-                                  {prompt}
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-                        )}
+                        </>
                       </div>
 
-                      {!pendingConfirmation ? (
-                        <form className="composer-form" onSubmit={handleSubmit}>
-                          <textarea
-                            className="composer-textarea"
-                            disabled={chatBusy}
-                            onChange={(event) => setDraft(event.target.value)}
-                            onKeyDown={handleComposerKeyDown}
-                            placeholder="Ask for Gmail or Calendar reads, or prepare a change that must be approved before execution..."
-                            ref={composerRef}
-                            rows={1}
-                            value={draft}
-                          />
-                          <div className="composer-actions">
-                            <VoiceDictation
-                              disabled={chatBusy}
-                              onError={(message) => setChatError(message)}
-                              onTranscript={(text, isFinal) => {
-                                if (!isFinal) return;
-                                setDraft((current) => (current ? `${current.trimEnd()} ${text}` : text));
-                              }}
-                            />
-                            <button
-                              aria-label={chatBusy ? "Working" : "Send message"}
-                              className="composer-send"
-                              disabled={chatBusy || !draft.trim()}
-                              title="Send"
-                              type="submit"
-                            >
-                              <ArrowUp size={18} aria-hidden="true" />
-                            </button>
-                          </div>
-                        </form>
-                      ) : null}
+                      {composerForm}
                       </>
+                      ) : (
+                        <div className="chat-empty-cluster">
+                          <h1 className="greeting-headline">{greeting}</h1>
+                          {composerForm}
+                          <div className="starter-grid">
+                            {starterPrompts.map((prompt) => (
+                              <button
+                                className="starter-button"
+                                key={prompt}
+                                onClick={() => void sendMessage(prompt)}
+                                type="button"
+                              >
+                                {prompt}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )
                     ) : null}
                   </div>
                 </div>

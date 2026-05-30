@@ -1958,21 +1958,21 @@ h3 {
   gap: 22px;
 }
 
-/* Empty state: centered serif greeting + quiet starter chips. The empty state lives
-   inside .workspace-transcript, so target it there (not as a chat-content child). */
-.workspace-transcript > .chat-empty {
-  min-height: 100%;
+/* Empty state: greeting + composer + starter pills as one vertically-centered cluster
+   (claude.ai). Rendered as a direct child of .workspace-chat-content (a flex column), so
+   margin:auto centers it vertically; align-items:center centers it horizontally. */
+.chat-empty-cluster {
+  margin: auto;
+  width: 100%;
+  max-width: 768px;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  border: 0;
-  background: transparent;
-  width: 100%;
-  max-width: 720px;
-  margin-inline: auto;
+  gap: 18px;
   text-align: center;
+}
+
+.chat-empty-cluster .composer-textarea {
+  text-align: left;
 }
 
 .greeting-headline {

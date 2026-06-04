@@ -43,6 +43,7 @@ import { DismissibleBanner } from "./components/DismissibleBanner";
 import { LandingPage } from "./components/landing/LandingPage";
 import { MarkdownMessage } from "./components/MarkdownMessage";
 import { SettingsPanel } from "./components/SettingsPanel";
+import { ThinkingIndicator } from "./components/ThinkingIndicator";
 import { VoiceDictation } from "./components/VoiceDictation";
 import { useAuthStore } from "./stores/authStore";
 import type {
@@ -3532,6 +3533,7 @@ export default function App() {
                                 </article>
                               );
                             })}
+                            {chatBusy && !pendingConfirmation ? <ThinkingIndicator /> : null}
                             {pendingConfirmationPanel ? <div className="transcript-confirmation">{pendingConfirmationPanel}</div> : null}
                             <div className="transcript-bottom-anchor" ref={transcriptBottomAnchorRef} aria-hidden="true" />
                         </div>
@@ -3546,6 +3548,7 @@ export default function App() {
                             <span>{greeting}</span>
                           </h1>
                           {composerForm}
+                          {chatBusy ? <ThinkingIndicator /> : null}
                           <div className="starter-grid">
                             {starterPrompts.map((prompt) => (
                               <button

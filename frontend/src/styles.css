@@ -70,6 +70,18 @@ button {
   min-height: 100vh;
 }
 
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 .page-shell {
   min-height: 100vh;
   position: relative;
@@ -2106,6 +2118,50 @@ h3 {
   width: 100%;
   height: 1px;
   flex: 0 0 1px;
+}
+
+.thinking-indicator {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 8px;
+  color: var(--text-muted);
+  font-size: 0.88rem;
+  line-height: 1.4;
+}
+
+.chat-empty-cluster .thinking-indicator {
+  align-self: center;
+}
+
+.thinking-indicator-glyph {
+  display: inline-grid;
+  width: 16px;
+  height: 16px;
+  place-items: center;
+  color: var(--accent);
+  font-weight: 700;
+  animation: thinking-spin 1.2s linear infinite;
+}
+
+.thinking-indicator-word {
+  color: var(--text-body);
+}
+
+.thinking-indicator-time {
+  color: var(--text-faint);
+}
+
+@keyframes thinking-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .thinking-indicator-glyph {
+    animation: none;
+  }
 }
 
 /* Empty state: greeting + composer + starter pills as one vertically-centered cluster

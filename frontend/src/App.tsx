@@ -1923,7 +1923,7 @@ export default function App() {
         session: response.session,
         messages: [...currentSession.messages, ...newMessages],
         tool_calls: [...currentSession.tool_calls, ...response.tool_calls],
-        pending_confirmation: response.confirmation.status === "pending" ? response.confirmation : null,
+        pending_confirmation: response.pending_confirmation ?? null,
       };
     });
   };

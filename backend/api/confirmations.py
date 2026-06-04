@@ -88,7 +88,7 @@ def _build_action_receipt(preview: dict, original_preview: dict, was_edited: boo
     return "\n".join(sections)
 from backend.dependencies import CurrentUser, get_current_user
 from backend.api.sessions import _serialize_confirmation, _serialize_message, _serialize_session, _serialize_tool_call
-from backend.models.schemas import EditConfirmationRequest, ResolveConfirmationResponse, ToolCallRecord
+from backend.models.schemas import ConfirmationRecord, EditConfirmationRequest, ResolveConfirmationResponse, ToolCallRecord
 
 
 router = APIRouter(prefix="/confirmations", tags=["confirmations"])
@@ -110,6 +110,18 @@ def _planner_run_id_for(confirmation_row) -> str | None:
     return md.get("planner_run_id")
 
 
+def _pending_confirmation_for_response(
+    current_user: CurrentUser,
+    pending_confirmation_id: str | None,
+) -> ConfirmationRecord | None:
+    if not pending_confirmation_id:
+        return None
+    row = get_confirmation(current_user.id, pending_confirmation_id)
+    if row is None or str(row["status"]) != "pending":
+        return None
+    return _serialize_confirmation(row)
+
+
 def _finalize_confirmation_messages(
     *,
     session_id: str,
@@ -120,7 +132,7 @@ def _finalize_confirmation_messages(
     original_argv: list[str],
     preview: dict,
     is_planner: bool,
-) -> tuple[Any, list[ToolCallRecord], list]:
+) -> tuple[Any, list[ToolCallRecord], list, str | None]:
     """Phase 7 Codex #8 fix: write the right message(s) per confirmation kind.
 
     Non-planner (simple loop): keep existing behavior — one assistant
@@ -178,12 +190,12 @@ def _finalize_confirmation_messages(
             id=execution.id,
         )
         receipt_messages = _append_receipt_if_applicable()
-        return assistant_message, [_serialize_tool_call(tool_call_row)], receipt_messages
+        return assistant_message, [_serialize_tool_call(tool_call_row)], receipt_messages, None
 
     # Planner-originated path: produce the synthesized continuation first,
     # then link the tool_call to that follow-up message. No duplicate
     # "I sent the email" — synthesize covers it.
-    extra_messages, extra_tool_calls = _maybe_resume_planner(
+    extra_messages, extra_tool_calls, pending_confirmation_id = _maybe_resume_planner(
         confirmation_row=confirmation_row,
         decision=decision,
         original_argv=original_argv,
@@ -216,7 +228,12 @@ def _finalize_confirmation_messages(
     )
 
     receipt_messages = _append_receipt_if_applicable()
-    return target_message, [_serialize_tool_call(tool_call_row), *extra_tool_calls], receipt_messages
+    return (
+        target_message,
+        [_serialize_tool_call(tool_call_row), *extra_tool_calls],
+        receipt_messages,
+        pending_confirmation_id,
+    )
 
 
 def _maybe_resume_planner(
@@ -228,15 +245,15 @@ def _maybe_resume_planner(
     preview: dict,
     execution_payload: dict[str, Any] | None,
     session_id: str,
-) -> tuple[list, list[ToolCallRecord]]:
+) -> tuple[list, list[ToolCallRecord], str | None]:
     """If the confirmation was planner-originated, resume the graph.
 
-    Returns (extra_assistant_messages, extra_tool_calls) to append AFTER
-    the existing resolution/cancel message. The frontend renders both.
+    Returns (extra_assistant_messages, extra_tool_calls, pending_confirmation_id)
+    to append/surface after the confirmation decision.
     """
     planner_run_id = _planner_run_id_for(confirmation_row)
     if planner_run_id is None:
-        return [], []
+        return [], [], None
 
     # Lazy import — planner module owns the SqliteSaver lifecycle.
     from backend.agents.planner import resume_with_confirmation_decision
@@ -259,7 +276,7 @@ def _maybe_resume_planner(
             "could not resume planner_run %s after confirmation decision: %s",
             planner_run_id, exc,
         )
-        return [], []
+        return [], [], None
 
     metadata_json = (
         json.dumps(turn_result.metadata, ensure_ascii=False)
@@ -285,7 +302,11 @@ def _maybe_resume_planner(
             id=tool_call.id,
         )
         extra_tool_calls.append(_serialize_tool_call(tool_call_row))
-    return [follow_up], extra_tool_calls
+    pending_confirmation_id = None
+    planner_pending_id = (turn_result.metadata or {}).get("_planner_pending_confirmation_id")
+    if planner_pending_id:
+        pending_confirmation_id = str(planner_pending_id)
+    return [follow_up], extra_tool_calls, pending_confirmation_id
 
 
 def _require_pending_confirmation(current_user: CurrentUser, confirmation_id: str):
@@ -376,7 +397,7 @@ def approve_confirmation(
     session_row = _resolve_session(current_user, confirmation_row)
     is_planner = _planner_run_id_for(confirmation_row) is not None
 
-    assistant_message, tool_calls, receipt_messages = _finalize_confirmation_messages(
+    assistant_message, tool_calls, receipt_messages, pending_confirmation_id = _finalize_confirmation_messages(
         session_id=str(session_row["id"]),
         confirmation_row=confirmation_row,
         execution=execution,
@@ -388,11 +409,13 @@ def approve_confirmation(
     )
 
     refreshed_session = _resolve_session(current_user, confirmation_row)
+    pending_confirmation = _pending_confirmation_for_response(current_user, pending_confirmation_id)
     return ResolveConfirmationResponse(
         session=_serialize_session(refreshed_session),
         assistant_message=_serialize_message(assistant_message),
         tool_calls=tool_calls,
         confirmation=_serialize_confirmation(updated_confirmation),
+        pending_confirmation=pending_confirmation,
         additional_messages=[_serialize_message(m) for m in receipt_messages],
     )
 
@@ -432,7 +455,7 @@ def edit_confirmation(
     is_planner = _planner_run_id_for(confirmation_row) is not None
     original_argv = json.loads(str(confirmation_row["argv_json"]))
 
-    assistant_message, tool_calls, receipt_messages = _finalize_confirmation_messages(
+    assistant_message, tool_calls, receipt_messages, pending_confirmation_id = _finalize_confirmation_messages(
         session_id=str(session_row["id"]),
         confirmation_row=confirmation_row,
         execution=execution,
@@ -444,11 +467,13 @@ def edit_confirmation(
     )
 
     refreshed_session = _resolve_session(current_user, confirmation_row)
+    pending_confirmation = _pending_confirmation_for_response(current_user, pending_confirmation_id)
     return ResolveConfirmationResponse(
         session=_serialize_session(refreshed_session),
         assistant_message=_serialize_message(assistant_message),
         tool_calls=tool_calls,
         confirmation=_serialize_confirmation(updated_confirmation),
+        pending_confirmation=pending_confirmation,
         additional_messages=[_serialize_message(m) for m in receipt_messages],
     )
 
@@ -471,17 +496,12 @@ def cancel_confirmation(
     updated_confirmation = update_confirmation(confirmation_id=confirmation_id, status="denied")
 
     session_row = _resolve_session(current_user, confirmation_row)
-    assistant_message = append_message(
-        chat_session_id=str(session_row["id"]),
-        role="assistant",
-        content=confirmation_cancel_message(preview),
-    )
 
     # Phase 7 M4.2: planner resume on cancel. The planner is told
     # decision='denied', execution is None — synthesize will explain
     # that the user declined this step.
     original_argv = json.loads(str(confirmation_row["argv_json"]))
-    extra_messages, extra_tool_calls = _maybe_resume_planner(
+    extra_messages, extra_tool_calls, pending_confirmation_id = _maybe_resume_planner(
         confirmation_row=confirmation_row,
         decision="denied",
         original_argv=original_argv,
@@ -490,11 +510,23 @@ def cancel_confirmation(
         execution_payload=None,
         session_id=str(session_row["id"]),
     )
+    if extra_messages:
+        assistant_message = extra_messages[0]
+        tool_calls = extra_tool_calls
+    else:
+        assistant_message = append_message(
+            chat_session_id=str(session_row["id"]),
+            role="assistant",
+            content=confirmation_cancel_message(preview),
+        )
+        tool_calls = []
 
     refreshed_session = _resolve_session(current_user, confirmation_row)
+    pending_confirmation = _pending_confirmation_for_response(current_user, pending_confirmation_id)
     return ResolveConfirmationResponse(
         session=_serialize_session(refreshed_session),
-        assistant_message=_serialize_message(extra_messages[0] if extra_messages else assistant_message),
-        tool_calls=extra_tool_calls,
+        assistant_message=_serialize_message(assistant_message),
+        tool_calls=tool_calls,
         confirmation=_serialize_confirmation(updated_confirmation),
+        pending_confirmation=pending_confirmation,
     )

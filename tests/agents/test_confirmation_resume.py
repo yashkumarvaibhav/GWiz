@@ -119,13 +119,14 @@ def test_non_planner_confirmation_skips_resume(temp_db_and_saver) -> None:
 
     assert confirmations_module._planner_run_id_for(row) is None
 
-    extras_msgs, extras_tools = confirmations_module._maybe_resume_planner(
+    extras_msgs, extras_tools, pending_confirmation_id = confirmations_module._maybe_resume_planner(
         confirmation_row=row, decision="approved",
         original_argv=[], executed_argv=[], preview={},
         execution_payload=None, session_id="s_r",
     )
     assert extras_msgs == []
     assert extras_tools == []
+    assert pending_confirmation_id is None
 
 
 def test_planner_confirmation_metadata_extracts_run_id(temp_db_and_saver) -> None:
@@ -327,3 +328,161 @@ def test_resume_missing_run_raises_lookup_error(temp_db_and_saver) -> None:
             original_argv=[], executed_argv=[],
             preview={}, execution=None,
         )
+
+
+def _create_interrupted_confirmation(
+    *,
+    step_id: str = "s1",
+    preview: dict | None = None,
+):
+    from backend.persistence.planner_runs import create_planner_run, update_status
+
+    create_planner_run(
+        run_id="m_r", user_id="u_r", chat_session_id="s_r", user_message_id="m_r",
+    )
+    confirmation_preview = preview or {
+        "kind": "gmail.send",
+        "to": ["x@y.com"],
+        "subject": "Hello",
+        "body": "Hi.",
+        "summary": "Send an email",
+    }
+    nonce = compute_confirmation_nonce(
+        planner_run_id="m_r", step_id=step_id, preview=confirmation_preview,
+    )
+    confirmation = get_or_create_confirmation_for_planner_step(
+        nonce=nonce,
+        planner_run_id="m_r",
+        thread_id="s_r:m_r",
+        step_id=step_id,
+        chat_session_id="s_r",
+        user_id="u_r",
+        argv=["gmail", "users", "messages", "send", "--to", "x@y.com"],
+        preview=confirmation_preview,
+        risk_class="mutation",
+        created_from_node="execute_step",
+    )
+    update_status(
+        run_id="m_r",
+        next_status="interrupted_confirm",
+        pending_kind="confirm",
+        pending_confirmation_id=confirmation["id"],
+    )
+    return confirmation
+
+
+def _install_test_user_override():
+    from backend.dependencies import CurrentUser, get_current_user
+    from backend.main import app
+
+    def _user() -> CurrentUser:
+        return CurrentUser(session_id="ws", id="u_r", email="u_r@x.x", scopes=[])
+
+    app.dependency_overrides[get_current_user] = _user
+    return app, get_current_user
+
+
+def test_approve_response_surfaces_resume_pending_confirmation(
+    temp_db_and_saver, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _seed()
+    confirmation = _create_interrupted_confirmation()
+    followup_preview = {
+        "kind": "gmail.send",
+        "to": ["next@y.com"],
+        "subject": "Follow-up",
+        "body": "Next step.",
+        "summary": "Send the follow-up email",
+    }
+    followup_nonce = compute_confirmation_nonce(
+        planner_run_id="m_r", step_id="s2", preview=followup_preview,
+    )
+    followup = get_or_create_confirmation_for_planner_step(
+        nonce=followup_nonce,
+        planner_run_id="m_r",
+        thread_id="s_r:m_r",
+        step_id="s2",
+        chat_session_id="s_r",
+        user_id="u_r",
+        argv=["gmail", "users", "messages", "send", "--to", "next@y.com"],
+        preview=followup_preview,
+        risk_class="mutation",
+        created_from_node="execute_step",
+    )
+
+    monkeypatch.setattr(
+        planner_module,
+        "resume_with_confirmation_decision",
+        lambda **kw: TurnResult(
+            assistant_content="I prepared the next action for review.",
+            tool_calls=[],
+            metadata={"_planner_pending_confirmation_id": followup["id"]},
+        ),
+    )
+    monkeypatch.setattr(
+        confirmations_module,
+        "build_confirmation_argv",
+        lambda preview, user_id: ["gmail", "users", "messages", "send", "--to", "x@y.com"],
+    )
+    monkeypatch.setattr(
+        confirmations_module,
+        "execute_confirmed_mutation",
+        lambda argv, user_id: ToolExecution(
+            tool="gws_exec",
+            argv=argv,
+            result_json={"messageId": "sent-1"},
+            exit_code=0,
+            duration_ms=10,
+        ),
+    )
+
+    app, dependency = _install_test_user_override()
+    try:
+        client = TestClient(app)
+        response = client.post(f"/confirmations/{confirmation['id']}/approve")
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["confirmation"]["status"] == "approved"
+        assert body["pending_confirmation"] is not None
+        assert body["pending_confirmation"]["id"] == followup["id"]
+        assert body["pending_confirmation"]["status"] == "pending"
+    finally:
+        app.dependency_overrides.pop(dependency, None)
+
+
+def test_cancel_with_planner_continuation_does_not_orphan_canned_cancel_message(
+    temp_db_and_saver, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _seed()
+    confirmation = _create_interrupted_confirmation()
+    monkeypatch.setattr(
+        planner_module,
+        "resume_with_confirmation_decision",
+        lambda **kw: TurnResult(
+            assistant_content="Planner noted the cancellation.",
+            tool_calls=[],
+            metadata={"_planner_resumed": True},
+        ),
+    )
+
+    app, dependency = _install_test_user_override()
+    try:
+        client = TestClient(app)
+        response = client.post(f"/confirmations/{confirmation['id']}/cancel")
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["assistant_message"]["content"] == "Planner noted the cancellation."
+
+        conn = connect()
+        try:
+            assistant_messages = conn.execute(
+                "SELECT content FROM messages "
+                "WHERE chat_session_id = 's_r' AND role = 'assistant' ORDER BY ts"
+            ).fetchall()
+        finally:
+            conn.close()
+        assert [row["content"] for row in assistant_messages] == [
+            "Planner noted the cancellation.",
+        ]
+    finally:
+        app.dependency_overrides.pop(dependency, None)

@@ -60,6 +60,7 @@ export type ResolveConfirmationResponse = {
   assistant_message: StoredMessage;
   tool_calls: ToolCallRecord[];
   confirmation: ConfirmationRecord;
+  pending_confirmation?: ConfirmationRecord | null;
   // Bug 2 follow-up: additional assistant messages (e.g. action
   // receipts showing exactly what was sent) persisted alongside the
   // primary assistant_message.

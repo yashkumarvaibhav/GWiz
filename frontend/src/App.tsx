@@ -1856,7 +1856,7 @@ export default function App() {
         cancelAnimationFrame(resizeFrame);
       }
     };
-  }, [activeSession?.session.id, Boolean(activeSession?.messages.length)]);
+  }, [activeSession?.session.id, activeSession?.messages.length]);
 
   useEffect(() => {
     if (!stickToBottomRef.current) {
@@ -1874,6 +1874,13 @@ export default function App() {
     setSessionDeleteConfirming(false);
     setClarificationError(null);
   }, [activeSession?.session.id, activeSession?.session.title]);
+
+  const followTranscriptProgress = () => {
+    stickToBottomRef.current = true;
+    requestAnimationFrame(() => {
+      transcriptBottomAnchorRef.current?.scrollIntoView({ block: "end" });
+    });
+  };
 
   const query = new URLSearchParams(window.location.search);
   const banner = query.get("auth_error")
@@ -2541,6 +2548,7 @@ export default function App() {
       return;
     }
 
+    followTranscriptProgress();
     setChatBusy(true);
     setChatError(null);
 
@@ -2575,6 +2583,7 @@ export default function App() {
     clarificationId: string,
     answer: { selected_option_ids: string[]; free_text: string | null },
   ) => {
+    followTranscriptProgress();
     setChatBusy(true);
     setClarificationError(null);
     try {
@@ -2749,6 +2758,7 @@ export default function App() {
       return;
     }
 
+    followTranscriptProgress();
     setConfirmationBusy(action);
     setChatError(null);
     try {

@@ -86,6 +86,12 @@ type ConfirmationAction = "approve" | "edit" | "cancel";
 type WorkspaceService = "gmail" | "calendar" | "drive" | "docs" | "sheets" | "slides" | "people" | "classroom" | "chat" | "tasks";
 type GenericPanelService = "docs" | "sheets" | "slides" | "people" | "classroom" | "chat" | "tasks";
 type CalendarViewMode = "agenda" | "week";
+type ScrollTarget = {
+  element: Element;
+  listenerTarget: Element | Window;
+};
+
+const CHAT_BOTTOM_THRESHOLD_PX = 96;
 
 type GenericPanelState = {
   config: GenericPanelConfig | null;
@@ -121,6 +127,33 @@ function createEmptyGenericPanelState(): GenericPanelState {
     error: null,
     selectedRowIds: [],
   };
+}
+
+function isScrollableY(element: Element): boolean {
+  const style = window.getComputedStyle(element);
+  if (style.overflowY !== "auto" && style.overflowY !== "scroll") {
+    return false;
+  }
+  return element.scrollHeight > element.clientHeight;
+}
+
+function resolveTranscriptScrollTarget(anchor: HTMLElement): ScrollTarget {
+  let current = anchor.parentElement;
+  while (current) {
+    if (isScrollableY(current)) {
+      return { element: current, listenerTarget: current };
+    }
+    current = current.parentElement;
+  }
+
+  return {
+    element: document.scrollingElement ?? document.documentElement,
+    listenerTarget: window,
+  };
+}
+
+function isNearScrollBottom(element: Element): boolean {
+  return element.scrollTop + element.clientHeight >= element.scrollHeight - CHAT_BOTTOM_THRESHOLD_PX;
 }
 
 
@@ -1093,6 +1126,8 @@ export default function App() {
   const railSearchRef = useRef<HTMLInputElement | null>(null);
   const chatActionsMenuRef = useRef<HTMLDivElement | null>(null);
   const chatActionsTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const transcriptBottomAnchorRef = useRef<HTMLDivElement | null>(null);
+  const stickToBottomRef = useRef(true);
   const activeGenericPanelService = isGenericPanelService(activeService) ? activeService : null;
 
   // Chat-actions (···) menu: close on outside click / Escape, with listeners attached
@@ -1770,6 +1805,67 @@ export default function App() {
     setConfirmationDraft(buildConfirmationDraft(pendingConfirmation?.preview));
     setDestructiveConfirmed(false);
   }, [pendingConfirmation?.id]);
+
+  useEffect(() => {
+    stickToBottomRef.current = true;
+    const frame = requestAnimationFrame(() => {
+      transcriptBottomAnchorRef.current?.scrollIntoView({ block: "end" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [activeSession?.session.id]);
+
+  useEffect(() => {
+    const anchor = transcriptBottomAnchorRef.current;
+    if (!anchor) {
+      return undefined;
+    }
+
+    let cleanupScrollListener: () => void = () => {};
+    let resizeFrame: number | null = null;
+
+    const bindScrollListener = () => {
+      const target = resolveTranscriptScrollTarget(anchor);
+      const handleScroll = () => {
+        stickToBottomRef.current = isNearScrollBottom(target.element);
+      };
+      target.listenerTarget.addEventListener("scroll", handleScroll, { passive: true });
+      cleanupScrollListener = () => target.listenerTarget.removeEventListener("scroll", handleScroll);
+    };
+
+    bindScrollListener();
+
+    const handleResize = () => {
+      cleanupScrollListener();
+      bindScrollListener();
+      if (stickToBottomRef.current) {
+        if (resizeFrame !== null) {
+          cancelAnimationFrame(resizeFrame);
+        }
+        resizeFrame = requestAnimationFrame(() => {
+          transcriptBottomAnchorRef.current?.scrollIntoView({ block: "end" });
+        });
+      }
+    };
+
+    window.addEventListener("resize", handleResize);
+    return () => {
+      cleanupScrollListener();
+      window.removeEventListener("resize", handleResize);
+      if (resizeFrame !== null) {
+        cancelAnimationFrame(resizeFrame);
+      }
+    };
+  }, [activeSession?.session.id, Boolean(activeSession?.messages.length)]);
+
+  useEffect(() => {
+    if (!stickToBottomRef.current) {
+      return undefined;
+    }
+    const frame = requestAnimationFrame(() => {
+      transcriptBottomAnchorRef.current?.scrollIntoView({ block: "end" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [activeSession?.session.id, activeSession?.messages.length, chatBusy, Boolean(pendingConfirmation)]);
 
   useEffect(() => {
     setSessionTitleDraft(activeSession?.session.title ?? "");
@@ -3437,6 +3533,7 @@ export default function App() {
                               );
                             })}
                             {pendingConfirmationPanel ? <div className="transcript-confirmation">{pendingConfirmationPanel}</div> : null}
+                            <div className="transcript-bottom-anchor" ref={transcriptBottomAnchorRef} aria-hidden="true" />
                         </div>
                       </div>
 

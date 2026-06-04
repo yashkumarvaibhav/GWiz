@@ -2102,6 +2102,12 @@ h3 {
   gap: 22px;
 }
 
+.transcript-bottom-anchor {
+  width: 100%;
+  height: 1px;
+  flex: 0 0 1px;
+}
+
 /* Empty state: greeting + composer + starter pills as one vertically-centered cluster
    (claude.ai). Rendered as a direct child of .workspace-chat-content (a flex column), so
    margin:auto centers it vertically; align-items:center centers it horizontally. */

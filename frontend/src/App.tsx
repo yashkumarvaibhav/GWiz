@@ -82,6 +82,23 @@ function parseMessageMetadata(value: string | null | undefined): MessageMetadata
   }
 }
 
+function createOptimisticUserMessage(content: string): StoredMessage {
+  const randomId = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
+  return {
+    id: `optimistic-user-${randomId}`,
+    role: "user",
+    content,
+    ts: new Date().toISOString(),
+  };
+}
+
+function messageElementId(messageId: string): string {
+  return `message-${messageId}`;
+}
+
 
 type ConfirmationAction = "approve" | "edit" | "cancel";
 type WorkspaceService = "gmail" | "calendar" | "drive" | "docs" | "sheets" | "slides" | "people" | "classroom" | "chat" | "tasks";
@@ -1129,6 +1146,8 @@ export default function App() {
   const chatActionsTriggerRef = useRef<HTMLButtonElement | null>(null);
   const transcriptBottomAnchorRef = useRef<HTMLDivElement | null>(null);
   const stickToBottomRef = useRef(true);
+  const pendingAssistantScrollIdRef = useRef<string | null>(null);
+  const suppressNextBottomScrollRef = useRef(false);
   const activeGenericPanelService = isGenericPanelService(activeService) ? activeService : null;
 
   // Chat-actions (···) menu: close on outside click / Escape, with listeners attached
@@ -1809,6 +1828,8 @@ export default function App() {
 
   useEffect(() => {
     stickToBottomRef.current = true;
+    pendingAssistantScrollIdRef.current = null;
+    suppressNextBottomScrollRef.current = false;
     const frame = requestAnimationFrame(() => {
       transcriptBottomAnchorRef.current?.scrollIntoView({ block: "end" });
     });
@@ -1863,6 +1884,19 @@ export default function App() {
       return undefined;
     }
     const frame = requestAnimationFrame(() => {
+      const assistantMessageId = pendingAssistantScrollIdRef.current;
+      if (assistantMessageId) {
+        document.getElementById(messageElementId(assistantMessageId))?.scrollIntoView({ block: "start" });
+        pendingAssistantScrollIdRef.current = null;
+        suppressNextBottomScrollRef.current = true;
+        return;
+      }
+
+      if (suppressNextBottomScrollRef.current && !chatBusy) {
+        suppressNextBottomScrollRef.current = false;
+        return;
+      }
+
       transcriptBottomAnchorRef.current?.scrollIntoView({ block: "end" });
     });
     return () => cancelAnimationFrame(frame);
@@ -1877,6 +1911,7 @@ export default function App() {
 
   const followTranscriptProgress = () => {
     stickToBottomRef.current = true;
+    suppressNextBottomScrollRef.current = false;
     requestAnimationFrame(() => {
       transcriptBottomAnchorRef.current?.scrollIntoView({ block: "end" });
     });
@@ -2544,31 +2579,62 @@ export default function App() {
   };
 
   const sendMessage = async (text: string) => {
-    if (!activeSession || !text.trim() || pendingConfirmation) {
+    const trimmedText = text.trim();
+    if (!activeSession || !trimmedText || pendingConfirmation) {
       return;
     }
 
+    const sessionId = activeSession.session.id;
+    const optimisticUserMessage = createOptimisticUserMessage(trimmedText);
     followTranscriptProgress();
+    setActiveSession((currentSession) => {
+      if (!currentSession || currentSession.session.id !== sessionId) {
+        return currentSession;
+      }
+
+      return {
+        ...currentSession,
+        messages: [...currentSession.messages, optimisticUserMessage],
+      };
+    });
+    setDraft("");
     setChatBusy(true);
     setChatError(null);
 
     try {
-      const response = await postSessionMessage(activeSession.session.id, text.trim(), buildViewContext());
+      const response = await postSessionMessage(sessionId, trimmedText, buildViewContext());
       syncSessionSummary(response.session);
+      pendingAssistantScrollIdRef.current = response.assistant_message.id;
       setActiveSession((currentSession) => {
         if (!currentSession || currentSession.session.id !== response.session.id) {
           return currentSession;
         }
 
+        const messages = currentSession.messages.filter(
+          (message) =>
+            message.id !== optimisticUserMessage.id &&
+            message.id !== response.user_message.id &&
+            message.id !== response.assistant_message.id,
+        );
         return {
           session: response.session,
-          messages: [...currentSession.messages, response.user_message, response.assistant_message],
+          messages: [...messages, response.user_message, response.assistant_message],
           tool_calls: [...currentSession.tool_calls, ...response.tool_calls],
           pending_confirmation: response.pending_confirmation ?? currentSession.pending_confirmation ?? null,
         };
       });
-      setDraft("");
     } catch (requestError) {
+      setActiveSession((currentSession) => {
+        if (!currentSession || currentSession.session.id !== sessionId) {
+          return currentSession;
+        }
+
+        return {
+          ...currentSession,
+          messages: currentSession.messages.filter((message) => message.id !== optimisticUserMessage.id),
+        };
+      });
+      setDraft((currentDraft) => (currentDraft.trim() ? currentDraft : trimmedText));
       setChatError(requestError instanceof Error ? requestError.message : "Unable to send the message.");
     } finally {
       setChatBusy(false);
@@ -3447,7 +3513,11 @@ export default function App() {
                                   ? clarificationError.message
                                   : undefined;
                               return (
-                                <article className={`message-card ${message.role === "user" ? "user" : "assistant"}`} key={message.id}>
+                                <article
+                                  className={`message-card ${message.role === "user" ? "user" : "assistant"}`}
+                                  id={messageElementId(message.id)}
+                                  key={message.id}
+                                >
                                   {message.role === "assistant" ? (
                                     <MarkdownMessage content={message.content} />
                                   ) : (

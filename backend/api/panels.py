@@ -310,6 +310,22 @@ def _run_panel_gws(user_id: str, argv: list[str]) -> dict[str, Any]:
     return _panel_payload_or_raise(execution.exit_code, execution.result_json)
 
 
+def _run_panel_gws_with_token(argv: list[str], access_token: str | None) -> dict[str, Any]:
+    """Read-only panel call with a caller-provided token. Used by fan-out
+    reads so a page of parallel calls shares one token read instead of
+    re-reading (and potentially race-refreshing) it per call."""
+    try:
+        outcome = execute_workspace_argv(argv, access_token)
+    except Exception as exc:
+        message = _clean_text(str(exc)) or "Unable to load Workspace panel data."
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=message) from exc
+
+    result_json = outcome.payload
+    if result_json is None and outcome.stderr.strip():
+        result_json = {"stderr": outcome.stderr.strip()}
+    return _panel_payload_or_raise(outcome.exit_code, result_json)
+
+
 def _run_panel_gws_mutation(user_id: str, argv: list[str]) -> dict[str, Any]:
     """Execute a write argv for the Gmail panel.
 
@@ -1133,33 +1149,39 @@ def list_gmail_threads(
 
     items = [item for item in listing.get("threads", []) if isinstance(item, Mapping) and item.get("id")]
 
-    def fetch_summary(item: Mapping[str, Any]) -> GmailThreadSummary | None:
-        try:
-            detail = _run_panel_gws(
-                current_user.id,
-                [
-                    "gmail",
-                    "users",
-                    "threads",
-                    "get",
-                    "--params",
-                    json.dumps(
-                        {
-                            "userId": "me",
-                            "id": str(item["id"]),
-                            "format": "metadata",
-                            "metadataHeaders": ["Subject", "From", "To", "Date"],
-                        }
-                    ),
-                ],
-            )
-        except HTTPException:
-            # One unreadable thread shouldn't blank the whole page.
-            return None
-        return _thread_summary(detail, fallback_snippet=str(item.get("snippet") or ""))
-
     summaries: list[GmailThreadSummary] = []
     if items:
+        # One token read for the whole page: the threads.list call above went
+        # through gws_exec, which already refreshed the token if it was
+        # stale, so the fan-out below can share it instead of re-reading
+        # (and potentially race-refreshing) it once per thread.
+        access_token = _current_access_token(current_user.id)
+
+        def fetch_summary(item: Mapping[str, Any]) -> GmailThreadSummary | None:
+            try:
+                detail = _run_panel_gws_with_token(
+                    [
+                        "gmail",
+                        "users",
+                        "threads",
+                        "get",
+                        "--params",
+                        json.dumps(
+                            {
+                                "userId": "me",
+                                "id": str(item["id"]),
+                                "format": "metadata",
+                                "metadataHeaders": ["Subject", "From", "To", "Date"],
+                            }
+                        ),
+                    ],
+                    access_token,
+                )
+            except HTTPException:
+                # One unreadable thread shouldn't blank the whole page.
+                return None
+            return _thread_summary(detail, fallback_snippet=str(item.get("snippet") or ""))
+
         # The per-thread metadata reads are independent Google API calls;
         # running them sequentially made a 50-thread page take dozens of
         # round trips back to back.

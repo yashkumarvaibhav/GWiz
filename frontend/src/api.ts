@@ -12,6 +12,8 @@ import type {
   GenericPanelDetailResponse,
   GenericPanelListResponse,
   GmailAttachment,
+  GmailSendRequest,
+  GmailSendResponse,
   GmailThreadDetail,
   GmailThreadListResponse,
   HealthResponse,
@@ -163,6 +165,32 @@ export async function fetchGmailThreads(
 
 export async function fetchGmailThread(threadId: string, refresh = false): Promise<GmailThreadDetail> {
   return requestJson<GmailThreadDetail>(`/panels/gmail/threads/${threadId}${refresh ? "?refresh=1" : ""}`);
+}
+
+export async function sendGmailMessage(payload: GmailSendRequest): Promise<GmailSendResponse> {
+  return requestJson<GmailSendResponse>("/panels/gmail/send", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function modifyGmailThread(
+  threadId: string,
+  addLabelIds: string[],
+  removeLabelIds: string[],
+): Promise<void> {
+  await requestJson<{ id: string }>(`/panels/gmail/threads/${encodeURIComponent(threadId)}/modify`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ add_label_ids: addLabelIds, remove_label_ids: removeLabelIds }),
+  });
+}
+
+export async function trashGmailThread(threadId: string): Promise<void> {
+  await requestJson<{ id: string }>(`/panels/gmail/threads/${encodeURIComponent(threadId)}/trash`, {
+    method: "POST",
+  });
 }
 
 export function gmailAttachmentUrl(messageId: string, attachment: GmailAttachment): string {

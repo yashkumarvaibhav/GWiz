@@ -1,6 +1,7 @@
 import { CSSProperties, FormEvent, KeyboardEvent, UIEvent, useEffect, useRef, useState } from "react";
 import DOMPurify from "dompurify";
 import {
+  Archive,
   ArrowLeft,
   ArrowUp,
   Ban,
@@ -15,6 +16,7 @@ import {
   Image,
   Inbox,
   Layers,
+  Mail,
   MailOpen,
   MoreHorizontal,
   Paperclip,
@@ -51,6 +53,8 @@ import {
   fetchGmailThreads,
   fetchHealth,
   gmailAttachmentUrl,
+  modifyGmailThread,
+  trashGmailThread,
   fetchSession,
   fetchSessions,
   postSessionMessage,
@@ -60,6 +64,7 @@ import {
   submitClarificationAnswer,
 } from "./api";
 import { ClarificationCard } from "./components/ClarificationCard";
+import { GmailCompose, type GmailComposeDraft } from "./components/GmailCompose";
 import { StructuredBlocksRenderer } from "./components/StructuredBlocksRenderer";
 import { DismissibleBanner } from "./components/DismissibleBanner";
 import { LandingPage } from "./components/landing/LandingPage";
@@ -499,6 +504,13 @@ function truncateText(value: string, limit: number): string {
     return normalized;
   }
   return normalized.slice(0, limit - 3).trimEnd() + "...";
+}
+
+function quoteEmailBody(value: string): string {
+  return truncateText(value, 2000)
+    .split("\n")
+    .map((line) => `> ${line}`)
+    .join("\n");
 }
 
 function sanitizeEmailUrl(value: string | null, kind: "src" | "href"): string | null {
@@ -1204,6 +1216,12 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   // NASA-TLX prompt: set to a task id to open the workload-rating modal.
   const [tlxPrompt, setTlxPrompt] = useState<{ taskId: string } | null>(null);
+  // Gmail compose card (docked bottom-right, like Gmail). The nonce keys the
+  // component so reopening always starts from the given prefill.
+  const [composeDraft, setComposeDraft] = useState<GmailComposeDraft | null>(null);
+  const [composeNonce, setComposeNonce] = useState(0);
+  const [gmailSnackbar, setGmailSnackbar] = useState<string | null>(null);
+  const [gmailActionBusy, setGmailActionBusy] = useState(false);
   const [chatActionsMenuOpen, setChatActionsMenuOpen] = useState(false);
   const [rowMenuOpenId, setRowMenuOpenId] = useState<string | null>(null);
   const [rowRenameId, setRowRenameId] = useState<string | null>(null);
@@ -1364,6 +1382,15 @@ export default function App() {
     node.style.height = "auto";
     node.style.height = `${Math.min(node.scrollHeight, 200)}px`;
   }, [draft]);
+
+  // Gmail-style snackbar auto-dismiss ("Message sent", "2 conversations archived", …).
+  useEffect(() => {
+    if (!gmailSnackbar) {
+      return undefined;
+    }
+    const timer = setTimeout(() => setGmailSnackbar(null), 4000);
+    return () => clearTimeout(timer);
+  }, [gmailSnackbar]);
 
   const starterPrompts = user
     ? [
@@ -1646,6 +1673,8 @@ export default function App() {
       gmailListKeyRef.current = "";
       gmailForceRefreshRef.current = false;
       gmailThreadCacheRef.current.clear();
+      setComposeDraft(null);
+      setGmailSnackbar(null);
       return () => {
         isDisposed = true;
       };
@@ -2256,6 +2285,14 @@ export default function App() {
   };
 
   const openThread = async (threadId: string) => {
+    // Opening a conversation marks it read, like Gmail. Optimistic: unbold
+    // the row immediately; the label change is fire-and-forget.
+    const openedRow = gmailThreads.find((row) => row.id === threadId);
+    if (openedRow?.unread) {
+      setGmailThreads((rows) => rows.map((row) => (row.id === threadId ? { ...row, unread: false } : row)));
+      void modifyGmailThread(threadId, [], ["UNREAD"]).catch(() => {});
+    }
+
     // Recently opened threads come straight from memory — no spinner, no
     // network — matching Gmail's instant back-and-forth feel.
     const cached = gmailThreadCacheRef.current.get(threadId);
@@ -2479,11 +2516,16 @@ export default function App() {
     );
   };
 
-  // Compose / reply / forward stay chat-driven: they stage the thread as chat
-  // context and prefill the composer so the assistant drafts the email.
+  // Compose / reply / forward open the docked compose card and send real
+  // mail through POST /panels/gmail/send, exactly like Gmail. The
+  // assistant-drafted path is still available via "Use in chat".
+  const openCompose = (draft: GmailComposeDraft) => {
+    setComposeNonce((nonce) => nonce + 1);
+    setComposeDraft(draft);
+  };
+
   const startComposeFromGmail = () => {
-    setDraft((currentDraft) => (currentDraft.trim() ? currentDraft : "Draft an email to "));
-    composerRef.current?.focus();
+    openCompose({ mode: "new", to: "", cc: "", bcc: "", subject: "", body: "" });
   };
 
   const startReplyFromGmail = (mode: "reply" | "forward") => {
@@ -2492,12 +2534,119 @@ export default function App() {
     }
 
     const lastMessage = activeThread.messages[activeThread.messages.length - 1];
-    if (lastMessage) {
-      setSelectedThreadIds([]);
-      setSelectedMessageId(lastMessage.id);
+    if (!lastMessage) {
+      return;
     }
-    setDraft(mode === "reply" ? "Reply to this email: " : "Forward this email to ");
-    composerRef.current?.focus();
+
+    const baseSubject = lastMessage.subject ?? activeThread.subject;
+    const sentAt = formatGmailTimestamp(lastMessage.date, "detail");
+    const sourceText = lastMessage.body || lastMessage.snippet || "";
+
+    if (mode === "reply") {
+      const senderParts = parseSenderParts(lastMessage.sender);
+      openCompose({
+        mode,
+        to: senderParts.email ?? lastMessage.sender,
+        cc: "",
+        bcc: "",
+        subject: /^re:/i.test(baseSubject) ? baseSubject : `Re: ${baseSubject}`,
+        body: `\n\nOn ${sentAt}, ${lastMessage.sender} wrote:\n${quoteEmailBody(sourceText)}\n`,
+        threadId: activeThread.id,
+        inReplyTo: lastMessage.rfc_message_id ?? null,
+        references:
+          [lastMessage.references, lastMessage.rfc_message_id].filter(Boolean).join(" ") || null,
+      });
+      return;
+    }
+
+    openCompose({
+      mode,
+      to: "",
+      cc: "",
+      bcc: "",
+      subject: /^fwd?:/i.test(baseSubject) ? baseSubject : `Fwd: ${baseSubject}`,
+      body: `\n\n---------- Forwarded message ----------\nFrom: ${lastMessage.sender}\nDate: ${sentAt}\nSubject: ${baseSubject}\nTo: ${lastMessage.to ?? ""}\n\n${truncateText(sourceText, 4000)}\n`,
+      threadId: activeThread.id,
+    });
+  };
+
+  const handleComposeSent = (info: { threadId: string | null }) => {
+    setComposeDraft(null);
+    setGmailSnackbar("Message sent");
+    if (info.threadId) {
+      gmailThreadCacheRef.current.delete(info.threadId);
+    }
+  };
+
+  const toggleThreadStar = async (thread: GmailThreadSummary) => {
+    const nextStarred = !thread.starred;
+    setGmailThreads((rows) => rows.map((row) => (row.id === thread.id ? { ...row, starred: nextStarred } : row)));
+    try {
+      await modifyGmailThread(thread.id, nextStarred ? ["STARRED"] : [], nextStarred ? [] : ["STARRED"]);
+      gmailThreadCacheRef.current.delete(thread.id);
+    } catch (requestError) {
+      setGmailThreads((rows) =>
+        rows.map((row) => (row.id === thread.id ? { ...row, starred: thread.starred } : row)),
+      );
+      setGmailError(requestError instanceof Error ? requestError.message : "Unable to update the star.");
+    }
+  };
+
+  const runGmailThreadAction = async (
+    threadIds: string[],
+    action: "archive" | "trash" | "read" | "unread",
+  ) => {
+    if (!threadIds.length || gmailActionBusy) {
+      return;
+    }
+
+    setGmailActionBusy(true);
+    const previousRows = gmailThreads;
+
+    // Optimistic updates: archived/trashed rows leave the current view
+    // (archive only hides rows while browsing the inbox); read state flips
+    // in place — mirroring how Gmail's list reacts immediately.
+    if (action === "trash" || (action === "archive" && gmailLabelId === "INBOX" && !gmailSearchQuery)) {
+      setGmailThreads((rows) => rows.filter((row) => !threadIds.includes(row.id)));
+    } else if (action === "read" || action === "unread") {
+      setGmailThreads((rows) =>
+        rows.map((row) => (threadIds.includes(row.id) ? { ...row, unread: action === "unread" } : row)),
+      );
+    }
+    setSelectedThreadIds((currentIds) => currentIds.filter((id) => !threadIds.includes(id)));
+    if (activeThread && threadIds.includes(activeThread.id) && action !== "read") {
+      closeGmailThread();
+    }
+
+    try {
+      await Promise.all(
+        threadIds.map((threadId) =>
+          action === "trash"
+            ? trashGmailThread(threadId)
+            : modifyGmailThread(
+                threadId,
+                action === "unread" ? ["UNREAD"] : [],
+                action === "read" ? ["UNREAD"] : action === "archive" ? ["INBOX"] : [],
+              ),
+        ),
+      );
+      threadIds.forEach((threadId) => gmailThreadCacheRef.current.delete(threadId));
+      const noun = threadIds.length === 1 ? "conversation" : "conversations";
+      const verb =
+        action === "archive"
+          ? "archived"
+          : action === "trash"
+            ? "moved to Trash"
+            : action === "read"
+              ? "marked as read"
+              : "marked as unread";
+      setGmailSnackbar(`${threadIds.length} ${noun} ${verb}`);
+    } catch (requestError) {
+      setGmailThreads(previousRows);
+      setGmailError(requestError instanceof Error ? requestError.message : "Unable to update the conversation.");
+    } finally {
+      setGmailActionBusy(false);
+    }
   };
 
   const goToNextGmailPage = () => {
@@ -3226,6 +3375,19 @@ export default function App() {
               <Gauge size={15} aria-hidden="true" />
               Rate workload
             </button>
+            {composeDraft ? (
+              <GmailCompose
+                draft={composeDraft}
+                key={composeNonce}
+                onClose={() => setComposeDraft(null)}
+                onSent={handleComposeSent}
+              />
+            ) : null}
+            {gmailSnackbar ? (
+              <div className="gm-snackbar" role="status">
+                {gmailSnackbar}
+              </div>
+            ) : null}
 
             {demoMode ? (
               <div className="demo-mode-banner" role="alert">
@@ -4049,16 +4211,48 @@ export default function App() {
                                   <ArrowLeft aria-hidden="true" size={16} />
                                 </button>
                                 {activeThread ? (
-                                  <a
-                                    aria-label="Open in Gmail"
-                                    className="gm-icon-button gm-external-link"
-                                    href={`https://mail.google.com/mail/u/0/#all/${activeThread.id}`}
-                                    rel="noreferrer noopener"
-                                    target="_blank"
-                                    title="Open in Gmail"
-                                  >
-                                    <ExternalLink aria-hidden="true" size={15} />
-                                  </a>
+                                  <>
+                                    <button
+                                      aria-label="Archive conversation"
+                                      className="gm-icon-button"
+                                      disabled={gmailActionBusy}
+                                      onClick={() => void runGmailThreadAction([activeThread.id], "archive")}
+                                      title="Archive"
+                                      type="button"
+                                    >
+                                      <Archive aria-hidden="true" size={15} />
+                                    </button>
+                                    <button
+                                      aria-label="Delete conversation"
+                                      className="gm-icon-button"
+                                      disabled={gmailActionBusy}
+                                      onClick={() => void runGmailThreadAction([activeThread.id], "trash")}
+                                      title="Delete"
+                                      type="button"
+                                    >
+                                      <Trash2 aria-hidden="true" size={15} />
+                                    </button>
+                                    <button
+                                      aria-label="Mark as unread"
+                                      className="gm-icon-button"
+                                      disabled={gmailActionBusy}
+                                      onClick={() => void runGmailThreadAction([activeThread.id], "unread")}
+                                      title="Mark as unread"
+                                      type="button"
+                                    >
+                                      <Mail aria-hidden="true" size={15} />
+                                    </button>
+                                    <a
+                                      aria-label="Open in Gmail"
+                                      className="gm-icon-button gm-external-link"
+                                      href={`https://mail.google.com/mail/u/0/#all/${activeThread.id}`}
+                                      rel="noreferrer noopener"
+                                      target="_blank"
+                                      title="Open in Gmail"
+                                    >
+                                      <ExternalLink aria-hidden="true" size={15} />
+                                    </a>
+                                  </>
                                 ) : null}
                               </div>
 
@@ -4248,7 +4442,49 @@ export default function App() {
                                   />
                                 </button>
                                 {selectedThreadIds.length > 0 ? (
-                                  <span className="gm-toolbar-note">{selectedThreadIds.length} selected · used as chat context</span>
+                                  <>
+                                    <button
+                                      aria-label="Archive selected conversations"
+                                      className="gm-icon-button"
+                                      disabled={gmailActionBusy}
+                                      onClick={() => void runGmailThreadAction(selectedThreadIds, "archive")}
+                                      title="Archive"
+                                      type="button"
+                                    >
+                                      <Archive aria-hidden="true" size={15} />
+                                    </button>
+                                    <button
+                                      aria-label="Delete selected conversations"
+                                      className="gm-icon-button"
+                                      disabled={gmailActionBusy}
+                                      onClick={() => void runGmailThreadAction(selectedThreadIds, "trash")}
+                                      title="Delete"
+                                      type="button"
+                                    >
+                                      <Trash2 aria-hidden="true" size={15} />
+                                    </button>
+                                    <button
+                                      aria-label="Mark selected as read"
+                                      className="gm-icon-button"
+                                      disabled={gmailActionBusy}
+                                      onClick={() => void runGmailThreadAction(selectedThreadIds, "read")}
+                                      title="Mark as read"
+                                      type="button"
+                                    >
+                                      <MailOpen aria-hidden="true" size={15} />
+                                    </button>
+                                    <button
+                                      aria-label="Mark selected as unread"
+                                      className="gm-icon-button"
+                                      disabled={gmailActionBusy}
+                                      onClick={() => void runGmailThreadAction(selectedThreadIds, "unread")}
+                                      title="Mark as unread"
+                                      type="button"
+                                    >
+                                      <Mail aria-hidden="true" size={15} />
+                                    </button>
+                                    <span className="gm-toolbar-note">{selectedThreadIds.length} selected</span>
+                                  </>
                                 ) : gmailSearchQuery ? (
                                   <span className="gm-toolbar-note">Results for “{gmailSearchQuery}”</span>
                                 ) : null}
@@ -4323,12 +4559,15 @@ export default function App() {
                                           onChange={() => toggleThreadSelection(thread.id)}
                                           type="checkbox"
                                         />
-                                        <span
+                                        <button
+                                          aria-label={thread.starred ? "Unstar conversation" : "Star conversation"}
                                           className={`gm-star ${thread.starred ? "on" : ""}`}
-                                          title={thread.starred ? "Starred in Gmail" : "Not starred"}
+                                          onClick={() => void toggleThreadStar(thread)}
+                                          title={thread.starred ? "Starred" : "Not starred"}
+                                          type="button"
                                         >
                                           <Star aria-hidden="true" size={15} />
-                                        </span>
+                                        </button>
                                         <button className="gm-row-main" onClick={() => void openThread(thread.id)} type="button">
                                           <span className="gm-row-sender">
                                             {senderName}
@@ -4342,6 +4581,42 @@ export default function App() {
                                           </span>
                                           <span className="gm-row-date">{formatGmailRowDate(thread.date)}</span>
                                         </button>
+                                        <div className="gm-row-actions">
+                                          <button
+                                            aria-label="Archive conversation"
+                                            className="gm-icon-button"
+                                            disabled={gmailActionBusy}
+                                            onClick={() => void runGmailThreadAction([thread.id], "archive")}
+                                            title="Archive"
+                                            type="button"
+                                          >
+                                            <Archive aria-hidden="true" size={15} />
+                                          </button>
+                                          <button
+                                            aria-label="Delete conversation"
+                                            className="gm-icon-button"
+                                            disabled={gmailActionBusy}
+                                            onClick={() => void runGmailThreadAction([thread.id], "trash")}
+                                            title="Delete"
+                                            type="button"
+                                          >
+                                            <Trash2 aria-hidden="true" size={15} />
+                                          </button>
+                                          <button
+                                            aria-label={thread.unread ? "Mark as read" : "Mark as unread"}
+                                            className="gm-icon-button"
+                                            disabled={gmailActionBusy}
+                                            onClick={() => void runGmailThreadAction([thread.id], thread.unread ? "read" : "unread")}
+                                            title={thread.unread ? "Mark as read" : "Mark as unread"}
+                                            type="button"
+                                          >
+                                            {thread.unread ? (
+                                              <MailOpen aria-hidden="true" size={15} />
+                                            ) : (
+                                              <Mail aria-hidden="true" size={15} />
+                                            )}
+                                          </button>
+                                        </div>
                                       </div>
                                     );
                                   })}

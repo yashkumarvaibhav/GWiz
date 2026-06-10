@@ -395,6 +395,25 @@ export type GmailThreadMessage = {
   html_body?: string | null;
   label_ids: string[];
   attachments?: GmailAttachment[];
+  rfc_message_id?: string | null;
+  references?: string | null;
+};
+
+export type GmailSendRequest = {
+  to: string[];
+  cc?: string[];
+  bcc?: string[];
+  subject?: string;
+  body_text?: string;
+  thread_id?: string | null;
+  in_reply_to?: string | null;
+  references?: string | null;
+};
+
+export type GmailSendResponse = {
+  id: string;
+  thread_id?: string | null;
+  label_ids: string[];
 };
 
 export type GmailThreadDetail = {

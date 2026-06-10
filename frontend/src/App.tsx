@@ -573,6 +573,9 @@ function sanitizeEmailHtml(value: string): string {
   const sanitized = DOMPurify.sanitize(value, {
     USE_PROFILES: { html: true },
     FORBID_TAGS: ["script", "style", "link", "meta", "base", "form", "input", "button", "textarea", "select", "option"],
+    // URL-bearing attributes the per-attribute pass below doesn't cover:
+    // srcset/poster would otherwise carry URLs around the src/href policy.
+    FORBID_ATTR: ["srcset", "poster"],
     ALLOWED_URI_REGEXP: EMAIL_URI_REGEXP,
   });
 

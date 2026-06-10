@@ -529,8 +529,10 @@ function sanitizeEmailUrl(value: string | null, kind: "src" | "href"): string | 
 
   const normalized = trimmed.startsWith("//") ? `https:${trimmed}` : trimmed;
 
-  // Same-origin paths (inline image/attachment bytes served by our backend).
-  if (kind === "src" && normalized.startsWith("/") && !normalized.startsWith("//")) {
+  // Same-origin attachment bytes served by our backend. Scoped to the exact
+  // path we generate — email HTML must not be able to point <img> at other
+  // authenticated endpoints on this origin.
+  if (kind === "src" && normalized.startsWith("/panels/gmail/messages/")) {
     return normalized;
   }
 
@@ -2290,7 +2292,12 @@ export default function App() {
     const openedRow = gmailThreads.find((row) => row.id === threadId);
     if (openedRow?.unread) {
       setGmailThreads((rows) => rows.map((row) => (row.id === threadId ? { ...row, unread: false } : row)));
-      void modifyGmailThread(threadId, [], ["UNREAD"]).catch(() => {});
+      void modifyGmailThread(threadId, [], ["UNREAD"]).catch((requestError) => {
+        setGmailThreads((rows) => rows.map((row) => (row.id === threadId ? { ...row, unread: true } : row)));
+        setGmailError(
+          requestError instanceof Error ? requestError.message : "Unable to mark the conversation as read.",
+        );
+      });
     }
 
     // Recently opened threads come straight from memory — no spinner, no
@@ -4173,7 +4180,7 @@ export default function App() {
                           <button
                             className="gm-compose"
                             onClick={startComposeFromGmail}
-                            title="Draft an email with the assistant"
+                            title="Compose a new email"
                             type="button"
                           >
                             <Pencil aria-hidden="true" size={15} />

@@ -98,7 +98,21 @@ export function GmailCompose({ draft, onClose, onSent }: GmailComposeProps) {
       onKeyDown={handleComposeKeyDown}
       role="dialog"
     >
-      <header className="gmc-header" onClick={() => setMinimized((currentValue) => !currentValue)}>
+      <header
+        aria-expanded={!minimized}
+        className="gmc-header"
+        onClick={() => setMinimized((currentValue) => !currentValue)}
+        onKeyDown={(event) => {
+          // Only when the header itself is focused — Enter on the inner
+          // minimize/close buttons already fires their click and bubbles here.
+          if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
+            event.preventDefault();
+            setMinimized((currentValue) => !currentValue);
+          }
+        }}
+        role="button"
+        tabIndex={0}
+      >
         <span className="gmc-title">{title}</span>
         <div className="gmc-header-actions">
           <button

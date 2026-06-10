@@ -8,13 +8,15 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from email.message import EmailMessage
 from typing import Any, Mapping
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
-from backend.chat_engine import gws_exec
+from backend.chat_engine import _current_access_token, _is_auth_error, gws_exec
 from backend.dependencies import CurrentUser, get_current_user
+from backend.services.gws import execute_workspace_argv
 from backend.models.schemas import (
     CalendarEventAttendee,
     CalendarEventDetail,
@@ -30,9 +32,12 @@ from backend.models.schemas import (
     GenericPanelDetailResponse,
     GenericPanelListResponse,
     GmailAttachment,
+    GmailSendRequest,
+    GmailSendResponse,
     GmailThreadDetail,
     GmailThreadListResponse,
     GmailThreadMessage,
+    GmailThreadModifyRequest,
     GmailThreadSummary,
 )
 
@@ -260,19 +265,13 @@ def _collect_attachment_meta(part: Mapping[str, Any], out: list[GmailAttachment]
             _collect_attachment_meta(child, out)
 
 
-def _run_panel_gws(user_id: str, argv: list[str]) -> dict[str, Any]:
-    try:
-        execution = gws_exec(argv, user_id)
-    except Exception as exc:
-        message = _clean_text(str(exc)) or "Unable to load Workspace panel data."
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=message) from exc
-
-    if execution.exit_code != 0:
+def _panel_payload_or_raise(exit_code: int, result_json: Any) -> dict[str, Any]:
+    if exit_code != 0:
         detail = "Unable to load Workspace panel data."
         status_code = status.HTTP_502_BAD_GATEWAY
 
-        if isinstance(execution.result_json, dict):
-            error_payload = execution.result_json.get("error")
+        if isinstance(result_json, dict):
+            error_payload = result_json.get("error")
             if isinstance(error_payload, Mapping):
                 error_code = error_payload.get("code")
                 if isinstance(error_code, int) and 400 <= error_code <= 599:
@@ -285,8 +284,8 @@ def _run_panel_gws(user_id: str, argv: list[str]) -> dict[str, Any]:
                 )
             else:
                 detail = (
-                    _clean_text(str(execution.result_json.get("stderr") or ""))
-                    or _clean_text(str(execution.result_json.get("raw") or ""))
+                    _clean_text(str(result_json.get("stderr") or ""))
+                    or _clean_text(str(result_json.get("raw") or ""))
                     or detail
                 )
 
@@ -295,10 +294,42 @@ def _run_panel_gws(user_id: str, argv: list[str]) -> dict[str, Any]:
 
         raise HTTPException(status_code=status_code, detail=detail)
 
-    if not isinstance(execution.result_json, dict):
+    if not isinstance(result_json, dict):
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Unable to load Workspace panel data.")
 
-    return execution.result_json
+    return result_json
+
+
+def _run_panel_gws(user_id: str, argv: list[str]) -> dict[str, Any]:
+    try:
+        execution = gws_exec(argv, user_id)
+    except Exception as exc:
+        message = _clean_text(str(exc)) or "Unable to load Workspace panel data."
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=message) from exc
+
+    return _panel_payload_or_raise(execution.exit_code, execution.result_json)
+
+
+def _run_panel_gws_mutation(user_id: str, argv: list[str]) -> dict[str, Any]:
+    """Execute a write argv for the Gmail panel.
+
+    These mutations are human-initiated — the user typed the recipients or
+    clicked star/archive in a Gmail-shaped UI — so they bypass the chat
+    confirmation gate (which guards LLM-initiated writes) and run straight
+    through the execution ladder, mirroring gws_exec's auth retry.
+    """
+    try:
+        outcome = execute_workspace_argv(argv, _current_access_token(user_id))
+        if outcome.exit_code != 0 and _is_auth_error(outcome.payload, outcome.stderr):
+            outcome = execute_workspace_argv(argv, _current_access_token(user_id))
+    except Exception as exc:
+        message = _clean_text(str(exc)) or "Unable to complete the Gmail action."
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=message) from exc
+
+    result_json = outcome.payload
+    if result_json is None and outcome.stderr.strip():
+        result_json = {"stderr": outcome.stderr.strip()}
+    return _panel_payload_or_raise(outcome.exit_code, result_json)
 
 
 # ---------------------------------------------------------------------------
@@ -326,6 +357,19 @@ def _panel_cache_get(key: tuple[Any, ...], ttl: float = _PANEL_CACHE_TTL_SECONDS
             _panel_cache.pop(key, None)
             return None
         return value
+
+
+def _invalidate_gmail_cache(user_id: str) -> None:
+    """Drop a user's cached Gmail lists/threads after any mutation so the
+    next read reflects the change. Attachment bytes stay — they're immutable."""
+    with _panel_cache_lock:
+        stale_keys = [
+            key
+            for key in _panel_cache
+            if key[0] in ("gmail_list", "gmail_thread") and len(key) > 1 and key[1] == user_id
+        ]
+        for key in stale_keys:
+            _panel_cache.pop(key, None)
 
 
 def _panel_cache_put(key: tuple[Any, ...], value: Any) -> None:
@@ -543,6 +587,8 @@ def _thread_detail(user_id: str, thread: Mapping[str, Any]) -> GmailThreadDetail
                 html_body=_extract_message_html(message),
                 label_ids=[str(label_id) for label_id in label_ids] if isinstance(label_ids, list) else [],
                 attachments=attachments,
+                rfc_message_id=_clean_text(headers.get("message-id")) or None,
+                references=_clean_text(headers.get("references")) or None,
             )
         )
 
@@ -1204,6 +1250,128 @@ def get_gmail_attachment(
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+
+_EMAIL_ADDRESS_RE = re.compile(r"^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$")
+
+# Labels the panel may flip directly. TRASH deliberately excluded — the API
+# requires the dedicated trash method for that.
+_PANEL_MODIFIABLE_LABELS = {"STARRED", "UNREAD", "INBOX", "IMPORTANT", "SPAM"}
+
+
+def _clean_recipients(values: list[str], field: str) -> list[str]:
+    recipients: list[str] = []
+    for value in values:
+        recipient = _clean_text(value)
+        if not recipient:
+            continue
+        if not _EMAIL_ADDRESS_RE.match(recipient):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f'"{recipient}" in {field} is not a valid email address.',
+            )
+        if recipient not in recipients:
+            recipients.append(recipient)
+    return recipients
+
+
+@router.post("/gmail/send", response_model=GmailSendResponse)
+def send_gmail_message(
+    request: GmailSendRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> GmailSendResponse:
+    to = _clean_recipients(request.to, "To")
+    cc = _clean_recipients(request.cc, "Cc")
+    bcc = _clean_recipients(request.bcc, "Bcc")
+    if not to and not cc and not bcc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Add at least one recipient.",
+        )
+
+    subject = _clean_text(request.subject)
+    body_text = request.body_text.strip()
+    if not subject and not body_text:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Add a subject or a message body before sending.",
+        )
+
+    message = EmailMessage()
+    if to:
+        message["To"] = ", ".join(to)
+    if cc:
+        message["Cc"] = ", ".join(cc)
+    if bcc:
+        message["Bcc"] = ", ".join(bcc)
+    if subject:
+        message["Subject"] = subject
+    in_reply_to = _clean_text(request.in_reply_to or "")
+    if in_reply_to:
+        message["In-Reply-To"] = in_reply_to
+        message["References"] = _clean_text(request.references or "") or in_reply_to
+    message.set_content(body_text)
+
+    params: dict[str, Any] = {
+        "userId": "me",
+        "raw": base64.urlsafe_b64encode(message.as_bytes()).decode("ascii").rstrip("="),
+    }
+    if request.thread_id:
+        params["threadId"] = request.thread_id
+
+    payload = _run_panel_gws_mutation(
+        current_user.id,
+        ["gmail", "users", "messages", "send", "--params", json.dumps(params)],
+    )
+    _invalidate_gmail_cache(current_user.id)
+
+    label_ids = payload.get("labelIds")
+    return GmailSendResponse(
+        id=str(payload.get("id") or ""),
+        thread_id=str(payload.get("threadId")) if payload.get("threadId") else None,
+        label_ids=[str(label_id) for label_id in label_ids] if isinstance(label_ids, list) else [],
+    )
+
+
+@router.post("/gmail/threads/{thread_id}/modify", response_model=None)
+def modify_gmail_thread(
+    thread_id: str,
+    request: GmailThreadModifyRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> dict[str, Any]:
+    add_labels = [label for label in request.add_label_ids if label in _PANEL_MODIFIABLE_LABELS]
+    remove_labels = [label for label in request.remove_label_ids if label in _PANEL_MODIFIABLE_LABELS]
+    if not add_labels and not remove_labels:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="No supported label changes requested.",
+        )
+
+    params: dict[str, Any] = {"userId": "me", "id": thread_id}
+    if add_labels:
+        params["addLabelIds"] = add_labels
+    if remove_labels:
+        params["removeLabelIds"] = remove_labels
+
+    payload = _run_panel_gws_mutation(
+        current_user.id,
+        ["gmail", "users", "threads", "modify", "--params", json.dumps(params)],
+    )
+    _invalidate_gmail_cache(current_user.id)
+    return {"id": str(payload.get("id") or thread_id)}
+
+
+@router.post("/gmail/threads/{thread_id}/trash", response_model=None)
+def trash_gmail_thread(
+    thread_id: str,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> dict[str, Any]:
+    payload = _run_panel_gws_mutation(
+        current_user.id,
+        ["gmail", "users", "threads", "trash", "--params", json.dumps({"userId": "me", "id": thread_id})],
+    )
+    _invalidate_gmail_cache(current_user.id)
+    return {"id": str(payload.get("id") or thread_id)}
 
 
 @router.get("/calendar/events", response_model=CalendarEventListResponse)

@@ -39,7 +39,7 @@
   --shadow: 0 8px 24px rgba(51, 51, 51, 0.08);
 
   /* Type */
-  --font-sans: "Segoe UI", Geneva, sans-serif;
+  --font-sans: Arial, "Helvetica Neue", "Segoe UI", Geneva, sans-serif;
   --font-serif: "Newsreader", Georgia, "Times New Roman", serif;
 
   /* --- Legacy aliases (so untouched phases keep rendering until migrated) --- */

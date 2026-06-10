@@ -3761,6 +3761,9 @@ h3 {
   flex-direction: column;
   padding: 0;
   min-height: 0;
+  /* The service pane is user-resizable, so responsive rules below key off
+     the shell's own width via @container, not the viewport. */
+  container-type: inline-size;
 }
 
 .gm-topbar {
@@ -3947,6 +3950,7 @@ h3 {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  min-width: 0;
 }
 
 .gm-range {
@@ -3954,6 +3958,7 @@ h3 {
   color: var(--text-muted);
   margin-right: 6px;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .gm-icon-button {
@@ -4403,8 +4408,8 @@ a.gm-external-link {
   outline-offset: -2px;
 }
 
-/* Narrow service pane: collapse the rail to icons, like Gmail's mini nav. */
-@media (max-width: 1100px) {
+/* Narrow pane: collapse the rail to icons, like Gmail's mini nav. */
+@container (max-width: 600px) {
   .gm-rail {
     width: 56px;
     padding-right: 4px;
@@ -4428,5 +4433,45 @@ a.gm-external-link {
     height: 40px;
     padding: 0;
     margin-left: 8px;
+  }
+}
+
+/* Narrower still: switch to Gmail's two-line narrow-list rows
+   (sender + date on top, subject — snippet below) so nothing
+   overflows horizontally. */
+@container (max-width: 540px) {
+  .gm-row {
+    height: auto;
+  }
+
+  .gm-row-main {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: baseline;
+    column-gap: 8px;
+    row-gap: 1px;
+    padding: 7px 0;
+    height: auto;
+  }
+
+  .gm-row-sender {
+    width: auto;
+  }
+
+  .gm-row-text {
+    grid-column: 1 / -1;
+  }
+
+  .gm-message-body {
+    margin-left: 0;
+  }
+
+  .gm-reader-actions {
+    padding-left: 0;
+  }
+
+  .gm-collapsed-sender {
+    width: auto;
+    max-width: 38%;
   }
 }

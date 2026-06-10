@@ -205,8 +205,17 @@ def _collect_inline_attachments(
     content_id = _clean_text(headers.get("content-id")).strip("<>")
 
     if content_id and current_mime.startswith("image/"):
-        if isinstance(data, str) and data:
-            attachments[content_id] = f"data:{current_mime};base64,{data}"
+        # Gmail's body.data is base64url; data: URIs need standard base64.
+        # SVG always goes through the attachment endpoint instead — the
+        # frontend strips data:image/svg (scriptable), but <img> pointing at
+        # the endpoint renders it script-free.
+        if isinstance(data, str) and data and current_mime != "image/svg+xml":
+            decoded = _decode_base64url_bytes(data)
+            if decoded is not None:
+                encoded = base64.b64encode(decoded).decode("ascii")
+                attachments[content_id] = f"data:{current_mime};base64,{encoded}"
+            elif attachment_id:
+                attachments[content_id] = _attachment_url(message_id, str(attachment_id), current_mime)
         elif attachment_id:
             attachments[content_id] = _attachment_url(message_id, str(attachment_id), current_mime)
 

@@ -150,6 +150,36 @@ def test_modify_rejects_unsupported_labels_only() -> None:
     assert exc.value.status_code == 422
 
 
+def test_inline_cid_images_emit_standard_base64_and_svg_uses_endpoint() -> None:
+    attachments: dict[str, str] = {}
+    payload = {
+        "mimeType": "multipart/related",
+        "parts": [
+            {
+                "mimeType": "image/png",
+                "headers": [{"name": "Content-ID", "value": "<raster>"}],
+                # base64url alphabet on purpose ("-" / "_") — the data: URI
+                # must come out in the standard alphabet browsers accept.
+                "body": {"data": "_-_-"},
+            },
+            {
+                "mimeType": "image/svg+xml",
+                "headers": [{"name": "Content-ID", "value": "<vector>"}],
+                "body": {"data": "AAAA", "attachmentId": "att-svg"},
+            },
+        ],
+    }
+
+    panels._collect_inline_attachments("msg-1", payload, attachments)
+
+    raster = attachments["raster"]
+    assert raster.startswith("data:image/png;base64,")
+    encoded = raster.split(",", 1)[1]
+    assert "-" not in encoded and "_" not in encoded
+
+    assert attachments["vector"].startswith("/panels/gmail/messages/msg-1/attachments/att-svg")
+
+
 def test_trash_uses_dedicated_method(monkeypatch) -> None:
     captured: dict[str, object] = {}
 

@@ -3744,3 +3744,689 @@ h3 {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+
+/* ---------------------------------------------------------------------------
+ * Gmail-look panel (gm-*)
+ * Reproduces Gmail's chrome — search pill, label rail, single-line thread
+ * rows, in-place reader — while keeping the app's own color tokens.
+ * Other service panels keep the legacy gmail-*/reader-* classes.
+ * ------------------------------------------------------------------------ */
+
+.service-grid.gmail-mode {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.gm-shell {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  min-height: 0;
+}
+
+.gm-topbar {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-raised);
+}
+
+.gm-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: 999px;
+  background: var(--bg-sidebar);
+  padding: 0 14px;
+  height: 42px;
+  transition: background 140ms ease, box-shadow 140ms ease;
+}
+
+.gm-search:focus-within {
+  background: var(--bg-raised);
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.18);
+}
+
+.gm-search-icon {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.gm-search-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 0.9rem;
+  color: var(--text-strong);
+}
+
+.gm-search-input:focus {
+  outline: none;
+}
+
+.gm-search-input::placeholder {
+  color: var(--text-muted);
+}
+
+.gm-search-clear {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.gm-search-clear:hover {
+  background: var(--bg-hover);
+  color: var(--text-strong);
+}
+
+.gm-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+/* Label rail ------------------------------------------------------------- */
+
+.gm-rail {
+  width: 148px;
+  flex-shrink: 0;
+  padding: 12px 8px 12px 0;
+  border-right: 1px solid var(--border);
+  background: var(--bg-sidebar);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.gm-compose {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 12px 10px;
+  padding: 11px 18px;
+  border: 0;
+  border-radius: 16px;
+  background: var(--accent-soft);
+  color: var(--text-strong);
+  font-weight: 600;
+  font-size: 0.85rem;
+  cursor: pointer;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.18);
+  transition: box-shadow 140ms ease, background 140ms ease;
+}
+
+.gm-compose:hover {
+  background: var(--accent-soft);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.26);
+}
+
+.gm-label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  border: 0;
+  border-radius: 0 999px 999px 0;
+  padding: 7px 12px 7px 14px;
+  background: transparent;
+  color: var(--text-body);
+  font-size: 0.84rem;
+  text-align: left;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.gm-label svg {
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.gm-label span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gm-label:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.gm-label.active {
+  background: var(--accent-soft);
+  color: var(--text-strong);
+  font-weight: 700;
+}
+
+.gm-label.active svg {
+  color: var(--accent);
+}
+
+.gm-label:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+/* List + toolbar ---------------------------------------------------------- */
+
+.gm-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-raised);
+}
+
+.gm-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  min-height: 44px;
+}
+
+.gm-toolbar-right {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.gm-toolbar-note {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gm-range {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  margin-right: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.gm-icon-button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.gm-icon-button:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-strong);
+}
+
+.gm-icon-button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+a.gm-external-link {
+  margin-left: auto;
+}
+
+.gm-check {
+  width: 16px;
+  height: 16px;
+  margin: 0 2px;
+  accent-color: var(--accent);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.gm-thread-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.gm-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 12px 0 10px;
+  height: 40px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-sidebar);
+  cursor: pointer;
+  position: relative;
+}
+
+.gm-row.unread {
+  background: var(--bg-raised);
+}
+
+.gm-row:hover {
+  box-shadow: inset 1px 0 0 var(--border), inset -1px 0 0 var(--border), 0 1px 2px rgba(15, 23, 42, 0.24);
+  z-index: 1;
+}
+
+.gm-row.selected {
+  background: var(--accent-soft);
+}
+
+.gm-star {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  color: var(--text-faint);
+  flex-shrink: 0;
+}
+
+.gm-star.on svg {
+  color: #f4b400;
+  fill: #f4b400;
+}
+
+.gm-row-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.gm-row-sender {
+  width: 148px;
+  flex-shrink: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.84rem;
+  color: var(--text-body);
+}
+
+.gm-row-count {
+  color: var(--text-muted);
+  font-size: 0.76rem;
+}
+
+.gm-row-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.84rem;
+  color: var(--text-muted);
+}
+
+.gm-row-subject {
+  color: var(--text-body);
+}
+
+.gm-row-snippet {
+  color: var(--text-muted);
+}
+
+.gm-row-date {
+  flex-shrink: 0;
+  margin-left: auto;
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.gm-row.unread .gm-row-sender,
+.gm-row.unread .gm-row-subject,
+.gm-row.unread .gm-row-date {
+  font-weight: 700;
+  color: var(--text-strong);
+}
+
+/* Reader ------------------------------------------------------------------ */
+
+.gm-reader {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.gm-reader-toolbar {
+  gap: 2px;
+}
+
+.gm-reader-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 18px 18px;
+}
+
+.gm-subject-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 6px 0 2px;
+}
+
+.gm-subject {
+  margin: 0;
+  font-size: 1.3rem;
+  font-weight: 500;
+  color: var(--text-strong);
+  overflow-wrap: anywhere;
+}
+
+.gm-chip {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 6px;
+  padding: 2px 8px;
+  background: var(--bg-hover);
+  color: var(--text-muted);
+  font-size: 0.72rem;
+}
+
+.gm-thread-meta {
+  padding: 2px 0 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.gm-meta-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  background: transparent;
+  padding: 2px 0;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.gm-meta-toggle:hover {
+  color: var(--text-strong);
+}
+
+.gm-meta-chevron {
+  transition: transform 140ms ease;
+}
+
+.gm-meta-chevron.open {
+  transform: rotate(180deg);
+}
+
+.gm-participants {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 6px;
+}
+
+.gm-participant {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 2px 10px;
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  background: var(--bg-sidebar);
+}
+
+.gm-message-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.gm-avatar {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  color: #ffffff;
+  font-weight: 600;
+  font-size: 1rem;
+  flex-shrink: 0;
+}
+
+.gm-avatar-sm {
+  width: 32px;
+  height: 32px;
+  font-size: 0.85rem;
+}
+
+.gm-message {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.gm-message:last-child {
+  border-bottom: 0;
+}
+
+.gm-message-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  cursor: pointer;
+}
+
+.gm-message-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.gm-message-topline {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.gm-message-sender {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.gm-message-sender strong {
+  font-size: 0.88rem;
+  color: var(--text-strong);
+}
+
+.gm-message-email {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gm-message-date {
+  margin-left: auto;
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.gm-message-to {
+  display: block;
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gm-context-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 4px 10px;
+  background: var(--bg-raised);
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.gm-context-button:hover {
+  background: var(--bg-hover);
+  color: var(--text-strong);
+}
+
+.gm-context-button.active {
+  background: var(--accent-soft);
+  border-color: var(--border-strong);
+  color: var(--text-strong);
+}
+
+.gm-message-body {
+  margin: 10px 0 0 52px;
+  font-size: 0.88rem;
+  color: var(--text-body);
+}
+
+.gm-message-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.gm-message-collapsed {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  padding: 10px 0;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.gm-message-collapsed:hover {
+  background: var(--bg-hover);
+}
+
+.gm-collapsed-sender {
+  flex-shrink: 0;
+  width: 132px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--text-body);
+}
+
+.gm-collapsed-snippet {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.gm-collapsed-date {
+  flex-shrink: 0;
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+
+.gm-reader-actions {
+  display: flex;
+  gap: 10px;
+  padding: 16px 0 4px 52px;
+}
+
+.gm-action-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--text-faint);
+  border-radius: 999px;
+  padding: 8px 18px;
+  background: transparent;
+  color: var(--text-body);
+  font-size: 0.84rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.gm-action-button:hover {
+  background: var(--accent-soft);
+  border-color: var(--border-strong);
+  color: var(--text-strong);
+}
+
+.gm-check:focus-visible,
+.gm-icon-button:focus-visible,
+.gm-label:focus-visible,
+.gm-compose:focus-visible,
+.gm-row-main:focus-visible,
+.gm-search-clear:focus-visible,
+.gm-context-button:focus-visible,
+.gm-action-button:focus-visible,
+.gm-message-collapsed:focus-visible,
+.gm-meta-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* Narrow service pane: collapse the rail to icons, like Gmail's mini nav. */
+@media (max-width: 1100px) {
+  .gm-rail {
+    width: 56px;
+    padding-right: 4px;
+  }
+
+  .gm-rail .gm-label span,
+  .gm-rail .gm-compose span {
+    display: none;
+  }
+
+  .gm-compose {
+    margin-left: 8px;
+    padding: 11px;
+    border-radius: 50%;
+  }
+
+  .gm-label {
+    justify-content: center;
+    border-radius: 50%;
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    margin-left: 8px;
+  }
+}

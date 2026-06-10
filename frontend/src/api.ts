@@ -16,6 +16,7 @@ import type {
   HealthResponse,
   MemoryEntry,
   MemoryListResponse,
+  NasaTlxSubmission,
   PostMessageResponse,
   ResolveConfirmationResponse,
   ScopeUpgradeResponse,
@@ -334,6 +335,14 @@ export async function startScopeUpgrade(scopes: string[]): Promise<void> {
 
 export function startGoogleLogin(): void {
   window.location.assign("/auth/google/login");
+}
+
+export async function submitNasaTlx(payload: NasaTlxSubmission): Promise<NasaTlxSubmission> {
+  return requestJson<NasaTlxSubmission>("/evaluation/nasa-tlx", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
 }
 
 export async function fetchPreferences(): Promise<UserPreferences> {

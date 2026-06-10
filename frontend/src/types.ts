@@ -345,6 +345,24 @@ export type UpsertMemoryRequest = {
   pinned: boolean;
 };
 
+// PARTNER_UI_TODO.md "Evaluation" — NASA-TLX workload rating posted to
+// POST /evaluation/nasa-tlx. Axes use the study's 0–100 scale; the
+// backend enforces ge=0/le=100 on every axis.
+export type NasaTlxSubmission = {
+  task_id: string;
+  user_id?: string;
+  session_id?: string;
+  timestamp?: string;
+  mental_demand: number;
+  physical_demand: number;
+  context_switching: number;
+  temporal_demand: number;
+  performance: number;
+  effort: number;
+  frustration: number;
+  notes?: string;
+};
+
 export type GmailThreadSummary = {
   id: string;
   subject: string;

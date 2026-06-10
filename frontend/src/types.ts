@@ -345,6 +345,24 @@ export type UpsertMemoryRequest = {
   pinned: boolean;
 };
 
+// PARTNER_UI_TODO.md "Evaluation" — NASA-TLX workload rating posted to
+// POST /evaluation/nasa-tlx. Axes use the study's 0–100 scale; the
+// backend enforces ge=0/le=100 on every axis.
+export type NasaTlxSubmission = {
+  task_id: string;
+  user_id?: string;
+  session_id?: string;
+  timestamp?: string;
+  mental_demand: number;
+  physical_demand: number;
+  context_switching: number;
+  temporal_demand: number;
+  performance: number;
+  effort: number;
+  frustration: number;
+  notes?: string;
+};
+
 export type GmailThreadSummary = {
   id: string;
   subject: string;
@@ -353,7 +371,16 @@ export type GmailThreadSummary = {
   date?: string | null;
   message_count: number;
   unread: boolean;
+  starred: boolean;
   participants: string[];
+};
+
+export type GmailAttachment = {
+  id: string;
+  filename: string;
+  mime_type: string;
+  size_bytes?: number | null;
+  inline: boolean;
 };
 
 export type GmailThreadMessage = {
@@ -366,6 +393,26 @@ export type GmailThreadMessage = {
   snippet: string;
   body: string;
   html_body?: string | null;
+  label_ids: string[];
+  attachments?: GmailAttachment[];
+  rfc_message_id?: string | null;
+  references?: string | null;
+};
+
+export type GmailSendRequest = {
+  to: string[];
+  cc?: string[];
+  bcc?: string[];
+  subject?: string;
+  body_text?: string;
+  thread_id?: string | null;
+  in_reply_to?: string | null;
+  references?: string | null;
+};
+
+export type GmailSendResponse = {
+  id: string;
+  thread_id?: string | null;
   label_ids: string[];
 };
 

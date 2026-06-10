@@ -11,11 +11,15 @@ import type {
   GenericPanelConfig,
   GenericPanelDetailResponse,
   GenericPanelListResponse,
+  GmailAttachment,
+  GmailSendRequest,
+  GmailSendResponse,
   GmailThreadDetail,
   GmailThreadListResponse,
   HealthResponse,
   MemoryEntry,
   MemoryListResponse,
+  NasaTlxSubmission,
   PostMessageResponse,
   ResolveConfirmationResponse,
   ScopeUpgradeResponse,
@@ -134,6 +138,7 @@ export async function fetchGmailThreads(
   pageToken?: string | null,
   labelId?: string | null,
   query?: string,
+  refresh = false,
 ): Promise<GmailThreadListResponse> {
   const searchParams = new URLSearchParams({
     page_size: String(pageSize),
@@ -151,11 +156,49 @@ export async function fetchGmailThreads(
     searchParams.set("query", query.trim());
   }
 
+  if (refresh) {
+    searchParams.set("refresh", "1");
+  }
+
   return requestJson<GmailThreadListResponse>(`/panels/gmail/threads?${searchParams.toString()}`);
 }
 
-export async function fetchGmailThread(threadId: string): Promise<GmailThreadDetail> {
-  return requestJson<GmailThreadDetail>(`/panels/gmail/threads/${threadId}`);
+export async function fetchGmailThread(threadId: string, refresh = false): Promise<GmailThreadDetail> {
+  return requestJson<GmailThreadDetail>(`/panels/gmail/threads/${threadId}${refresh ? "?refresh=1" : ""}`);
+}
+
+export async function sendGmailMessage(payload: GmailSendRequest): Promise<GmailSendResponse> {
+  return requestJson<GmailSendResponse>("/panels/gmail/send", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function modifyGmailThread(
+  threadId: string,
+  addLabelIds: string[],
+  removeLabelIds: string[],
+): Promise<void> {
+  await requestJson<{ id: string }>(`/panels/gmail/threads/${encodeURIComponent(threadId)}/modify`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ add_label_ids: addLabelIds, remove_label_ids: removeLabelIds }),
+  });
+}
+
+export async function trashGmailThread(threadId: string): Promise<void> {
+  await requestJson<{ id: string }>(`/panels/gmail/threads/${encodeURIComponent(threadId)}/trash`, {
+    method: "POST",
+  });
+}
+
+export function gmailAttachmentUrl(messageId: string, attachment: GmailAttachment): string {
+  const searchParams = new URLSearchParams({ mime: attachment.mime_type || "application/octet-stream" });
+  if (attachment.filename) {
+    searchParams.set("filename", attachment.filename);
+  }
+  return `/panels/gmail/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachment.id)}?${searchParams.toString()}`;
 }
 
 export async function fetchCalendarEvents(
@@ -334,6 +377,14 @@ export async function startScopeUpgrade(scopes: string[]): Promise<void> {
 
 export function startGoogleLogin(): void {
   window.location.assign("/auth/google/login");
+}
+
+export async function submitNasaTlx(payload: NasaTlxSubmission): Promise<NasaTlxSubmission> {
+  return requestJson<NasaTlxSubmission>("/evaluation/nasa-tlx", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
 }
 
 export async function fetchPreferences(): Promise<UserPreferences> {

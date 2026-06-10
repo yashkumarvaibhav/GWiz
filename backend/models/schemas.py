@@ -149,7 +149,18 @@ class GmailThreadSummary(BaseModel):
     date: str | None = None
     message_count: int
     unread: bool = False
+    starred: bool = False
     participants: list[str] = []
+
+
+class GmailAttachment(BaseModel):
+    id: str
+    filename: str
+    mime_type: str = ""
+    size_bytes: int | None = None
+    # Inline parts (cid-referenced images) render in the body; the rest show
+    # as downloadable attachment chips.
+    inline: bool = False
 
 
 class GmailThreadMessage(BaseModel):
@@ -163,6 +174,11 @@ class GmailThreadMessage(BaseModel):
     body: str = ""
     html_body: str | None = None
     label_ids: list[str] = []
+    attachments: list[GmailAttachment] = []
+    # RFC 2822 headers needed to thread replies correctly (In-Reply-To /
+    # References on the outgoing message).
+    rfc_message_id: str | None = None
+    references: str | None = None
 
 
 class GmailThreadDetail(BaseModel):
@@ -177,6 +193,28 @@ class GmailThreadDetail(BaseModel):
 class GmailThreadListResponse(BaseModel):
     threads: list[GmailThreadSummary]
     next_page_token: str | None = None
+
+
+class GmailSendRequest(BaseModel):
+    to: list[str]
+    cc: list[str] = []
+    bcc: list[str] = []
+    subject: str = ""
+    body_text: str = ""
+    thread_id: str | None = None
+    in_reply_to: str | None = None
+    references: str | None = None
+
+
+class GmailSendResponse(BaseModel):
+    id: str
+    thread_id: str | None = None
+    label_ids: list[str] = []
+
+
+class GmailThreadModifyRequest(BaseModel):
+    add_label_ids: list[str] = []
+    remove_label_ids: list[str] = []
 
 
 class CalendarEventAttendee(BaseModel):

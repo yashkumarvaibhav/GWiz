@@ -234,11 +234,28 @@ def _gmail_messages_send(_path, params, token) -> SourcedResult:
     return _http_post(f"{_GMAIL_BASE}/messages/send", token=token, json_body=body)
 
 
+def _gmail_threads_modify(_path, params, token) -> SourcedResult:
+    thread_id = params.pop("id", None)
+    if not thread_id:
+        return _missing_param("id", "gmail.threads.modify")
+    body = {key: params[key] for key in ("addLabelIds", "removeLabelIds") if key in params}
+    return _http_post(f"{_GMAIL_BASE}/threads/{thread_id}/modify", token=token, json_body=body)
+
+
+def _gmail_threads_trash(_path, params, token) -> SourcedResult:
+    thread_id = params.pop("id", None)
+    if not thread_id:
+        return _missing_param("id", "gmail.threads.trash")
+    return _http_post(f"{_GMAIL_BASE}/threads/{thread_id}/trash", token=token, json_body={})
+
+
 register(("gmail", "users", "messages", "list"), _gmail_messages_list)
 register(("gmail", "users", "messages", "get"), _gmail_messages_get)
 register(("gmail", "users", "messages", "send"), _gmail_messages_send)
 register(("gmail", "users", "threads", "list"), _gmail_threads_list)
 register(("gmail", "users", "threads", "get"), _gmail_threads_get)
+register(("gmail", "users", "threads", "modify"), _gmail_threads_modify)
+register(("gmail", "users", "threads", "trash"), _gmail_threads_trash)
 
 
 # ---------------------------------------------------------------------------

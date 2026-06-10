@@ -788,7 +788,7 @@ Quick reference. See OpenAPI docs at `http://localhost:8000/docs` once the backe
 | System | `GET /system/status` | — | `api/system.py` |
 | Telemetry | `GET /telemetry`, `/summary`, `/tasks` | — | `api/telemetry.py` |
 | Evaluation | `POST/GET /evaluation/feedback`, `GET /summary`, `/session-metrics` | — | `api/evaluation.py` |
-| NASA-TLX | `POST/GET /evaluation/nasa-tlx`, `GET /nasa-tlx/summary` | — | `api/evaluation.py` |
+| NASA-TLX | `POST/GET /evaluation/nasa-tlx`, `GET /nasa-tlx/summary` | ✅ (`NasaTlxModal`: auto-opens on task completion + "Rate workload" dock button) | `api/evaluation.py` |
 | Parser / planner | `POST /parse`, `POST /plan`, `POST /documents/summarize` | — | `api/parse_plan.py` |
 | Inbox | `GET /inbox`, `/inbox/threads` | ✅ | `api/inbox.py` |
 | Agent | `GET /agent/langchain`, `POST /agent/{respond,execute,review,transcribe}` | — | `api/agent.py` |

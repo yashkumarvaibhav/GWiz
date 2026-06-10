@@ -3749,7 +3749,7 @@ h3 {
  * Gmail-look panel (gm-*)
  * Reproduces Gmail's chrome — search pill, label rail, single-line thread
  * rows, in-place reader — while keeping the app's own color tokens.
- * Other service panels keep the legacy gmail-*/reader-* classes.
+ * Other service panels keep the legacy gmail- and reader- prefixed classes.
  * ------------------------------------------------------------------------ */
 
 .service-grid.gmail-mode {
@@ -4456,10 +4456,18 @@ a.gm-external-link {
 
   .gm-row-sender {
     width: auto;
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .gm-row-date {
+    grid-column: 2;
+    grid-row: 1;
   }
 
   .gm-row-text {
     grid-column: 1 / -1;
+    grid-row: 2;
   }
 
   .gm-message-body {

@@ -2373,19 +2373,20 @@ h3 {
 }
 
 .structured-block {
-  border: 1px solid var(--ink-100, rgba(0, 0, 0, 0.08));
-  border-radius: 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
   overflow: hidden;
-  background: var(--surface-0, #fff);
+  background: var(--bg-raised);
 }
 
 .structured-block-title {
   font-size: 0.95rem;
   font-weight: 600;
   margin: 0;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--ink-100, rgba(0, 0, 0, 0.08));
-  background: var(--surface-1, rgba(0, 0, 0, 0.02));
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--accent-soft);
+  color: var(--text-strong);
 }
 
 .structured-block-table-wrapper {
@@ -2398,11 +2399,25 @@ h3 {
   font-size: 0.9rem;
 }
 
+.structured-block-table th {
+  font-weight: 600;
+  color: var(--text-strong);
+  background: rgba(63, 173, 168, 0.06);
+}
+
 .structured-block-table th,
 .structured-block-table td {
   text-align: left;
-  padding: 6px 12px;
-  border-bottom: 1px solid var(--ink-50, rgba(0, 0, 0, 0.04));
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.structured-block-table tbody tr {
+  transition: background 100ms ease;
+}
+
+.structured-block-table tbody tr:hover {
+  background: var(--bg-hover);
 }
 
 .structured-block-table tbody tr:last-child td {

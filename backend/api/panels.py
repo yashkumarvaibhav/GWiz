@@ -342,17 +342,19 @@ def _run_panel_gws_mutation(user_id: str, argv: list[str]) -> dict[str, Any]:
 
 _PANEL_CACHE_TTL_SECONDS = 45.0
 _PANEL_CACHE_MAX_ENTRIES = 256
-_panel_cache: dict[tuple[Any, ...], tuple[float, Any]] = {}
+# Entries carry their own TTL (stored_at, ttl, value) so long-lived items
+# like attachment bytes aren't purged by the short default during eviction.
+_panel_cache: dict[tuple[Any, ...], tuple[float, float, Any]] = {}
 _panel_cache_lock = threading.Lock()
 
 
-def _panel_cache_get(key: tuple[Any, ...], ttl: float = _PANEL_CACHE_TTL_SECONDS) -> Any | None:
+def _panel_cache_get(key: tuple[Any, ...]) -> Any | None:
     now = time.monotonic()
     with _panel_cache_lock:
         entry = _panel_cache.get(key)
         if entry is None:
             return None
-        stored_at, value = entry
+        stored_at, ttl, value = entry
         if now - stored_at > ttl:
             _panel_cache.pop(key, None)
             return None
@@ -372,21 +374,21 @@ def _invalidate_gmail_cache(user_id: str) -> None:
             _panel_cache.pop(key, None)
 
 
-def _panel_cache_put(key: tuple[Any, ...], value: Any) -> None:
+def _panel_cache_put(key: tuple[Any, ...], value: Any, ttl: float = _PANEL_CACHE_TTL_SECONDS) -> None:
     now = time.monotonic()
     with _panel_cache_lock:
         if len(_panel_cache) >= _PANEL_CACHE_MAX_ENTRIES:
             expired = [
                 cache_key
-                for cache_key, (stored_at, _) in _panel_cache.items()
-                if now - stored_at > _PANEL_CACHE_TTL_SECONDS
+                for cache_key, (stored_at, entry_ttl, _) in _panel_cache.items()
+                if now - stored_at > entry_ttl
             ]
             for cache_key in expired:
                 _panel_cache.pop(cache_key, None)
             while len(_panel_cache) >= _PANEL_CACHE_MAX_ENTRIES:
                 oldest_key = min(_panel_cache.items(), key=lambda item: item[1][0])[0]
                 _panel_cache.pop(oldest_key, None)
-        _panel_cache[key] = (now, value)
+        _panel_cache[key] = (now, ttl, value)
 
 
 def _default_calendar_range() -> tuple[str, str]:
@@ -1225,31 +1227,36 @@ def get_gmail_attachment(
     current_user: CurrentUser = Depends(get_current_user),
 ) -> Response:
     cache_key = ("gmail_attachment", current_user.id, message_id, attachment_id)
-    raw = _panel_cache_get(cache_key, ttl=_ATTACHMENT_CACHE_TTL_SECONDS)
+    raw = _panel_cache_get(cache_key)
     if raw is None:
         data = _fetch_attachment_data(current_user.id, message_id, attachment_id)
         raw = _decode_base64url_bytes(data) if data else None
         if raw is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Attachment could not be loaded.")
         if len(raw) <= _ATTACHMENT_CACHE_MAX_BYTES:
-            _panel_cache_put(cache_key, raw)
+            _panel_cache_put(cache_key, raw, ttl=_ATTACHMENT_CACHE_TTL_SECONDS)
 
-    media_type = mime if _ATTACHMENT_MIME_RE.match(mime) else "application/octet-stream"
+    media_type = mime.lower() if _ATTACHMENT_MIME_RE.match(mime) else "application/octet-stream"
     safe_name = re.sub(r"[^\w. ()+-]", "_", filename).strip()[:120] or "attachment"
-    # Only render trusted-to-be-passive types inline; anything else (e.g.
-    # text/html riding in an email) downloads instead of executing on our
-    # origin.
-    inline = media_type.startswith("image/") or media_type in _ATTACHMENT_INLINE_MIMES
+    # Only render trusted-to-be-passive types inline. SVG is excluded — as a
+    # navigated document it can run scripts on our origin (it still renders
+    # fine inside <img> tags, where scripts never execute). Anything else
+    # (e.g. text/html riding in an email) downloads instead.
+    inline = (
+        media_type.startswith("image/") and media_type != "image/svg+xml"
+    ) or media_type in _ATTACHMENT_INLINE_MIMES
     disposition = "inline" if inline else "attachment"
-    return Response(
-        content=raw,
-        media_type=media_type,
-        headers={
-            "Content-Disposition": f'{disposition}; filename="{safe_name}"',
-            "Cache-Control": "private, max-age=3600",
-            "X-Content-Type-Options": "nosniff",
-        },
-    )
+    headers = {
+        "Content-Disposition": f'{disposition}; filename="{safe_name}"',
+        "Cache-Control": "private, max-age=3600",
+        "X-Content-Type-Options": "nosniff",
+    }
+    # Belt-and-braces for email-sourced bytes: no scripts/plugins even if a
+    # browser navigates straight to the URL. PDFs are exempt because the
+    # sandbox directive breaks some built-in PDF viewers.
+    if media_type != "application/pdf":
+        headers["Content-Security-Policy"] = "sandbox"
+    return Response(content=raw, media_type=media_type, headers=headers)
 
 
 _EMAIL_ADDRESS_RE = re.compile(r"^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$")

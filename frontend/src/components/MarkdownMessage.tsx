@@ -1,7 +1,10 @@
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
-import type { ReactNode } from "react";
+import rehypeHighlight from "rehype-highlight";
+import { Check, Copy } from "lucide-react";
+import { isValidElement, useRef, useState } from "react";
+import type { HTMLAttributes, ReactNode } from "react";
 
 const SANITIZE_SCHEMA = {
   ...defaultSchema,
@@ -29,14 +32,68 @@ function ExternalLink({ href, children }: AnchorProps) {
   );
 }
 
+function extractLanguage(children: ReactNode): string {
+  const nodes = Array.isArray(children) ? children : [children];
+  for (const node of nodes) {
+    if (!isValidElement(node)) continue;
+    const className = (node.props as { className?: string }).className ?? "";
+    const match = /language-([\w-]+)/.exec(className);
+    if (match) return match[1];
+  }
+  return "";
+}
+
+function CodeBlock({
+  children,
+  node: _node,
+  ...props
+}: HTMLAttributes<HTMLPreElement> & { node?: unknown }) {
+  const preRef = useRef<HTMLPreElement>(null);
+  const [copied, setCopied] = useState(false);
+  const language = extractLanguage(children);
+
+  const handleCopy = () => {
+    const text = preRef.current?.textContent ?? "";
+    if (!text) return;
+    void navigator.clipboard?.writeText(text);
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1500);
+  };
+
+  return (
+    <div className="code-block">
+      <div className="code-block-header">
+        <span className="code-block-lang">{language || "code"}</span>
+        <button
+          aria-label="Copy code"
+          className="code-block-copy"
+          onClick={handleCopy}
+          title="Copy code"
+          type="button"
+        >
+          {copied ? <Check aria-hidden="true" size={13} /> : <Copy aria-hidden="true" size={13} />}
+          <span>{copied ? "Copied" : "Copy"}</span>
+        </button>
+      </div>
+      <pre ref={preRef} {...props}>
+        {children}
+      </pre>
+    </div>
+  );
+}
+
 export function MarkdownMessage({ content }: { content: string }) {
   return (
     <div className="markdown-message">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
-        rehypePlugins={[[rehypeSanitize, SANITIZE_SCHEMA]]}
+        rehypePlugins={[
+          [rehypeSanitize, SANITIZE_SCHEMA],
+          [rehypeHighlight, { detect: false, ignoreMissing: true }],
+        ]}
         components={{
           a: ExternalLink,
+          pre: CodeBlock,
         }}
       >
         {content}

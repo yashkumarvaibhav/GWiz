@@ -153,6 +153,16 @@ class GmailThreadSummary(BaseModel):
     participants: list[str] = []
 
 
+class GmailAttachment(BaseModel):
+    id: str
+    filename: str
+    mime_type: str = ""
+    size_bytes: int | None = None
+    # Inline parts (cid-referenced images) render in the body; the rest show
+    # as downloadable attachment chips.
+    inline: bool = False
+
+
 class GmailThreadMessage(BaseModel):
     id: str
     sender: str
@@ -164,6 +174,7 @@ class GmailThreadMessage(BaseModel):
     body: str = ""
     html_body: str | None = None
     label_ids: list[str] = []
+    attachments: list[GmailAttachment] = []
 
 
 class GmailThreadDetail(BaseModel):

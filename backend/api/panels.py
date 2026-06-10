@@ -4,10 +4,14 @@ import base64
 import html
 import json
 import re
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from typing import Any, Mapping
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from backend.chat_engine import gws_exec
 from backend.dependencies import CurrentUser, get_current_user
@@ -25,6 +29,7 @@ from backend.models.schemas import (
     GenericPanelConfigResponse,
     GenericPanelDetailResponse,
     GenericPanelListResponse,
+    GmailAttachment,
     GmailThreadDetail,
     GmailThreadListResponse,
     GmailThreadMessage,
@@ -171,12 +176,22 @@ def _fetch_attachment_data(user_id: str, message_id: str, attachment_id: str) ->
     return str(data) if data else None
 
 
+def _attachment_url(message_id: str, attachment_id: str, mime_type: str, filename: str = "") -> str:
+    suffix = f"?mime={quote(mime_type, safe='')}"
+    if filename:
+        suffix += f"&filename={quote(filename, safe='')}"
+    return f"/panels/gmail/messages/{quote(message_id, safe='')}/attachments/{quote(attachment_id, safe='')}{suffix}"
+
+
 def _collect_inline_attachments(
-    user_id: str,
     message_id: str,
     part: Mapping[str, Any],
     attachments: dict[str, str],
 ) -> None:
+    """Map content-id → same-origin URL (or data: URI when the bytes are
+    already in the payload). Never fetches attachment bytes here — the
+    browser loads them lazily through the attachment endpoint, which keeps
+    thread opens down to a single gws call."""
     current_mime = _clean_text(str(part.get("mimeType") or "")).lower()
     headers = _part_headers(part)
     body = part.get("body") or {}
@@ -184,15 +199,15 @@ def _collect_inline_attachments(
     attachment_id = body.get("attachmentId") if isinstance(body, Mapping) else None
     content_id = _clean_text(headers.get("content-id")).strip("<>")
 
-    if not data and attachment_id:
-        data = _fetch_attachment_data(user_id, message_id, str(attachment_id))
-
-    if content_id and isinstance(data, str) and current_mime.startswith("image/"):
-        attachments[content_id] = f"data:{current_mime};base64,{data}"
+    if content_id and current_mime.startswith("image/"):
+        if isinstance(data, str) and data:
+            attachments[content_id] = f"data:{current_mime};base64,{data}"
+        elif attachment_id:
+            attachments[content_id] = _attachment_url(message_id, str(attachment_id), current_mime)
 
     for child in part.get("parts") or []:
         if isinstance(child, Mapping):
-            _collect_inline_attachments(user_id, message_id, child, attachments)
+            _collect_inline_attachments(message_id, child, attachments)
 
 
 def _replace_cid_sources(html_body: str, attachments: Mapping[str, str]) -> str:
@@ -206,7 +221,7 @@ def _replace_cid_sources(html_body: str, attachments: Mapping[str, str]) -> str:
     return re.sub(r"cid:([^\"'>]+)", replace, html_body, flags=re.IGNORECASE)
 
 
-def _extract_message_html(user_id: str, message: Mapping[str, Any]) -> str | None:
+def _extract_message_html(message: Mapping[str, Any]) -> str | None:
     payload = message.get("payload") or {}
     if not isinstance(payload, Mapping):
         return None
@@ -216,8 +231,33 @@ def _extract_message_html(user_id: str, message: Mapping[str, Any]) -> str | Non
         return None
 
     attachments: dict[str, str] = {}
-    _collect_inline_attachments(user_id, str(message.get("id") or ""), payload, attachments)
+    _collect_inline_attachments(str(message.get("id") or ""), payload, attachments)
     return _replace_cid_sources(html_text, attachments)
+
+
+def _collect_attachment_meta(part: Mapping[str, Any], out: list[GmailAttachment]) -> None:
+    filename = _clean_text(str(part.get("filename") or ""))
+    body = part.get("body") or {}
+    attachment_id = body.get("attachmentId") if isinstance(body, Mapping) else None
+    size = body.get("size") if isinstance(body, Mapping) else None
+    headers = _part_headers(part)
+    content_id = _clean_text(headers.get("content-id"))
+    disposition = _clean_text(headers.get("content-disposition")).lower()
+
+    if filename and attachment_id:
+        out.append(
+            GmailAttachment(
+                id=str(attachment_id),
+                filename=filename,
+                mime_type=_clean_text(str(part.get("mimeType") or "")).lower(),
+                size_bytes=int(size) if isinstance(size, int) else None,
+                inline=bool(content_id) and not disposition.startswith("attachment"),
+            )
+        )
+
+    for child in part.get("parts") or []:
+        if isinstance(child, Mapping):
+            _collect_attachment_meta(child, out)
 
 
 def _run_panel_gws(user_id: str, argv: list[str]) -> dict[str, Any]:
@@ -259,6 +299,50 @@ def _run_panel_gws(user_id: str, argv: list[str]) -> dict[str, Any]:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Unable to load Workspace panel data.")
 
     return execution.result_json
+
+
+# ---------------------------------------------------------------------------
+# Small TTL cache for panel reads. Every gws call spawns a subprocess plus a
+# Google API round trip, so revisiting a mailbox or reopening a thread was
+# paying the full cost again. Panel data tolerates short staleness (cf.
+# PANEL_SNAPSHOT_MAX_AGE_SECONDS); the UI's Refresh button bypasses via
+# ?refresh=1. Attachment bytes are immutable, so they use a longer TTL.
+# ---------------------------------------------------------------------------
+
+_PANEL_CACHE_TTL_SECONDS = 45.0
+_PANEL_CACHE_MAX_ENTRIES = 256
+_panel_cache: dict[tuple[Any, ...], tuple[float, Any]] = {}
+_panel_cache_lock = threading.Lock()
+
+
+def _panel_cache_get(key: tuple[Any, ...], ttl: float = _PANEL_CACHE_TTL_SECONDS) -> Any | None:
+    now = time.monotonic()
+    with _panel_cache_lock:
+        entry = _panel_cache.get(key)
+        if entry is None:
+            return None
+        stored_at, value = entry
+        if now - stored_at > ttl:
+            _panel_cache.pop(key, None)
+            return None
+        return value
+
+
+def _panel_cache_put(key: tuple[Any, ...], value: Any) -> None:
+    now = time.monotonic()
+    with _panel_cache_lock:
+        if len(_panel_cache) >= _PANEL_CACHE_MAX_ENTRIES:
+            expired = [
+                cache_key
+                for cache_key, (stored_at, _) in _panel_cache.items()
+                if now - stored_at > _PANEL_CACHE_TTL_SECONDS
+            ]
+            for cache_key in expired:
+                _panel_cache.pop(cache_key, None)
+            while len(_panel_cache) >= _PANEL_CACHE_MAX_ENTRIES:
+                oldest_key = min(_panel_cache.items(), key=lambda item: item[1][0])[0]
+                _panel_cache.pop(oldest_key, None)
+        _panel_cache[key] = (now, value)
 
 
 def _default_calendar_range() -> tuple[str, str]:
@@ -442,6 +526,10 @@ def _thread_detail(user_id: str, thread: Mapping[str, Any]) -> GmailThreadDetail
         if sender not in participants:
             participants.append(sender)
         label_ids = message.get("labelIds") or []
+        attachments: list[GmailAttachment] = []
+        payload = message.get("payload")
+        if isinstance(payload, Mapping):
+            _collect_attachment_meta(payload, attachments)
         message_rows.append(
             GmailThreadMessage(
                 id=str(message.get("id") or ""),
@@ -452,8 +540,9 @@ def _thread_detail(user_id: str, thread: Mapping[str, Any]) -> GmailThreadDetail
                 date=_clean_text(headers.get("date")) or None,
                 snippet=_clean_text(str(message.get("snippet") or "")),
                 body=_extract_message_body(message),
-                html_body=_extract_message_html(user_id, message),
+                html_body=_extract_message_html(message),
                 label_ids=[str(label_id) for label_id in label_ids] if isinstance(label_ids, list) else [],
+                attachments=attachments,
             )
         )
 
@@ -969,8 +1058,15 @@ def list_gmail_threads(
     page_size: int = Query(default=50, ge=1, le=50),
     page_token: str | None = Query(default=None),
     query: str | None = Query(default=None),
+    refresh: bool = Query(default=False),
     current_user: CurrentUser = Depends(get_current_user),
 ) -> GmailThreadListResponse:
+    cache_key = ("gmail_list", current_user.id, label_id or "", page_token or "", query or "", page_size)
+    if not refresh:
+        cached = _panel_cache_get(cache_key)
+        if cached is not None:
+            return cached
+
     params: dict[str, Any] = {
         "userId": "me",
         "maxResults": page_size,
@@ -987,41 +1083,61 @@ def list_gmail_threads(
         ["gmail", "users", "threads", "list", "--params", json.dumps(params)],
     )
 
-    summaries: list[GmailThreadSummary] = []
-    for item in listing.get("threads", []):
-        if not isinstance(item, Mapping) or not item.get("id"):
-            continue
-        detail = _run_panel_gws(
-            current_user.id,
-            [
-                "gmail",
-                "users",
-                "threads",
-                "get",
-                "--params",
-                json.dumps(
-                    {
-                        "userId": "me",
-                        "id": str(item["id"]),
-                        "format": "metadata",
-                        "metadataHeaders": ["Subject", "From", "To", "Date"],
-                    }
-                ),
-            ],
-        )
-        summaries.append(_thread_summary(detail, fallback_snippet=str(item.get("snippet") or "")))
+    items = [item for item in listing.get("threads", []) if isinstance(item, Mapping) and item.get("id")]
 
-    return GmailThreadListResponse(
+    def fetch_summary(item: Mapping[str, Any]) -> GmailThreadSummary | None:
+        try:
+            detail = _run_panel_gws(
+                current_user.id,
+                [
+                    "gmail",
+                    "users",
+                    "threads",
+                    "get",
+                    "--params",
+                    json.dumps(
+                        {
+                            "userId": "me",
+                            "id": str(item["id"]),
+                            "format": "metadata",
+                            "metadataHeaders": ["Subject", "From", "To", "Date"],
+                        }
+                    ),
+                ],
+            )
+        except HTTPException:
+            # One unreadable thread shouldn't blank the whole page.
+            return None
+        return _thread_summary(detail, fallback_snippet=str(item.get("snippet") or ""))
+
+    summaries: list[GmailThreadSummary] = []
+    if items:
+        # The per-thread metadata reads are independent Google API calls;
+        # running them sequentially made a 50-thread page take dozens of
+        # round trips back to back.
+        with ThreadPoolExecutor(max_workers=min(10, len(items))) as pool:
+            summaries = [summary for summary in pool.map(fetch_summary, items) if summary is not None]
+
+    response = GmailThreadListResponse(
         threads=summaries,
         next_page_token=str(listing.get("nextPageToken")) if listing.get("nextPageToken") else None,
     )
+    _panel_cache_put(cache_key, response)
+    return response
 
 
 @router.get("/gmail/threads/{thread_id}", response_model=GmailThreadDetail)
 def get_gmail_thread(
     thread_id: str,
+    refresh: bool = Query(default=False),
     current_user: CurrentUser = Depends(get_current_user),
 ) -> GmailThreadDetail:
+    cache_key = ("gmail_thread", current_user.id, thread_id)
+    if not refresh:
+        cached = _panel_cache_get(cache_key)
+        if cached is not None:
+            return cached
+
     detail = _run_panel_gws(
         current_user.id,
         [
@@ -1033,7 +1149,61 @@ def get_gmail_thread(
             json.dumps({"userId": "me", "id": thread_id, "format": "full"}),
         ],
     )
-    return _thread_detail(current_user.id, detail)
+    response = _thread_detail(current_user.id, detail)
+    _panel_cache_put(cache_key, response)
+    return response
+
+
+# Attachment bytes never change for a given message, so cache them longer
+# and let the browser cache them too (inline images hit this endpoint).
+_ATTACHMENT_CACHE_TTL_SECONDS = 3600.0
+_ATTACHMENT_CACHE_MAX_BYTES = 512_000
+_ATTACHMENT_MIME_RE = re.compile(r"^[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+$")
+_ATTACHMENT_INLINE_MIMES = {"application/pdf"}
+
+
+def _decode_base64url_bytes(data: str) -> bytes | None:
+    padded = data + "=" * (-len(data) % 4)
+    try:
+        return base64.urlsafe_b64decode(padded)
+    except Exception:
+        return None
+
+
+@router.get("/gmail/messages/{message_id}/attachments/{attachment_id}")
+def get_gmail_attachment(
+    message_id: str,
+    attachment_id: str,
+    mime: str = Query(default="application/octet-stream"),
+    filename: str = Query(default=""),
+    current_user: CurrentUser = Depends(get_current_user),
+) -> Response:
+    cache_key = ("gmail_attachment", current_user.id, message_id, attachment_id)
+    raw = _panel_cache_get(cache_key, ttl=_ATTACHMENT_CACHE_TTL_SECONDS)
+    if raw is None:
+        data = _fetch_attachment_data(current_user.id, message_id, attachment_id)
+        raw = _decode_base64url_bytes(data) if data else None
+        if raw is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Attachment could not be loaded.")
+        if len(raw) <= _ATTACHMENT_CACHE_MAX_BYTES:
+            _panel_cache_put(cache_key, raw)
+
+    media_type = mime if _ATTACHMENT_MIME_RE.match(mime) else "application/octet-stream"
+    safe_name = re.sub(r"[^\w. ()+-]", "_", filename).strip()[:120] or "attachment"
+    # Only render trusted-to-be-passive types inline; anything else (e.g.
+    # text/html riding in an email) downloads instead of executing on our
+    # origin.
+    inline = media_type.startswith("image/") or media_type in _ATTACHMENT_INLINE_MIMES
+    disposition = "inline" if inline else "attachment"
+    return Response(
+        content=raw,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'{disposition}; filename="{safe_name}"',
+            "Cache-Control": "private, max-age=3600",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.get("/calendar/events", response_model=CalendarEventListResponse)

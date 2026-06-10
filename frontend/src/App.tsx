@@ -1231,6 +1231,7 @@ export default function App() {
   const chatActionsMenuRef = useRef<HTMLDivElement | null>(null);
   const chatActionsTriggerRef = useRef<HTMLButtonElement | null>(null);
   const transcriptBottomAnchorRef = useRef<HTMLDivElement | null>(null);
+  const threadOpenSeqRef = useRef(0);
   const stickToBottomRef = useRef(true);
   const pendingAssistantScrollIdRef = useRef<string | null>(null);
   const suppressNextBottomScrollRef = useRef(false);
@@ -2209,9 +2210,17 @@ export default function App() {
   };
 
   const openThread = async (threadId: string) => {
+    // Sequence token: pressing Back or opening another thread while this
+    // fetch is in flight supersedes it, so a stale response can't reopen
+    // the reader over the list (or clobber a newer thread).
+    const requestSeq = threadOpenSeqRef.current + 1;
+    threadOpenSeqRef.current = requestSeq;
     setThreadLoading(true);
     try {
       const detail = await fetchGmailThread(threadId);
+      if (threadOpenSeqRef.current !== requestSeq) {
+        return;
+      }
       setActiveThread(detail);
       setSelectedMessageId(null);
       setThreadMetaExpanded(false);
@@ -2219,9 +2228,14 @@ export default function App() {
       setExpandedMessageIds(lastMessage?.id ? [lastMessage.id] : []);
       setGmailError(null);
     } catch (requestError) {
+      if (threadOpenSeqRef.current !== requestSeq) {
+        return;
+      }
       setGmailError(requestError instanceof Error ? requestError.message : "Unable to open the selected Gmail thread.");
     } finally {
-      setThreadLoading(false);
+      if (threadOpenSeqRef.current === requestSeq) {
+        setThreadLoading(false);
+      }
     }
   };
 
@@ -2386,8 +2400,10 @@ export default function App() {
   };
 
   const closeGmailThread = () => {
+    threadOpenSeqRef.current += 1;
     setActiveThread(null);
     setSelectedMessageId(null);
+    setThreadLoading(false);
     setThreadMetaExpanded(false);
     setExpandedMessageIds([]);
   };

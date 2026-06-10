@@ -149,6 +149,7 @@ class GmailThreadSummary(BaseModel):
     date: str | None = None
     message_count: int
     unread: bool = False
+    starred: bool = False
     participants: list[str] = []
 
 

@@ -402,6 +402,7 @@ def _thread_summary(thread: Mapping[str, Any], fallback_snippet: str = "") -> Gm
 
     participants: list[str] = []
     unread = False
+    starred = False
     for message in messages:
         if not isinstance(message, Mapping):
             continue
@@ -412,6 +413,8 @@ def _thread_summary(thread: Mapping[str, Any], fallback_snippet: str = "") -> Gm
         label_ids = message.get("labelIds") or []
         if isinstance(label_ids, list) and "UNREAD" in label_ids:
             unread = True
+        if isinstance(label_ids, list) and "STARRED" in label_ids:
+            starred = True
 
     return GmailThreadSummary(
         id=str(thread.get("id") or ""),
@@ -421,6 +424,7 @@ def _thread_summary(thread: Mapping[str, Any], fallback_snippet: str = "") -> Gm
         date=date,
         message_count=len(messages),
         unread=unread,
+        starred=starred,
         participants=participants,
     )
 

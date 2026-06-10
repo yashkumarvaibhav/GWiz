@@ -371,6 +371,7 @@ export type GmailThreadSummary = {
   date?: string | null;
   message_count: number;
   unread: boolean;
+  starred?: boolean;
   participants: string[];
 };
 

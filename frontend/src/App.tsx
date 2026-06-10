@@ -1300,6 +1300,9 @@ export default function App() {
   const stickToBottomRef = useRef(true);
   const pendingAssistantScrollIdRef = useRef<string | null>(null);
   const suppressNextBottomScrollRef = useRef(false);
+  // Assistant messages that arrived during this view of the session get a
+  // one-shot reveal animation; history rendered on session load does not.
+  const revealMessageIdsRef = useRef(new Set<string>());
   const activeGenericPanelService = isGenericPanelService(activeService) ? activeService : null;
 
   // Chat-actions (···) menu: close on outside click / Escape, with listeners attached
@@ -2012,6 +2015,7 @@ export default function App() {
     stickToBottomRef.current = true;
     pendingAssistantScrollIdRef.current = null;
     suppressNextBottomScrollRef.current = false;
+    revealMessageIdsRef.current = new Set();
     const frame = requestAnimationFrame(() => {
       transcriptBottomAnchorRef.current?.scrollIntoView({ block: "end" });
     });
@@ -2143,6 +2147,9 @@ export default function App() {
         response.assistant_message,
         ...(response.additional_messages ?? []),
       ];
+      for (const newMessage of newMessages) {
+        revealMessageIdsRef.current.add(newMessage.id);
+      }
       return {
         session: response.session,
         messages: [...currentSession.messages, ...newMessages],
@@ -3037,6 +3044,7 @@ export default function App() {
       const response = await postSessionMessage(sessionId, trimmedText, buildViewContext());
       syncSessionSummary(response.session);
       pendingAssistantScrollIdRef.current = response.assistant_message.id;
+      revealMessageIdsRef.current.add(response.assistant_message.id);
       setActiveSession((currentSession) => {
         if (!currentSession || currentSession.session.id !== response.session.id) {
           return currentSession;
@@ -3106,6 +3114,7 @@ export default function App() {
           pending_confirmation: response.pending_confirmation ?? null,
         };
       });
+      revealMessageIdsRef.current.add(response.assistant_message.id);
     } catch (requestError) {
       const message = requestError instanceof Error
         ? requestError.message
@@ -3977,7 +3986,11 @@ export default function App() {
                                   : undefined;
                               return (
                                 <article
-                                  className={`message-card ${message.role === "user" ? "user" : "assistant"}`}
+                                  className={`message-card ${message.role === "user" ? "user" : "assistant"}${
+                                    message.role === "assistant" && revealMessageIdsRef.current.has(message.id)
+                                      ? " message-reveal"
+                                      : ""
+                                  }`}
                                   id={messageElementId(message.id)}
                                   key={message.id}
                                 >

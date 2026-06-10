@@ -4,6 +4,7 @@ import {
   ArrowUp,
   ChevronDown,
   Copy,
+  Gauge,
   MoreHorizontal,
   PanelLeft,
   PanelRightClose,
@@ -42,6 +43,7 @@ import { StructuredBlocksRenderer } from "./components/StructuredBlocksRenderer"
 import { DismissibleBanner } from "./components/DismissibleBanner";
 import { LandingPage } from "./components/landing/LandingPage";
 import { MarkdownMessage } from "./components/MarkdownMessage";
+import { NasaTlxModal } from "./components/NasaTlxModal";
 import { SettingsPanel } from "./components/SettingsPanel";
 import { ThinkingIndicator } from "./components/ThinkingIndicator";
 import { VoiceDictation } from "./components/VoiceDictation";
@@ -1101,6 +1103,8 @@ export default function App() {
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [healthError, setHealthError] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // NASA-TLX prompt: set to a task id to open the workload-rating modal.
+  const [tlxPrompt, setTlxPrompt] = useState<{ taskId: string } | null>(null);
   const [chatActionsMenuOpen, setChatActionsMenuOpen] = useState(false);
   const [rowMenuOpenId, setRowMenuOpenId] = useState<string | null>(null);
   const [rowRenameId, setRowRenameId] = useState<string | null>(null);
@@ -1968,6 +1972,13 @@ export default function App() {
         pending_confirmation: response.pending_confirmation ?? null,
       };
     });
+
+    // FEATURE_CHECKLIST.md "Auto-triggering NASA-TLX study modal on task
+    // completion": a resolved confirmation with no follow-up pending
+    // confirmation marks the end of a reviewed task.
+    if (!response.pending_confirmation) {
+      setTlxPrompt({ taskId: `confirmation:${response.confirmation.id}` });
+    }
   };
 
   const renameCurrentSession = async () => {
@@ -2954,6 +2965,24 @@ export default function App() {
         <main className="workspace-layout">
           <section className="workspace-frame">
             <SettingsPanel open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+            <NasaTlxModal
+              onClose={() => setTlxPrompt(null)}
+              open={Boolean(tlxPrompt)}
+              sessionId={activeSession?.session.id ?? ""}
+              taskId={tlxPrompt?.taskId ?? ""}
+              userId={user.email}
+            />
+            <button
+              className="tlx-dock-button"
+              onClick={() =>
+                setTlxPrompt({ taskId: activeSession ? `manual:${activeSession.session.id}` : "manual" })
+              }
+              title="Rate the workload of your last task (NASA-TLX)"
+              type="button"
+            >
+              <Gauge size={15} aria-hidden="true" />
+              Rate workload
+            </button>
 
             {demoMode ? (
               <div className="demo-mode-banner" role="alert">

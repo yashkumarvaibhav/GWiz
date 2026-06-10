@@ -375,6 +375,14 @@ export type GmailThreadSummary = {
   participants: string[];
 };
 
+export type GmailAttachment = {
+  id: string;
+  filename: string;
+  mime_type: string;
+  size_bytes?: number | null;
+  inline: boolean;
+};
+
 export type GmailThreadMessage = {
   id: string;
   sender: string;
@@ -386,6 +394,7 @@ export type GmailThreadMessage = {
   body: string;
   html_body?: string | null;
   label_ids: string[];
+  attachments?: GmailAttachment[];
 };
 
 export type GmailThreadDetail = {

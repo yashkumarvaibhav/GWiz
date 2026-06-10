@@ -11,6 +11,7 @@ import type {
   GenericPanelConfig,
   GenericPanelDetailResponse,
   GenericPanelListResponse,
+  GmailAttachment,
   GmailThreadDetail,
   GmailThreadListResponse,
   HealthResponse,
@@ -135,6 +136,7 @@ export async function fetchGmailThreads(
   pageToken?: string | null,
   labelId?: string | null,
   query?: string,
+  refresh = false,
 ): Promise<GmailThreadListResponse> {
   const searchParams = new URLSearchParams({
     page_size: String(pageSize),
@@ -152,11 +154,23 @@ export async function fetchGmailThreads(
     searchParams.set("query", query.trim());
   }
 
+  if (refresh) {
+    searchParams.set("refresh", "1");
+  }
+
   return requestJson<GmailThreadListResponse>(`/panels/gmail/threads?${searchParams.toString()}`);
 }
 
-export async function fetchGmailThread(threadId: string): Promise<GmailThreadDetail> {
-  return requestJson<GmailThreadDetail>(`/panels/gmail/threads/${threadId}`);
+export async function fetchGmailThread(threadId: string, refresh = false): Promise<GmailThreadDetail> {
+  return requestJson<GmailThreadDetail>(`/panels/gmail/threads/${threadId}${refresh ? "?refresh=1" : ""}`);
+}
+
+export function gmailAttachmentUrl(messageId: string, attachment: GmailAttachment): string {
+  const searchParams = new URLSearchParams({ mime: attachment.mime_type || "application/octet-stream" });
+  if (attachment.filename) {
+    searchParams.set("filename", attachment.filename);
+  }
+  return `/panels/gmail/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachment.id)}?${searchParams.toString()}`;
 }
 
 export async function fetchCalendarEvents(

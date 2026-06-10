@@ -12,10 +12,12 @@ import {
   FileText,
   Forward,
   Gauge,
+  Image,
   Inbox,
   Layers,
   MailOpen,
   MoreHorizontal,
+  Paperclip,
   PanelLeft,
   PanelRightClose,
   PanelRightOpen,
@@ -48,6 +50,7 @@ import {
   fetchGmailThread,
   fetchGmailThreads,
   fetchHealth,
+  gmailAttachmentUrl,
   fetchSession,
   fetchSessions,
   postSessionMessage,
@@ -73,6 +76,7 @@ import type {
   ConfirmationPreview,
   DriveFileDetail,
   DriveFileSummary,
+  GmailAttachment,
   GenericPanelColumn,
   GenericPanelCollection,
   GenericPanelConfig,
@@ -512,6 +516,12 @@ function sanitizeEmailUrl(value: string | null, kind: "src" | "href"): string | 
   }
 
   const normalized = trimmed.startsWith("//") ? `https:${trimmed}` : trimmed;
+
+  // Same-origin paths (inline image/attachment bytes served by our backend).
+  if (kind === "src" && normalized.startsWith("/") && !normalized.startsWith("//")) {
+    return normalized;
+  }
+
   const lowercase = normalized.toLowerCase();
   const allowedPrefixes = kind === "src"
     ? ["http://", "https://", "data:"]
@@ -520,10 +530,17 @@ function sanitizeEmailUrl(value: string | null, kind: "src" | "href"): string | 
   return allowedPrefixes.some((prefix) => lowercase.startsWith(prefix)) ? normalized : null;
 }
 
+// DOMPurify's default URI policy rejects data: URLs, which silently stripped
+// inline images before sanitizeEmailUrl ever saw them. Extend the default
+// regexp with data:; the per-attribute pass above still confines data: to
+// img/src usage.
+const EMAIL_URI_REGEXP = /^(?:(?:(?:f|ht)tps?|mailto|tel|data):|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i;
+
 function sanitizeEmailHtml(value: string): string {
   const sanitized = DOMPurify.sanitize(value, {
     USE_PROFILES: { html: true },
     FORBID_TAGS: ["script", "style", "link", "meta", "base", "form", "input", "button", "textarea", "select", "option"],
+    ALLOWED_URI_REGEXP: EMAIL_URI_REGEXP,
   });
 
   const parser = new DOMParser();
@@ -1232,6 +1249,12 @@ export default function App() {
   const chatActionsTriggerRef = useRef<HTMLButtonElement | null>(null);
   const transcriptBottomAnchorRef = useRef<HTMLDivElement | null>(null);
   const threadOpenSeqRef = useRef(0);
+  // Stale-while-revalidate plumbing for the Gmail panel: keep the visible
+  // rows while a same-mailbox fetch runs, force ?refresh=1 only from the
+  // Refresh button, and serve recently opened threads from memory.
+  const gmailListKeyRef = useRef("");
+  const gmailForceRefreshRef = useRef(false);
+  const gmailThreadCacheRef = useRef(new Map<string, { detail: GmailThreadDetail; fetchedAt: number }>());
   const stickToBottomRef = useRef(true);
   const pendingAssistantScrollIdRef = useRef<string | null>(null);
   const suppressNextBottomScrollRef = useRef(false);
@@ -1620,6 +1643,9 @@ export default function App() {
       setThreadLoading(false);
       setThreadMetaExpanded(false);
       setExpandedMessageIds([]);
+      gmailListKeyRef.current = "";
+      gmailForceRefreshRef.current = false;
+      gmailThreadCacheRef.current.clear();
       return () => {
         isDisposed = true;
       };
@@ -1631,9 +1657,19 @@ export default function App() {
       };
     }
 
+    // Keep the current rows visible while reloading the same mailbox (page
+    // turns, refresh) — only a different label/search means a different
+    // dataset that must not linger on screen.
+    const listKey = `${gmailLabelId}|${gmailSearchQuery}`;
+    if (gmailListKeyRef.current !== listKey) {
+      gmailListKeyRef.current = listKey;
+      setGmailThreads([]);
+      setGmailNextPageToken(null);
+    }
+    const forceRefresh = gmailForceRefreshRef.current;
+    gmailForceRefreshRef.current = false;
+
     setActiveThread(null);
-    setGmailThreads([]);
-    setGmailNextPageToken(null);
     setSelectedMessageId(null);
     setSelectedThreadIds([]);
     setThreadMetaExpanded(false);
@@ -1649,6 +1685,7 @@ export default function App() {
           gmailCurrentPageToken,
           gmailSearchQuery ? "" : gmailLabelId,
           gmailSearchQuery || undefined,
+          forceRefresh,
         );
 
         if (!isDisposed) {
@@ -2209,7 +2246,26 @@ export default function App() {
     }
   };
 
+  const showThreadDetail = (detail: GmailThreadDetail) => {
+    setActiveThread(detail);
+    setSelectedMessageId(null);
+    setThreadMetaExpanded(false);
+    const lastMessage = detail.messages[detail.messages.length - 1];
+    setExpandedMessageIds(lastMessage?.id ? [lastMessage.id] : []);
+    setGmailError(null);
+  };
+
   const openThread = async (threadId: string) => {
+    // Recently opened threads come straight from memory — no spinner, no
+    // network — matching Gmail's instant back-and-forth feel.
+    const cached = gmailThreadCacheRef.current.get(threadId);
+    if (cached && Date.now() - cached.fetchedAt < 60_000) {
+      threadOpenSeqRef.current += 1;
+      setThreadLoading(false);
+      showThreadDetail(cached.detail);
+      return;
+    }
+
     // Sequence token: pressing Back or opening another thread while this
     // fetch is in flight supersedes it, so a stale response can't reopen
     // the reader over the list (or clobber a newer thread).
@@ -2218,15 +2274,19 @@ export default function App() {
     setThreadLoading(true);
     try {
       const detail = await fetchGmailThread(threadId);
+      const cache = gmailThreadCacheRef.current;
+      cache.set(threadId, { detail, fetchedAt: Date.now() });
+      while (cache.size > 50) {
+        const oldestKey = cache.keys().next().value;
+        if (oldestKey === undefined) {
+          break;
+        }
+        cache.delete(oldestKey);
+      }
       if (threadOpenSeqRef.current !== requestSeq) {
         return;
       }
-      setActiveThread(detail);
-      setSelectedMessageId(null);
-      setThreadMetaExpanded(false);
-      const lastMessage = detail.messages[detail.messages.length - 1];
-      setExpandedMessageIds(lastMessage?.id ? [lastMessage.id] : []);
-      setGmailError(null);
+      showThreadDetail(detail);
     } catch (requestError) {
       if (threadOpenSeqRef.current !== requestSeq) {
         return;
@@ -2396,6 +2456,8 @@ export default function App() {
     if (gmailLoading || gmailLoadingMore) {
       return;
     }
+    gmailForceRefreshRef.current = true;
+    gmailThreadCacheRef.current.clear();
     setGmailRefreshNonce((nonce) => nonce + 1);
   };
 
@@ -4045,6 +4107,9 @@ export default function App() {
                                     {activeThread.messages.map((message) => {
                                       const senderParts = parseSenderParts(message.sender);
                                       const avatarColor = gmailAvatarColor(senderParts.email ?? senderParts.name);
+                                      const attachments = (message.attachments ?? []).filter(
+                                        (attachment: GmailAttachment) => !attachment.inline,
+                                      );
                                       if (!expandedMessageIds.includes(message.id)) {
                                         return (
                                           <button
@@ -4058,6 +4123,9 @@ export default function App() {
                                             </span>
                                             <span className="gm-collapsed-sender">{senderParts.name}</span>
                                             <span className="gm-collapsed-snippet">{message.snippet || "(no preview)"}</span>
+                                            {attachments.length > 0 ? (
+                                              <Paperclip aria-hidden="true" className="gm-collapsed-clip" size={13} />
+                                            ) : null}
                                             <span className="gm-collapsed-date">{formatGmailRowDate(message.date)}</span>
                                           </button>
                                         );
@@ -4106,6 +4174,35 @@ export default function App() {
                                               {message.body || message.snippet || "No readable body available."}
                                             </p>
                                           )}
+                                          {attachments.length > 0 ? (
+                                            <div className="gm-attachments">
+                                              <p className="gm-attachments-title">
+                                                {attachments.length} attachment{attachments.length === 1 ? "" : "s"}
+                                              </p>
+                                              <div className="gm-attachment-row">
+                                                {attachments.map((attachment: GmailAttachment) => (
+                                                  <a
+                                                    className="gm-attachment"
+                                                    href={gmailAttachmentUrl(message.id, attachment)}
+                                                    key={attachment.id}
+                                                    rel="noreferrer noopener"
+                                                    target="_blank"
+                                                    title={attachment.filename}
+                                                  >
+                                                    {attachment.mime_type.startsWith("image/") ? (
+                                                      <Image aria-hidden="true" size={16} />
+                                                    ) : (
+                                                      <FileText aria-hidden="true" size={16} />
+                                                    )}
+                                                    <span className="gm-attachment-name">{attachment.filename}</span>
+                                                    {attachment.size_bytes != null ? (
+                                                      <span className="gm-attachment-size">{formatDriveFileSize(attachment.size_bytes)}</span>
+                                                    ) : null}
+                                                  </a>
+                                                ))}
+                                              </div>
+                                            </div>
+                                          ) : null}
                                         </article>
                                       );
                                     })}
@@ -4144,7 +4241,11 @@ export default function App() {
                                   title="Refresh"
                                   type="button"
                                 >
-                                  <RotateCw aria-hidden="true" size={15} />
+                                  <RotateCw
+                                    aria-hidden="true"
+                                    className={gmailLoading || gmailLoadingMore ? "gm-spin" : undefined}
+                                    size={15}
+                                  />
                                 </button>
                                 {selectedThreadIds.length > 0 ? (
                                   <span className="gm-toolbar-note">{selectedThreadIds.length} selected · used as chat context</span>
@@ -4179,6 +4280,12 @@ export default function App() {
                                   </button>
                                 </div>
                               </div>
+
+                              {(gmailLoading || gmailLoadingMore) && gmailThreads.length > 0 ? (
+                                <div aria-hidden="true" className="gm-progress">
+                                  <div className="gm-progress-bar" />
+                                </div>
+                              ) : null}
 
                               {gmailLoading && !gmailThreads.length ? (
                                 <div className="loading-state">

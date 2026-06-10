@@ -528,19 +528,38 @@ function sanitizeEmailUrl(value: string | null, kind: "src" | "href"): string | 
   }
 
   const normalized = trimmed.startsWith("//") ? `https:${trimmed}` : trimmed;
+  const lowercase = normalized.toLowerCase();
 
-  // Same-origin attachment bytes served by our backend. Scoped to the exact
-  // path we generate — email HTML must not be able to point <img> at other
-  // authenticated endpoints on this origin.
-  if (kind === "src" && normalized.startsWith("/panels/gmail/messages/")) {
-    return normalized;
+  if (kind === "src") {
+    // Same-origin attachment bytes served by our backend. Validate against
+    // the browser's own URL normalization (which also folds ".." and "%2e"
+    // dot-segments), then anchor the resolved path to exactly the
+    // attachment endpoint shape — email HTML must not be able to point
+    // <img> at any other authenticated endpoint on this origin.
+    if (normalized.startsWith("/")) {
+      try {
+        const resolved = new URL(normalized, window.location.origin);
+        if (
+          resolved.origin === window.location.origin &&
+          /^\/panels\/gmail\/messages\/[^/]+\/attachments\/[^/]+$/.test(resolved.pathname)
+        ) {
+          return resolved.pathname + resolved.search;
+        }
+      } catch {
+        return null;
+      }
+      return null;
+    }
+
+    // data: URIs are confined to raster images — SVG can carry scripts.
+    if (lowercase.startsWith("data:")) {
+      return lowercase.startsWith("data:image/") && !lowercase.startsWith("data:image/svg") ? normalized : null;
+    }
+
+    return ["http://", "https://"].some((prefix) => lowercase.startsWith(prefix)) ? normalized : null;
   }
 
-  const lowercase = normalized.toLowerCase();
-  const allowedPrefixes = kind === "src"
-    ? ["http://", "https://", "data:"]
-    : ["http://", "https://", "mailto:", "tel:"];
-
+  const allowedPrefixes = ["http://", "https://", "mailto:", "tel:"];
   return allowedPrefixes.some((prefix) => lowercase.startsWith(prefix)) ? normalized : null;
 }
 

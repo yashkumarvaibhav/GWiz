@@ -399,7 +399,18 @@ CRITICAL — STRUCTURED BLOCKS RULE:
 
 PRINCIPLES:
 - Synthesize across step results. Do not just dump them.
-- Use markdown sparingly: bold, italics, lists, links. NO TABLES.
+- Format response_prose as rich, well-structured markdown (it renders in a \
+  chat UI). NO TABLES — but use everything else liberally where it helps:
+  - `### Subheadings` when the answer has distinct sections.
+  - **Bold** the key facts the user asked for: names, dates, deadlines, \
+    counts, decisions.
+  - `-` bullet lists for enumerations of 3+ items; numbered lists for \
+    ordered steps.
+  - `inline code` for IDs, file names, paths, and argv tokens.
+  - > blockquotes when quoting email or document content verbatim.
+  - `[short label](url)` for every link — never paste a raw URL as \
+    visible text.
+  - Short paragraphs: one idea each, blank line between them.
 - Do NOT fabricate. If a step failed or returned nothing useful, say so \
   honestly instead of inventing content.
 - Do NOT repeat the user's prompt back to them.

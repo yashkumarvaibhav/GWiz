@@ -3293,6 +3293,83 @@ h3 {
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
+/* Staged attachments riding the next message (agent hand-off, max 24 h). */
+.composer-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 4px 6px;
+}
+
+.composer-attachment-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-raised);
+  font-size: 0.75rem;
+  color: var(--text-body);
+}
+
+.composer-attachment-chip.uploading {
+  color: var(--text-muted);
+  padding-right: 10px;
+}
+
+.composer-attachment-name {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.composer-attachment-size {
+  color: var(--text-faint);
+}
+
+.composer-attachment-remove {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.composer-attachment-remove:hover {
+  background: var(--bg-hover);
+  color: var(--text-strong);
+}
+
+.composer-attach {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.composer-attach:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-strong);
+}
+
+.composer-attach:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .composer-disclaimer {
   margin: 4px 0 0;
   text-align: center;

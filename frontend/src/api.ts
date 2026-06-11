@@ -9,6 +9,7 @@ import type {
   DriveFileDetail,
   DriveFileListResponse,
   DriveFileSummary,
+  StagedUpload,
   EditConfirmationRequest,
   GenericPanelConfig,
   GenericPanelDetailResponse,
@@ -305,6 +306,25 @@ export async function setDriveFileTrashed(fileId: string, trashed: boolean): Pro
     `/panels/drive/files/${encodeURIComponent(fileId)}/${trashed ? "trash" : "restore"}`,
     { method: "POST" },
   );
+}
+
+export async function stageUpload(file: File): Promise<StagedUpload> {
+  const form = new FormData();
+  form.set("file", file);
+  return requestJson<StagedUpload>("/uploads", {
+    method: "POST",
+    body: form,
+  });
+}
+
+export async function deleteStagedUpload(uploadId: string): Promise<void> {
+  const response = await fetch(`/uploads/${encodeURIComponent(uploadId)}`, {
+    credentials: "include",
+    method: "DELETE",
+  });
+  if (!response.ok && response.status !== 404) {
+    throw new RequestError(`Could not remove the attachment (status ${response.status}).`, response.status);
+  }
 }
 
 export async function fetchGenericPanelConfig(service: string): Promise<GenericPanelConfig> {

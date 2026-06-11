@@ -250,9 +250,29 @@ export type SessionDetailResponse = {
   pending_confirmation?: ConfirmationRecord | null;
 };
 
+export type StagedUpload = {
+  id: string;
+  filename: string;
+  mime_type: string;
+  size_bytes: number;
+  sha256: string;
+  status: string;
+  created_at: string;
+  expires_at: string;
+};
+
 export type ViewContext = {
   active_service: string;
   selection: Array<Record<string, unknown>>;
+  // Agent-mediated attachments staged via POST /uploads; the backend
+  // announces them to the model as an [ATTACHMENTS] block and
+  // drive_upload_staged consumes them by upload_id.
+  attachments?: Array<{
+    upload_id: string;
+    filename: string;
+    mime_type: string;
+    size_bytes: number;
+  }>;
   // HALLUCINATION_MITIGATION_PLAN.md §5 B4 + post-PR-3 review fix:
   // optional panel snapshot the backend's _extract_fresh_panel_snapshot
   // consumes. Shape pinned to the backend contract — service identifier,

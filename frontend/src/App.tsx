@@ -68,10 +68,12 @@ import {
   fetchCalendarEvent,
   fetchCalendarEvents,
   createDriveFolder,
+  deleteStagedUpload,
   fetchDriveAbout,
   fetchDriveFile,
   fetchDriveFiles,
   setDriveFileTrashed,
+  stageUpload,
   uploadDriveFile,
   fetchGenericPanelConfig,
   fetchGenericPanelDetail,
@@ -109,6 +111,7 @@ import type {
   DriveFileDetail,
   DriveAbout,
   DriveFileSummary,
+  StagedUpload,
   GmailAttachment,
   GenericPanelColumn,
   GenericPanelCollection,
@@ -1389,6 +1392,9 @@ export default function App() {
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const workspaceColumnsRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  const composerFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [composerAttachments, setComposerAttachments] = useState<StagedUpload[]>([]);
+  const [composerUploadBusy, setComposerUploadBusy] = useState(false);
   const railSearchRef = useRef<HTMLInputElement | null>(null);
   const chatActionsMenuRef = useRef<HTMLDivElement | null>(null);
   const chatActionsTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -2984,7 +2990,7 @@ export default function App() {
     );
   };
 
-  const buildViewContext = (): ViewContext | null => {
+  const buildBaseViewContext = (): ViewContext | null => {
     if (activeService === "calendar" && activeCalendarEvent) {
       return {
         active_service: "calendar",
@@ -3093,6 +3099,51 @@ export default function App() {
     }
 
     return null;
+  };
+
+  const buildViewContext = (): ViewContext | null => {
+    const base = buildBaseViewContext();
+    if (!composerAttachments.length) {
+      return base;
+    }
+    return {
+      ...(base ?? { active_service: activeService, selection: [] }),
+      attachments: composerAttachments.map((item) => ({
+        upload_id: item.id,
+        filename: item.filename,
+        mime_type: item.mime_type,
+        size_bytes: item.size_bytes,
+      })),
+    };
+  };
+
+  const handleComposerFilesChange = async (event: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.target.files ?? []);
+    event.target.value = "";
+    if (!files.length) {
+      return;
+    }
+    setComposerUploadBusy(true);
+    try {
+      for (const file of files) {
+        const staged = await stageUpload(file);
+        setComposerAttachments((current) => [...current, staged]);
+      }
+      setChatError(null);
+    } catch (requestError) {
+      setChatError(requestError instanceof Error ? requestError.message : "Could not stage the attachment.");
+    } finally {
+      setComposerUploadBusy(false);
+    }
+  };
+
+  const removeComposerAttachment = async (uploadId: string) => {
+    setComposerAttachments((current) => current.filter((item) => item.id !== uploadId));
+    try {
+      await deleteStagedUpload(uploadId);
+    } catch {
+      // The staged row expires on its own within 24 h.
+    }
   };
 
   const contextLabel = activeService === "calendar"
@@ -3406,6 +3457,7 @@ export default function App() {
 
     try {
       const response = await postSessionMessage(sessionId, trimmedText, buildViewContext());
+      setComposerAttachments([]);
       syncSessionSummary(response.session);
       pendingAssistantScrollIdRef.current = response.assistant_message.id;
       revealMessageIdsRef.current.add(response.assistant_message.id);
@@ -3714,6 +3766,31 @@ export default function App() {
   // (bottom-pinned) states so it stays identical, claude.ai-style.
   const composerForm = !pendingConfirmation ? (
     <>
+      {composerAttachments.length > 0 || composerUploadBusy ? (
+        <div className="composer-attachments">
+          {composerAttachments.map((item) => (
+            <span className="composer-attachment-chip" key={item.id}>
+              <Paperclip aria-hidden="true" size={12} />
+              <span className="composer-attachment-name">{item.filename}</span>
+              <span className="composer-attachment-size">{formatDriveFileSize(item.size_bytes)}</span>
+              <button
+                aria-label={`Remove ${item.filename}`}
+                className="composer-attachment-remove"
+                onClick={() => void removeComposerAttachment(item.id)}
+                type="button"
+              >
+                <X aria-hidden="true" size={12} />
+              </button>
+            </span>
+          ))}
+          {composerUploadBusy ? (
+            <span className="composer-attachment-chip uploading">
+              <RotateCw aria-hidden="true" className="gm-spin" size={12} />
+              <span>Staging…</span>
+            </span>
+          ) : null}
+        </div>
+      ) : null}
       <form className="composer-form" onSubmit={handleSubmit}>
         <textarea
           className="composer-textarea"
@@ -3726,6 +3803,23 @@ export default function App() {
           value={draft}
         />
         <div className="composer-actions">
+          <button
+            aria-label="Attach files for the assistant"
+            className="composer-attach"
+            disabled={chatBusy || composerUploadBusy}
+            onClick={() => composerFileInputRef.current?.click()}
+            title="Attach files (staged for the assistant, max 24 h)"
+            type="button"
+          >
+            <Paperclip aria-hidden="true" size={16} />
+          </button>
+          <input
+            hidden
+            multiple
+            onChange={(event) => void handleComposerFilesChange(event)}
+            ref={composerFileInputRef}
+            type="file"
+          />
           <VoiceDictation
             disabled={chatBusy}
             onError={(message) => setChatError(message)}

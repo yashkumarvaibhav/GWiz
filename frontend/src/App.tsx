@@ -3529,8 +3529,9 @@ export default function App() {
     "--conversation-column-width": conversationsCollapsed ? "60px" : "260px",
     "--service-column-width": `${servicePaneWidth}px`,
   } as CSSProperties;
-  // Gmail and Drive render as single full-width shells (.service-grid.single-shell);
-  // the two-column split only applies to the other service panels.
+  // Gmail, Drive, and Classroom render as single full-width shells
+  // (.service-grid.single-shell); the two-column split only applies to the
+  // remaining generic service panels.
   const serviceGridStyle: CSSProperties = {
     "--gmail-list-column-width": "320px",
   } as CSSProperties;
@@ -4748,7 +4749,7 @@ export default function App() {
                 </div>
 
                 <div
-                  className={`service-grid ${activeService === "gmail" || activeService === "drive" ? "single-shell" : ""}`}
+                  className={`service-grid ${activeService === "gmail" || activeService === "drive" || activeService === "classroom" ? "single-shell" : ""}`}
                   style={serviceGridStyle}
                 >
                   {activeService === "gmail" ? (

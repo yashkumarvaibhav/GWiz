@@ -12,7 +12,8 @@ from email.message import EmailMessage
 from typing import Any, Mapping
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+import httpx
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
 
 from backend.chat_engine import _current_access_token, _is_auth_error, gws_exec
 from backend.dependencies import CurrentUser, get_current_user
@@ -25,6 +26,7 @@ from backend.models.schemas import (
     DriveFileDetail,
     DriveAboutResponse,
     DriveFileListResponse,
+    DriveFolderCreateRequest,
     DriveFileSummary,
     DriveOwner,
     GenericPanelCollection,
@@ -1555,11 +1557,168 @@ def get_drive_about(
     user = payload.get("user") if isinstance(payload.get("user"), Mapping) else {}
     return DriveAboutResponse(
         storage_used=_drive_size_bytes(quota.get("usage")),
+        storage_in_drive=_drive_size_bytes(quota.get("usageInDrive")),
         storage_limit=_drive_size_bytes(quota.get("limit")),
         user_email=_clean_text(str(user.get("emailAddress") or "")) or None,
         user_name=_clean_text(str(user.get("displayName") or "")) or None,
         user_photo=_clean_text(str(user.get("photoLink") or "")) or None,
     )
+
+
+_DRIVE_FILE_FIELDS = (
+    "id,name,mimeType,modifiedTime,size,iconLink,thumbnailLink,webViewLink,"
+    "parents,owners,starred,shared,trashed"
+)
+_DRIVE_UPLOAD_MAX_BYTES = 50 * 1024 * 1024
+
+
+def _drive_rest(
+    user_id: str,
+    method: str,
+    url: str,
+    *,
+    params: Mapping[str, Any] | None = None,
+    json_body: Mapping[str, Any] | None = None,
+    content: bytes | None = None,
+    content_type: str | None = None,
+) -> dict[str, Any]:
+    """Call the Drive REST API directly with the user's OAuth token.
+
+    Used for writes: the gws CLI's --params JSON cannot split body vs
+    query for update/upload calls, and uploads need a media body anyway.
+    """
+    token = _current_access_token(user_id)
+    headers = {"Authorization": f"Bearer {token}"}
+    if content_type:
+        headers["Content-Type"] = content_type
+    try:
+        response = httpx.request(
+            method,
+            url,
+            params=dict(params or {}),
+            json=json_body,
+            content=content,
+            headers=headers,
+            timeout=120,
+        )
+    except httpx.HTTPError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Drive request failed: {type(exc).__name__}",
+        ) from exc
+    if response.status_code in (401, 403):
+        raise HTTPException(
+            status_code=response.status_code,
+            detail="Google rejected the request. Try reconnecting your account.",
+        )
+    if response.status_code >= 400:
+        detail = "Drive rejected the request."
+        try:
+            payload = response.json()
+            detail = str(payload.get("error", {}).get("message") or detail)
+        except ValueError:
+            pass
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=detail)
+    return response.json() if response.content else {}
+
+
+@router.post("/drive/folders", response_model=DriveFileSummary)
+def create_drive_folder(
+    request: DriveFolderCreateRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> DriveFileSummary:
+    name = _clean_text(request.name) or "Untitled folder"
+    metadata: dict[str, Any] = {
+        "name": name,
+        "mimeType": "application/vnd.google-apps.folder",
+    }
+    if request.parent_id:
+        metadata["parents"] = [request.parent_id]
+    payload = _drive_rest(
+        current_user.id,
+        "POST",
+        "https://www.googleapis.com/drive/v3/files",
+        params={"supportsAllDrives": True, "fields": _DRIVE_FILE_FIELDS},
+        json_body=metadata,
+    )
+    return _drive_file_summary(payload)
+
+
+@router.post("/drive/files/{file_id}/trash", response_model=DriveFileSummary)
+def trash_drive_file(
+    file_id: str,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> DriveFileSummary:
+    payload = _drive_rest(
+        current_user.id,
+        "PATCH",
+        f"https://www.googleapis.com/drive/v3/files/{quote(file_id)}",
+        params={"supportsAllDrives": True, "fields": _DRIVE_FILE_FIELDS},
+        json_body={"trashed": True},
+    )
+    return _drive_file_summary(payload)
+
+
+@router.post("/drive/files/{file_id}/restore", response_model=DriveFileSummary)
+def restore_drive_file(
+    file_id: str,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> DriveFileSummary:
+    payload = _drive_rest(
+        current_user.id,
+        "PATCH",
+        f"https://www.googleapis.com/drive/v3/files/{quote(file_id)}",
+        params={"supportsAllDrives": True, "fields": _DRIVE_FILE_FIELDS},
+        json_body={"trashed": False},
+    )
+    return _drive_file_summary(payload)
+
+
+@router.post("/drive/upload", response_model=DriveFileSummary)
+async def upload_drive_file(
+    file: UploadFile = File(...),
+    parent_id: str | None = Form(default=None),
+    current_user: CurrentUser = Depends(get_current_user),
+) -> DriveFileSummary:
+    """Direct panel upload: the browser's bytes are forwarded to Drive in
+    this same request and are never persisted server-side (Starlette spools
+    the request body to a temp file that vanishes when the request ends).
+    """
+    data = await file.read(_DRIVE_UPLOAD_MAX_BYTES + 1)
+    if len(data) > _DRIVE_UPLOAD_MAX_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="Files larger than 50 MB are not supported yet.",
+        )
+    if not data:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="The uploaded file is empty.")
+
+    metadata: dict[str, Any] = {"name": file.filename or "Untitled"}
+    if parent_id:
+        metadata["parents"] = [parent_id]
+    mime = file.content_type or "application/octet-stream"
+
+    boundary = "gwiz-upload-3c1f9a"
+    body = b"".join(
+        [
+            f"--{boundary}\r\n".encode(),
+            b"Content-Type: application/json; charset=UTF-8\r\n\r\n",
+            json.dumps(metadata).encode("utf-8"),
+            f"\r\n--{boundary}\r\n".encode(),
+            f"Content-Type: {mime}\r\n\r\n".encode(),
+            data,
+            f"\r\n--{boundary}--\r\n".encode(),
+        ]
+    )
+    payload = _drive_rest(
+        current_user.id,
+        "POST",
+        "https://www.googleapis.com/upload/drive/v3/files",
+        params={"uploadType": "multipart", "supportsAllDrives": True, "fields": _DRIVE_FILE_FIELDS},
+        content=body,
+        content_type=f"multipart/related; boundary={boundary}",
+    )
+    return _drive_file_summary(payload)
 
 
 @router.get("/drive/files/{file_id}", response_model=DriveFileDetail)

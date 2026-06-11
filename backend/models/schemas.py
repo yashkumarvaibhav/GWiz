@@ -312,10 +312,16 @@ class DriveFileListResponse(BaseModel):
 
 class DriveAboutResponse(BaseModel):
     storage_used: int | None = None
+    storage_in_drive: int | None = None
     storage_limit: int | None = None
     user_email: str | None = None
     user_name: str | None = None
     user_photo: str | None = None
+
+
+class DriveFolderCreateRequest(BaseModel):
+    name: str
+    parent_id: str | None = None
 
 
 class GenericPanelColumn(BaseModel):

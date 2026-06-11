@@ -614,7 +614,22 @@ def _format_history_excerpt(history: list[dict], *, max_turns: int = 6, max_char
             break
         lines.append(line)
         total_chars += len(line)
-    return "\n".join(lines)
+    excerpt = "\n".join(lines)
+
+    # Staged attachments ride user messages' view_context; surface them so
+    # decompose/plan know a file hand-off is available. The sub-turn loop
+    # re-validates ids against the uploads store before announcing them.
+    from backend.chat_engine import _extract_turn_attachments
+
+    attachments = _extract_turn_attachments(history)
+    if attachments:
+        names = ", ".join(f"{item['filename']} ({item['mime_type']})" for item in attachments[:5])
+        note = (
+            f"[attachments] The user has staged file(s) for hand-off: {names}. "
+            "Execute steps can upload them to Drive with the drive_upload_staged tool."
+        )
+        excerpt = f"{excerpt}\n{note}" if excerpt else note
+    return excerpt
 
 
 # ---------------------------------------------------------------------------

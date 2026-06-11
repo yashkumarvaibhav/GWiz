@@ -34,7 +34,7 @@ from backend.persistence.db import (
 from backend.services.gws import ExecutionOutcome, execute_workspace_argv, resolve_gws_binary, run_gws
 from backend.services.gws_compose import execute_compose as _execute_compose, known_composer_keys
 from backend.services.google_oauth import refresh_google_access_token
-from backend.services.uploads_store import mark_consumed, read_staged_bytes
+from backend.services.uploads_store import get_staged_upload, mark_consumed, read_staged_bytes
 
 # Verb sets + risk classification moved to backend.core.confirmation_flow in
 # phase 4b; re-imported here to keep the previously-public symbol names.
@@ -884,6 +884,7 @@ def _build_system_instruction(
         "Rules:\n"
         "- You have access to gws_help, gws_schema, gws_exec, gws_compose, present_table, drive_upload_staged, and remember.\n"
         "- When the user turn carries an [ATTACHMENTS] block, those staged files can be uploaded to their Drive with drive_upload_staged. State the destination folder before uploading; when the user names a folder, resolve its id with a gws_exec drive files list query first, and omit parent_id only for My Drive root.\n"
+        "- If several folders match the named destination, ask the user which one in plain prose (one short line per candidate, e.g. name + created date) — NEVER use present_table for that disambiguation.\n"
         "- Read-only gws_exec calls run immediately. Mutating or destructive ones are held for user confirmation before execution.\n"
         "- User turns may include panel selection context. Treat references like this, these, selected thread, or selected message as referring to that context.\n"
         "- Never invent CLI flags, methods, or tool results.\n"
@@ -1233,41 +1234,41 @@ def _current_user_message_text(history: Sequence[Mapping[str, Any]]) -> str:
 
 
 def _extract_turn_attachments(conversation_history: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """Staged attachments riding on the LAST user message's view_context.
+    """Staged attachments from the conversation's user messages.
 
-    Same same-turn-scope rule as _extract_fresh_panel_snapshot: only the
-    current user turn's attachments are surfaced to the model.
+    Unlike the panel snapshot (strictly same-turn), attachments survive
+    follow-up turns: when the assistant asks "which folder?" the user's
+    reply carries no view_context, yet the pending file must stay
+    addressable. The injection site re-validates each id against the
+    uploads store, so consumed or expired entries drop out on their own.
     """
-    if not conversation_history:
-        return []
-    last = conversation_history[-1]
-    if str(last.get("role") or "") != "user":
-        return []
-    raw_vc = _row_value(last, "view_context_json")
-    if isinstance(raw_vc, str):
-        try:
-            view_context = json.loads(raw_vc)
-        except json.JSONDecodeError:
-            return []
-    elif isinstance(raw_vc, dict):
-        view_context = raw_vc
-    else:
-        return []
-    attachments = view_context.get("attachments")
-    if not isinstance(attachments, list):
-        return []
-    cleaned: list[dict[str, Any]] = []
-    for item in attachments:
-        if isinstance(item, Mapping) and item.get("upload_id"):
-            cleaned.append(
-                {
-                    "upload_id": str(item.get("upload_id")),
+    collected: dict[str, dict[str, Any]] = {}
+    for message in conversation_history:
+        if str(message.get("role") or "") != "user":
+            continue
+        raw_vc = _row_value(message, "view_context_json")
+        if isinstance(raw_vc, str):
+            try:
+                view_context = json.loads(raw_vc)
+            except json.JSONDecodeError:
+                continue
+        elif isinstance(raw_vc, dict):
+            view_context = raw_vc
+        else:
+            continue
+        attachments = view_context.get("attachments")
+        if not isinstance(attachments, list):
+            continue
+        for item in attachments:
+            if isinstance(item, Mapping) and item.get("upload_id"):
+                upload_id = str(item.get("upload_id"))
+                collected[upload_id] = {
+                    "upload_id": upload_id,
                     "filename": _clean_text(str(item.get("filename") or "attachment")),
                     "mime_type": _clean_text(str(item.get("mime_type") or "application/octet-stream")),
                     "size_bytes": item.get("size_bytes"),
                 }
-            )
-    return cleaned
+    return list(collected.values())
 
 
 def _drive_upload_staged_tool(user_id: str, raw_args: Mapping[str, Any]) -> ToolExecution:
@@ -1487,10 +1488,15 @@ def _handle_llm_turn(
             metadata={"service": snapshot.argv[0], "tool_call_id": snapshot.id},
         )
 
-    # Agent-mediated attachments: staged files riding on the current user
-    # turn are announced to the model so drive_upload_staged can hand them
-    # to Drive. Same same-turn-scope rule as the panel snapshot above.
-    turn_attachments = _extract_turn_attachments(conversation_history)
+    # Agent-mediated attachments: staged files from this conversation are
+    # announced so drive_upload_staged can hand them to Drive. Only ids the
+    # store still holds as 'staged' survive — consumed and expired uploads
+    # disappear from the announcement automatically.
+    turn_attachments = [
+        item
+        for item in _extract_turn_attachments(conversation_history)
+        if get_staged_upload(user_id, item["upload_id"]) is not None
+    ]
     if turn_attachments:
         attachment_lines = "\n".join(
             f"- {item['filename']} ({item['mime_type']}, {item.get('size_bytes') or '?'} bytes) "

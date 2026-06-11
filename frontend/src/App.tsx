@@ -10,7 +10,10 @@ import {
   ChevronRight,
   Copy,
   ExternalLink,
+  File,
   FileText,
+  Film,
+  Folder,
   Forward,
   Gauge,
   Image,
@@ -19,20 +22,24 @@ import {
   Mail,
   MailOpen,
   MoreHorizontal,
+  Music,
   Paperclip,
   PanelLeft,
   PanelRightClose,
   PanelRightOpen,
   Pencil,
   Plus,
+  Presentation,
   Reply,
   RotateCw,
   Search,
   Send,
   Sparkles,
   Star,
+  Table2,
   Tag,
   Trash2,
+  Users,
   X,
 } from "lucide-react";
 
@@ -831,6 +838,28 @@ function driveMimeLabel(mimeType: string, isFolder: boolean): string {
 
   const suffix = mimeType.split("/").pop();
   return suffix ? suffix.replace(/[-+.]/g, " ") : mimeType || "File";
+}
+
+function DriveFileTypeIcon({ isFolder, mimeType }: { isFolder: boolean; mimeType: string }) {
+  if (isFolder) {
+    return <Folder aria-hidden="true" className="dr-file-icon dr-icon-folder" size={18} />;
+  }
+
+  let Icon = File;
+  if (mimeType === "application/vnd.google-apps.document" || mimeType === "application/pdf") {
+    Icon = FileText;
+  } else if (mimeType === "application/vnd.google-apps.spreadsheet") {
+    Icon = Table2;
+  } else if (mimeType === "application/vnd.google-apps.presentation") {
+    Icon = Presentation;
+  } else if (mimeType.startsWith("image/")) {
+    Icon = Image;
+  } else if (mimeType.startsWith("video/")) {
+    Icon = Film;
+  } else if (mimeType.startsWith("audio/")) {
+    Icon = Music;
+  }
+  return <Icon aria-hidden="true" className="dr-file-icon dr-icon-file" size={18} />;
 }
 
 function buildCalendarEventSelectionItem(event: CalendarEventDetail): Record<string, unknown> {
@@ -4865,45 +4894,54 @@ export default function App() {
                     </>
                   ) : activeService === "drive" ? (
                     <>
-                      <section className="service-subpanel drive-panel">
-                        <div className="drive-panel-header">
-                          <div>
-                            <p className="eyebrow">Drive browser</p>
-                            <div className="calendar-panel-controls">
-                              <h3>{currentDriveFolderName}</h3>
-                              <span className="gmail-page-chip">{driveQuery ? "Filtered" : "My Drive"}</span>
-                            </div>
-                          </div>
-                          <span className="status-chip">
-                            {selectedDriveFileIds.length > 0
-                              ? `${selectedDriveFileIds.length} selected`
-                              : activeDriveFile
-                                ? activeDriveFile.is_folder
-                                  ? "Folder focus"
-                                  : "1 open"
-                                : currentDriveFolderName}
-                          </span>
-                        </div>
-
-                        <div className="drive-toolbar-row">
-                          <div className="drive-breadcrumbs" aria-label="Drive breadcrumb trail">
-                            {driveFolderTrail.map((folder, index) => (
+                      <section className="service-subpanel dr-shell">
+                        <div className="dr-topbar">
+                          <div className="gm-search" role="search">
+                            <Search aria-hidden="true" className="gm-search-icon" size={16} />
+                            <input
+                              aria-label="Search in Drive"
+                              className="gm-search-input"
+                              onChange={(event) => setDriveQuery(event.target.value)}
+                              placeholder="Search in Drive"
+                              type="text"
+                              value={driveQuery}
+                            />
+                            {driveQuery ? (
                               <button
-                                className={`drive-breadcrumb-button ${index === driveFolderTrail.length - 1 ? "active" : ""}`}
-                                key={`${folder.id ?? "root"}-${index}`}
-                                onClick={() => jumpToDriveFolder(index)}
+                                aria-label="Clear search"
+                                className="gm-search-clear"
+                                onClick={() => setDriveQuery("")}
+                                title="Clear search"
                                 type="button"
                               >
-                                {folder.name}
+                                <X aria-hidden="true" size={15} />
                               </button>
-                            ))}
+                            ) : null}
                           </div>
-                          <input
-                            className="drive-search-input"
-                            onChange={(event) => setDriveQuery(event.target.value)}
-                            placeholder={`Search inside ${currentDriveFolderName}`}
-                            value={driveQuery}
-                          />
+                        </div>
+
+                        <div className="dr-header">
+                          <nav aria-label="Drive folders" className="dr-breadcrumbs">
+                            {driveFolderTrail.map((folder, index) => {
+                              const isLastCrumb = index === driveFolderTrail.length - 1;
+                              return (
+                                <span className="dr-crumb-group" key={`${folder.id ?? "root"}-${index}`}>
+                                  <button
+                                    className={`dr-crumb ${isLastCrumb ? "active" : ""}`}
+                                    onClick={() => jumpToDriveFolder(index)}
+                                    type="button"
+                                  >
+                                    {folder.name}
+                                  </button>
+                                  {!isLastCrumb ? <ChevronRight aria-hidden="true" className="dr-crumb-sep" size={15} /> : null}
+                                </span>
+                              );
+                            })}
+                            {driveQuery ? <span className="dr-results-note">Results for “{driveQuery}”</span> : null}
+                          </nav>
+                          {selectedDriveFileIds.length > 0 ? (
+                            <span className="dr-selection-note">{selectedDriveFileIds.length} selected</span>
+                          ) : null}
                         </div>
 
                         {driveLoading && !driveFiles.length ? (
@@ -4918,33 +4956,43 @@ export default function App() {
                             <p className="panel-copy">Try a different Drive folder or clear the current search.</p>
                           </div>
                         ) : (
-                          <div className="drive-file-list conversation-rail">
-                            {driveFiles.map((file) => (
-                              <div
-                                className={`drive-file-row ${activeDriveFile?.id === file.id ? "active" : ""} ${selectedDriveFileIds.includes(file.id) ? "selected" : ""}`}
-                                key={file.id}
-                              >
-                                <input
-                                  checked={selectedDriveFileIds.includes(file.id)}
-                                  className="thread-checkbox"
-                                  onChange={() => toggleDriveSelection(file.id)}
-                                  type="checkbox"
-                                />
-                                <button className="drive-file-button" onClick={() => void openDriveFile(file)} type="button">
-                                  <div className="drive-file-topline">
-                                    <strong>{file.name}</strong>
-                                    <span className="scope-pill drive-file-kind">{driveMimeLabel(file.mime_type, file.is_folder)}</span>
-                                  </div>
-                                  <div className="drive-file-meta">
-                                    <span>{formatDriveTimestamp(file.modified_time)}</span>
-                                    {file.size_bytes ? <span>{formatDriveFileSize(file.size_bytes)}</span> : null}
-                                  </div>
-                                  <p className="drive-file-owner">
-                                    {file.owner_name ?? file.owner_email ?? (file.is_folder ? "Open folder" : "Shared with you")}
-                                  </p>
-                                </button>
-                              </div>
-                            ))}
+                          <div className="dr-table">
+                            <div aria-hidden="true" className="dr-table-head">
+                              <span className="dr-col-check" />
+                              <span className="dr-col-name">Name</span>
+                              <span className="dr-col-owner">Owner</span>
+                              <span className="dr-col-modified">Last modified</span>
+                              <span className="dr-col-size">File size</span>
+                            </div>
+                            <div className="dr-table-body">
+                              {driveFiles.map((file) => (
+                                <div
+                                  className={`dr-row ${activeDriveFile?.id === file.id ? "active" : ""} ${selectedDriveFileIds.includes(file.id) ? "selected" : ""}`}
+                                  key={file.id}
+                                >
+                                  <input
+                                    aria-label={`Select ${file.name}`}
+                                    checked={selectedDriveFileIds.includes(file.id)}
+                                    className="gm-check dr-col-check"
+                                    onChange={() => toggleDriveSelection(file.id)}
+                                    type="checkbox"
+                                  />
+                                  <button className="dr-row-main" onClick={() => void openDriveFile(file)} title={file.name} type="button">
+                                    <span className="dr-col-name">
+                                      <DriveFileTypeIcon isFolder={file.is_folder} mimeType={file.mime_type} />
+                                      <span className="dr-file-name">{file.name}</span>
+                                      {file.shared ? <Users aria-hidden="true" className="dr-name-badge" size={13} /> : null}
+                                      {file.starred ? <Star aria-hidden="true" className="dr-name-badge" size={13} /> : null}
+                                    </span>
+                                    <span className="dr-col-owner">{file.owner_name ?? file.owner_email ?? "me"}</span>
+                                    <span className="dr-col-modified">{formatDriveTimestamp(file.modified_time)}</span>
+                                    <span className="dr-col-size">
+                                      {file.is_folder ? "—" : file.size_bytes ? formatDriveFileSize(file.size_bytes) : "—"}
+                                    </span>
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
                           </div>
                         )}
                       </section>

@@ -4758,7 +4758,7 @@ a.gm-external-link {
   height: auto;
 }
 
-/* Drive panel (native file-table look) -------------------------------------- */
+/* Drive panel (native look: rail + collections + table/grid + details) ------ */
 
 .dr-shell {
   display: flex;
@@ -4774,12 +4774,163 @@ a.gm-external-link {
   background: var(--bg-raised);
 }
 
+/* Tinted frame with white rounded content cards, like Drive's M3 layout. */
+.dr-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  background: var(--bg-sidebar);
+  padding: 0 10px 0 0;
+}
+
+/* Rail ----------------------------------------------------------------- */
+
+.dr-rail {
+  width: 168px;
+  flex-shrink: 0;
+  padding: 12px 8px 12px 6px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dr-new-wrap {
+  position: relative;
+  margin: 0 0 12px 2px;
+}
+
+.dr-new {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 20px 11px 14px;
+  border: 0;
+  border-radius: 16px;
+  background: var(--bg-raised);
+  color: var(--text-strong);
+  font: inherit;
+  font-weight: 600;
+  font-size: 0.85rem;
+  cursor: pointer;
+  box-shadow: 0 1px 3px rgba(51, 51, 51, 0.24);
+  transition: box-shadow 140ms ease, background 140ms ease;
+}
+
+.dr-new:hover {
+  background: var(--accent-soft);
+  box-shadow: 0 2px 6px rgba(51, 51, 51, 0.3);
+}
+
+.dr-rail-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 7px 12px;
+  border: 0;
+  border-radius: 0 999px 999px 0;
+  background: transparent;
+  color: var(--text-body);
+  font: inherit;
+  font-size: 0.83rem;
+  cursor: pointer;
+  text-align: left;
+}
+
+.dr-rail-item:hover {
+  background: var(--bg-hover);
+}
+
+.dr-rail-item.active {
+  background: var(--accent-soft);
+  color: var(--text-strong);
+  font-weight: 600;
+}
+
+/* Popover menus ---------------------------------------------------------- */
+
+.dr-menu-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+  border: 0;
+  background: transparent;
+  cursor: default;
+}
+
+.dr-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 60;
+  min-width: 190px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-raised);
+  box-shadow: var(--shadow);
+}
+
+.dr-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-body);
+  font: inherit;
+  font-size: 0.83rem;
+  cursor: pointer;
+  text-align: left;
+  text-decoration: none;
+}
+
+.dr-menu-item:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-strong);
+}
+
+.dr-menu-item.active {
+  background: var(--accent-soft);
+  color: var(--text-strong);
+}
+
+.dr-menu-item:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.dr-menu-note {
+  margin: 4px 4px 2px;
+  padding: 0 8px;
+  font-size: 0.7rem;
+  color: var(--text-faint);
+}
+
+/* Main card -------------------------------------------------------------- */
+
+.dr-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  margin: 6px 0 10px;
+  border-radius: 16px;
+  background: var(--bg-raised);
+  overflow: hidden;
+}
+
 .dr-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 10px 16px 6px;
+  padding: 10px 12px 4px 16px;
 }
 
 .dr-breadcrumbs {
@@ -4827,20 +4978,137 @@ a.gm-external-link {
   flex-shrink: 0;
 }
 
+.dr-collection-title {
+  margin: 0;
+  padding: 4px 8px;
+  font-size: 1.04rem;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.dr-header-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.dr-view-toggle {
+  display: flex;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.dr-view-button {
+  display: grid;
+  place-items: center;
+  padding: 6px 13px;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.dr-view-button.active {
+  background: var(--accent-soft);
+  color: var(--text-strong);
+}
+
+.dr-icon-button {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.dr-icon-button:hover {
+  background: var(--bg-hover);
+  color: var(--text-strong);
+}
+
+.dr-icon-button.active {
+  background: var(--accent-soft);
+  color: var(--text-strong);
+}
+
+/* Chips / selection bar --------------------------------------------------- */
+
+.dr-chips {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 16px 8px;
+}
+
+.dr-chip-wrap {
+  position: relative;
+}
+
+.dr-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-body);
+  font: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.dr-chip:hover {
+  background: var(--bg-hover);
+}
+
+.dr-chip.active {
+  background: var(--accent-soft);
+  border-color: var(--border-strong);
+  color: var(--text-strong);
+}
+
 .dr-results-note {
-  margin-left: 8px;
   font-size: 0.8rem;
   color: var(--text-muted);
 }
 
-.dr-selection-note {
-  flex-shrink: 0;
-  font-size: 0.8rem;
-  color: var(--text-strong);
-  background: var(--accent-soft);
+.dr-selection-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 16px 8px;
+  padding: 4px 12px 4px 4px;
   border-radius: 999px;
-  padding: 4px 12px;
+  background: var(--accent-soft);
+  font-size: 0.82rem;
+  color: var(--text-strong);
 }
+
+.dr-selection-count {
+  font-weight: 600;
+}
+
+.dr-selection-hint {
+  color: var(--text-muted);
+}
+
+.dr-trash-note {
+  margin: 0 16px 8px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--bg-sidebar);
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+/* List view --------------------------------------------------------------- */
 
 .dr-table {
   flex: 1;
@@ -4852,19 +5120,46 @@ a.gm-external-link {
 .dr-table-head,
 .dr-row {
   display: grid;
-  grid-template-columns: 34px minmax(0, 1fr) 150px 132px 84px;
+  grid-template-columns: 34px minmax(0, 1fr) 150px 132px 84px 40px;
   align-items: center;
   column-gap: 8px;
-  padding: 0 16px 0 10px;
+  padding: 0 10px 0 8px;
 }
 
 .dr-table-head {
   padding-top: 2px;
-  padding-bottom: 8px;
+  padding-bottom: 6px;
   border-bottom: 1px solid var(--border);
   font-size: 0.78rem;
   font-weight: 600;
   color: var(--text-muted);
+}
+
+.dr-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  background: transparent;
+  padding: 4px 0;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  cursor: pointer;
+  text-align: left;
+}
+
+.dr-sort:hover {
+  color: var(--text-strong);
+}
+
+.dr-sort-arrow {
+  transition: transform 140ms ease;
+}
+
+.dr-sort-arrow.desc {
+  transform: rotate(180deg);
 }
 
 .dr-table-body {
@@ -4874,6 +5169,7 @@ a.gm-external-link {
 }
 
 .dr-row {
+  position: relative;
   border-bottom: 1px solid rgba(51, 51, 51, 0.06);
   transition: background 120ms ease;
 }
@@ -4886,6 +5182,24 @@ a.gm-external-link {
 .dr-row.active,
 .dr-row.selected {
   background: var(--accent-soft);
+}
+
+.dr-col-check {
+  display: grid;
+  place-items: center;
+}
+
+/* Hover-revealed selection, like Drive. */
+.dr-row-check {
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.dr-row:hover .dr-row-check,
+.dr-row:focus-within .dr-row-check,
+.dr-row.selected .dr-row-check,
+.dr-row-check:checked {
+  opacity: 1;
 }
 
 /* The row button dissolves into the grid so each cell lines up with the
@@ -4908,7 +5222,7 @@ a.gm-external-link {
   align-items: center;
   gap: 10px;
   min-width: 0;
-  padding: 9px 0;
+  padding: 8px 0;
   font-size: 0.875rem;
   color: var(--text-strong);
 }
@@ -4937,6 +5251,31 @@ a.gm-external-link {
   color: var(--accent);
 }
 
+.dr-col-owner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.dr-owner-avatar {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  color: #ffffff;
+  font-size: 0.65rem;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.dr-owner-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .dr-col-owner,
 .dr-col-modified,
 .dr-col-size {
@@ -4947,12 +5286,310 @@ a.gm-external-link {
   text-overflow: ellipsis;
 }
 
-/* The pane is user-resizable: drop columns by panel width, widest first,
-   mirroring how Drive's own list collapses on narrow windows. */
+.dr-col-actions {
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+
+.dr-row-action {
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.dr-row:hover .dr-row-action,
+.dr-row:focus-within .dr-row-action {
+  opacity: 1;
+}
+
+.dr-row-menu {
+  top: 32px;
+  left: auto;
+  right: 4px;
+}
+
+/* Grid view --------------------------------------------------------------- */
+
+.dr-grid {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 16px 16px;
+}
+
+.dr-grid-label {
+  margin: 10px 0 8px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.dr-grid-folders {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 10px;
+}
+
+.dr-folder-chip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-raised);
+  color: var(--text-strong);
+  font: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+  text-align: left;
+}
+
+.dr-folder-chip:hover {
+  background: var(--bg-hover);
+}
+
+.dr-folder-chip.active {
+  background: var(--accent-soft);
+  border-color: var(--border-strong);
+}
+
+.dr-grid-files {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 12px;
+}
+
+.dr-card {
+  position: relative;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-raised);
+  overflow: hidden;
+}
+
+.dr-card:hover {
+  background: var(--bg-hover);
+}
+
+.dr-card.active,
+.dr-card.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.dr-card-check {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 2;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.dr-card:hover .dr-card-check,
+.dr-card.selected .dr-card-check,
+.dr-card-check:checked {
+  opacity: 1;
+}
+
+.dr-card-main {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.dr-card-thumb {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 110px;
+  background: var(--bg-sidebar);
+  overflow: hidden;
+}
+
+.dr-card-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.dr-card-thumb .dr-file-icon {
+  width: 36px;
+  height: 36px;
+}
+
+.dr-card-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 9px 10px;
+  border-top: 1px solid var(--border);
+  font-size: 0.82rem;
+  color: var(--text-strong);
+}
+
+.dr-card-footer .dr-file-icon {
+  width: 15px;
+  height: 15px;
+}
+
+/* Details panel ------------------------------------------------------------ */
+
+.dr-details {
+  width: 264px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  margin: 6px 0 10px 10px;
+  border-radius: 16px;
+  background: var(--bg-raised);
+  overflow: hidden;
+}
+
+.dr-details-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 10px 10px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.dr-details-name {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--text-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dr-details-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 16px 16px;
+}
+
+.dr-details-preview {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-sidebar);
+}
+
+.dr-details-thumb {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.dr-details-sub {
+  margin: 14px 0 6px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.dr-details-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+}
+
+.dr-details-meta div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dr-details-meta dt {
+  font-size: 0.72rem;
+  color: var(--text-faint);
+}
+
+.dr-details-meta dd {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--text-body);
+  overflow-wrap: anywhere;
+}
+
+.dr-details-description {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--text-body);
+}
+
+.dr-details-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.dr-details-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex: 1;
+  padding: 40px 16px;
+  color: var(--text-muted);
+  font-size: 0.82rem;
+  text-align: center;
+}
+
+.dr-details-empty svg {
+  color: var(--text-faint);
+}
+
+/* The pane is user-resizable: shed chrome by panel width, widest first. */
+@container (max-width: 900px) {
+  .dr-details {
+    display: none;
+  }
+}
+
+@container (max-width: 780px) {
+  .dr-rail {
+    width: auto;
+  }
+
+  .dr-rail-item span,
+  .dr-new span {
+    display: none;
+  }
+
+  .dr-rail-item {
+    border-radius: 999px;
+    padding: 8px;
+  }
+
+  .dr-new {
+    padding: 11px 13px;
+  }
+}
+
 @container (max-width: 720px) {
   .dr-table-head,
   .dr-row {
-    grid-template-columns: 34px minmax(0, 1fr) 132px 84px;
+    grid-template-columns: 34px minmax(0, 1fr) 132px 84px 40px;
   }
 
   .dr-col-owner {
@@ -4963,7 +5600,7 @@ a.gm-external-link {
 @container (max-width: 560px) {
   .dr-table-head,
   .dr-row {
-    grid-template-columns: 34px minmax(0, 1fr) 132px;
+    grid-template-columns: 34px minmax(0, 1fr) 132px 40px;
   }
 
   .dr-col-size {
@@ -4974,13 +5611,14 @@ a.gm-external-link {
 @container (max-width: 460px) {
   .dr-table-head,
   .dr-row {
-    grid-template-columns: 34px minmax(0, 1fr);
+    grid-template-columns: 34px minmax(0, 1fr) 40px;
   }
 
   .dr-col-modified {
     display: none;
   }
 }
+
 
 /* Gmail compose card (docked bottom-right, like Gmail's) -------------------- */
 

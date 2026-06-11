@@ -5,9 +5,11 @@ import {
   ArrowLeft,
   ArrowUp,
   Ban,
+  BookOpen,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ClipboardList,
   Clock,
   Cloud,
   Copy,
@@ -236,7 +238,10 @@ function isNearScrollBottom(element: Element): boolean {
 
 
 function isGenericPanelService(service: WorkspaceService): service is GenericPanelService {
-  return service === "docs" || service === "sheets" || service === "slides" || service === "people" || service === "classroom" || service === "chat" || service === "tasks";
+  // Classroom has its own native shell now (cl-*); it stays in the
+  // GenericPanelService TYPE so the selection/snapshot builders keep
+  // accepting it, but it no longer routes through the generic panel.
+  return service === "docs" || service === "sheets" || service === "slides" || service === "people" || service === "chat" || service === "tasks";
 }
 
 
@@ -275,6 +280,14 @@ type ClassroomStreamPost = {
   creation_time?: string | null;
   update_time?: string | null;
   alternate_link?: string | null;
+  creator_user_id?: string | null;
+};
+
+type ClassroomPerson = {
+  user_id?: string | null;
+  name?: string | null;
+  email?: string | null;
+  photo_url?: string | null;
 };
 
 type ClassroomMaterial = {
@@ -312,6 +325,16 @@ type ClassroomGradeSummary = {
   earned?: number | null;
   max?: number | null;
 };
+
+const CLASSROOM_BANNER_COLORS = ["#3fada8", "#359a95", "#2f7e7a", "#52958f", "#4d4d4d", "#5f7a78"];
+
+function classroomBannerColor(value: string): string {
+  let hash = 0;
+  for (let index = 0; index < value.length; index += 1) {
+    hash = (hash * 31 + value.charCodeAt(index)) | 0;
+  }
+  return CLASSROOM_BANNER_COLORS[Math.abs(hash) % CLASSROOM_BANNER_COLORS.length];
+}
 
 function formatClassroomTimestamp(value: string | null | undefined): string {
   if (!value) return "—";
@@ -1322,6 +1345,14 @@ export default function App() {
   const [driveNewFolderOpen, setDriveNewFolderOpen] = useState(false);
   const [driveNewFolderName, setDriveNewFolderName] = useState("Untitled folder");
   const driveFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [clCourses, setClCourses] = useState<GenericPanelRow[]>([]);
+  const [clCoursesLoading, setClCoursesLoading] = useState(false);
+  const [clActiveCourse, setClActiveCourse] = useState<GenericPanelRow | null>(null);
+  const [clDetailLoading, setClDetailLoading] = useState(false);
+  const [clDetailFetchedAt, setClDetailFetchedAt] = useState<string | null>(null);
+  const [clTab, setClTab] = useState<"stream" | "classwork" | "people">("stream");
+  const [clExpandedWorkId, setClExpandedWorkId] = useState<string | null>(null);
+  const [clError, setClError] = useState<string | null>(null);
   const [driveSortKey, setDriveSortKey] = useState<"name" | "modified" | "size">("name");
   const [driveSortDir, setDriveSortDir] = useState<"asc" | "desc">("asc");
   const [driveTypeFilter, setDriveTypeFilter] = useState<string | null>(null);
@@ -2513,6 +2544,36 @@ export default function App() {
   };
 
   useEffect(() => {
+    let isDisposed = false;
+    if (status !== "authenticated" || activeService !== "classroom" || !grantedScopes.includes(CLASSROOM_COURSES_SCOPE)) {
+      return () => {
+        isDisposed = true;
+      };
+    }
+    setClCoursesLoading(true);
+    void (async () => {
+      try {
+        const payload = await fetchGenericPanelRows("classroom");
+        if (!isDisposed) {
+          setClCourses(payload.rows);
+          setClError(null);
+        }
+      } catch (requestError) {
+        if (!isDisposed) {
+          setClError(requestError instanceof Error ? requestError.message : "Unable to load your classes.");
+        }
+      } finally {
+        if (!isDisposed) {
+          setClCoursesLoading(false);
+        }
+      }
+    })();
+    return () => {
+      isDisposed = true;
+    };
+  }, [activeService, grantedScopes, status]);
+
+  useEffect(() => {
     if (status !== "authenticated" || activeService !== "drive" || driveAbout) {
       return;
     }
@@ -2659,6 +2720,30 @@ export default function App() {
     } finally {
       setDriveBusy(null);
     }
+  };
+
+  const openClassroomCourse = async (course: GenericPanelRow) => {
+    setClActiveCourse(course);
+    setClTab("stream");
+    setClExpandedWorkId(null);
+    setClDetailFetchedAt(null);
+    setClDetailLoading(true);
+    try {
+      const payload = await fetchGenericPanelDetail("classroom", course.id);
+      setClActiveCourse(payload.item);
+      setClDetailFetchedAt(new Date().toISOString());
+      setClError(null);
+    } catch (requestError) {
+      setClError(requestError instanceof Error ? requestError.message : "Unable to open the course.");
+    } finally {
+      setClDetailLoading(false);
+    }
+  };
+
+  const closeClassroomCourse = () => {
+    setClActiveCourse(null);
+    setClDetailFetchedAt(null);
+    setClExpandedWorkId(null);
   };
 
   const toggleDriveSort = (key: "name" | "modified" | "size") => {
@@ -2991,6 +3076,27 @@ export default function App() {
   };
 
   const buildBaseViewContext = (): ViewContext | null => {
+    // Classroom's native shell: the open course is the selection, and the
+    // already-fetched detail doubles as a panel snapshot for B4 grounding.
+    if (activeService === "classroom") {
+      if (clActiveCourse) {
+        return {
+          active_service: "classroom",
+          selection: [buildGenericPanelSelectionItem("classroom", clActiveCourse)],
+          ...(clDetailFetchedAt
+            ? {
+                panel_snapshot: {
+                  service: "classroom",
+                  fetched_at: clDetailFetchedAt,
+                  payload: clActiveCourse as unknown as Record<string, unknown>,
+                },
+              }
+            : {}),
+        };
+      }
+      return null;
+    }
+
     if (activeService === "calendar" && activeCalendarEvent) {
       return {
         active_service: "calendar",
@@ -3204,6 +3310,14 @@ export default function App() {
     driveSingleSelected && activeDriveFile?.id === driveSingleSelected.id
       ? activeDriveFile.web_content_link ?? null
       : null;
+
+  const clStream = (clActiveCourse?.stream as ClassroomStreamPost[] | undefined) ?? [];
+  const clCoursework = (clActiveCourse?.coursework as ClassroomCourseworkItem[] | undefined) ?? [];
+  const clMaterials = (clActiveCourse?.materials as ClassroomMaterial[] | undefined) ?? [];
+  const clTeachers = (clActiveCourse?.teachers as ClassroomPerson[] | undefined) ?? [];
+  const clStudents = (clActiveCourse?.students as ClassroomPerson[] | undefined) ?? [];
+  const clGrade = (clActiveCourse?.grade_summary as ClassroomGradeSummary | undefined) ?? {};
+  const clTeacherById = new Map(clTeachers.map((person) => [person.user_id ?? "", person]));
 
   const renderDriveItemMenu = (file: DriveFileSummary) =>
     driveRowMenuId === file.id ? (
@@ -6216,6 +6330,281 @@ export default function App() {
                       </section>
 
                     </>
+                  ) : activeService === "classroom" ? (
+                    <section className="service-subpanel cl-shell">
+                      {clError ? <p className="cl-error">{clError}</p> : null}
+                      {clActiveCourse ? (
+                        <div className="cl-course">
+                          <div className="cl-course-topbar">
+                            <button className="cl-back" onClick={closeClassroomCourse} type="button">
+                              <ArrowLeft aria-hidden="true" size={15} />
+                              <span>Classes</span>
+                            </button>
+                            {typeof clActiveCourse.alternate_link === "string" ? (
+                              <a
+                                aria-label="Open in Classroom"
+                                className="dr-icon-button"
+                                href={clActiveCourse.alternate_link}
+                                rel="noreferrer noopener"
+                                target="_blank"
+                                title="Open in Classroom"
+                              >
+                                <ExternalLink aria-hidden="true" size={15} />
+                              </a>
+                            ) : null}
+                          </div>
+
+                          <div className="cl-banner" style={{ background: classroomBannerColor(clActiveCourse.id) }}>
+                            <h3 className="cl-banner-name">{String(clActiveCourse.name ?? "Course")}</h3>
+                            {typeof clActiveCourse.section === "string" && clActiveCourse.section ? (
+                              <p className="cl-banner-sub">{clActiveCourse.section}</p>
+                            ) : null}
+                            {typeof clActiveCourse.room === "string" && clActiveCourse.room ? (
+                              <p className="cl-banner-meta">Room {clActiveCourse.room}</p>
+                            ) : null}
+                          </div>
+
+                          <div className="cl-tabs" role="tablist">
+                            {(["stream", "classwork", "people"] as const).map((tab) => (
+                              <button
+                                aria-selected={clTab === tab}
+                                className={`cl-tab ${clTab === tab ? "active" : ""}`}
+                                key={tab}
+                                onClick={() => setClTab(tab)}
+                                role="tab"
+                                type="button"
+                              >
+                                {tab === "stream" ? "Stream" : tab === "classwork" ? "Classwork" : "People"}
+                              </button>
+                            ))}
+                          </div>
+
+                          {clDetailLoading ? (
+                            <div className="loading-state">
+                              <div className="loading-line" />
+                              <div className="loading-line short" />
+                              <div className="loading-line" />
+                            </div>
+                          ) : (
+                            <div className="cl-tab-body">
+                              {clTab === "stream" ? (
+                                clStream.length ? (
+                                  clStream.map((post) => {
+                                    const author = post.creator_user_id ? clTeacherById.get(post.creator_user_id) : undefined;
+                                    return (
+                                      <article className="cl-post" key={post.id}>
+                                        {author?.photo_url ? (
+                                          <img alt="" className="cl-avatar" src={author.photo_url} />
+                                        ) : (
+                                          <span
+                                            className="cl-avatar cl-avatar-fallback"
+                                            style={{ background: gmailAvatarColor(author?.email ?? author?.name ?? "teacher") }}
+                                          >
+                                            {(author?.name ?? "T").charAt(0).toUpperCase()}
+                                          </span>
+                                        )}
+                                        <div className="cl-post-main">
+                                          <div className="cl-post-head">
+                                            <strong>{author?.name ?? "Teacher"}</strong>
+                                            <span className="cl-post-date">{formatClassroomTimestamp(post.creation_time)}</span>
+                                          </div>
+                                          {post.text ? <p className="cl-post-text">{post.text}</p> : null}
+                                        </div>
+                                        {post.alternate_link ? (
+                                          <a
+                                            aria-label="Open announcement in Classroom"
+                                            className="dr-icon-button cl-post-link"
+                                            href={post.alternate_link}
+                                            rel="noreferrer noopener"
+                                            target="_blank"
+                                            title="Open in Classroom"
+                                          >
+                                            <ExternalLink aria-hidden="true" size={14} />
+                                          </a>
+                                        ) : null}
+                                      </article>
+                                    );
+                                  })
+                                ) : (
+                                  <p className="cl-empty">No announcements yet.</p>
+                                )
+                              ) : clTab === "classwork" ? (
+                                <>
+                                  {clGrade.max ? (
+                                    <div className="cl-grade-chip">
+                                      Grade so far: {clGrade.earned ?? 0} / {clGrade.max}
+                                    </div>
+                                  ) : null}
+                                  {clCoursework.length ? (
+                                    clCoursework.map((work) => {
+                                      const expanded = clExpandedWorkId === work.id;
+                                      const submission = work.submission ?? null;
+                                      const graded = submission?.assigned_grade != null;
+                                      const stateChip = graded
+                                        ? `Graded ${submission?.assigned_grade}${work.max_points ? `/${work.max_points}` : ""}`
+                                        : submission?.state === "TURNED_IN"
+                                          ? "Turned in"
+                                          : submission?.late
+                                            ? "Late"
+                                            : submission?.state === "RETURNED"
+                                              ? "Returned"
+                                              : "Assigned";
+                                      return (
+                                        <div className={`cl-work ${expanded ? "expanded" : ""}`} key={work.id}>
+                                          <button
+                                            className="cl-work-row"
+                                            onClick={() => setClExpandedWorkId(expanded ? null : work.id ?? null)}
+                                            type="button"
+                                          >
+                                            <span className="cl-work-icon">
+                                              <ClipboardList aria-hidden="true" size={15} />
+                                            </span>
+                                            <span className="cl-work-title">{work.title}</span>
+                                            <span className={`cl-work-state ${graded || submission?.state === "TURNED_IN" ? "done" : ""}`}>
+                                              {stateChip}
+                                            </span>
+                                            <span className="cl-work-due">
+                                              {work.due ? `Due ${formatClassroomTimestamp(work.due)}` : "No due date"}
+                                            </span>
+                                          </button>
+                                          {expanded ? (
+                                            <div className="cl-work-detail">
+                                              {work.max_points ? <p className="cl-work-points">{work.max_points} points</p> : null}
+                                              {work.description ? <p className="cl-work-desc">{work.description}</p> : null}
+                                              {work.alternate_link ? (
+                                                <a
+                                                  className="secondary-button calendar-link-button"
+                                                  href={work.alternate_link}
+                                                  rel="noreferrer noopener"
+                                                  target="_blank"
+                                                >
+                                                  View assignment
+                                                </a>
+                                              ) : null}
+                                            </div>
+                                          ) : null}
+                                        </div>
+                                      );
+                                    })
+                                  ) : (
+                                    <p className="cl-empty">No classwork posted yet.</p>
+                                  )}
+                                  {clMaterials.length ? (
+                                    <>
+                                      <h4 className="cl-section-label">Materials</h4>
+                                      {clMaterials.map((material) => (
+                                        <div className="cl-work" key={material.id}>
+                                          <a
+                                            className="cl-work-row"
+                                            href={material.alternate_link ?? undefined}
+                                            rel="noreferrer noopener"
+                                            target="_blank"
+                                          >
+                                            <span className="cl-work-icon">
+                                              <BookOpen aria-hidden="true" size={15} />
+                                            </span>
+                                            <span className="cl-work-title">{material.title}</span>
+                                            <span className="cl-work-due">{formatClassroomTimestamp(material.creation_time)}</span>
+                                          </a>
+                                        </div>
+                                      ))}
+                                    </>
+                                  ) : null}
+                                </>
+                              ) : (
+                                <div className="cl-people">
+                                  <h4 className="cl-people-heading">Teachers</h4>
+                                  {clTeachers.map((person, index) => (
+                                    <div className="cl-person" key={person.user_id ?? index}>
+                                      {person.photo_url ? (
+                                        <img alt="" className="cl-avatar" src={person.photo_url} />
+                                      ) : (
+                                        <span
+                                          className="cl-avatar cl-avatar-fallback"
+                                          style={{ background: gmailAvatarColor(person.email ?? person.name ?? "t") }}
+                                        >
+                                          {(person.name ?? "?").charAt(0).toUpperCase()}
+                                        </span>
+                                      )}
+                                      <span className="cl-person-name">{person.name}</span>
+                                      {person.email ? <span className="cl-person-email">{person.email}</span> : null}
+                                    </div>
+                                  ))}
+                                  <h4 className="cl-people-heading">
+                                    Classmates <span className="cl-people-count">{clStudents.length}</span>
+                                  </h4>
+                                  {clStudents.length ? (
+                                    clStudents.map((person, index) => (
+                                      <div className="cl-person" key={person.user_id ?? index}>
+                                        {person.photo_url ? (
+                                          <img alt="" className="cl-avatar" src={person.photo_url} />
+                                        ) : (
+                                          <span
+                                            className="cl-avatar cl-avatar-fallback"
+                                            style={{ background: gmailAvatarColor(person.email ?? person.name ?? "s") }}
+                                          >
+                                            {(person.name ?? "?").charAt(0).toUpperCase()}
+                                          </span>
+                                        )}
+                                        <span className="cl-person-name">{person.name}</span>
+                                      </div>
+                                    ))
+                                  ) : (
+                                    <p className="cl-empty">No classmates visible.</p>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="cl-home">
+                          <h3 className="cl-home-title">Classes</h3>
+                          {clCoursesLoading && !clCourses.length ? (
+                            <div className="loading-state">
+                              <div className="loading-line" />
+                              <div className="loading-line short" />
+                              <div className="loading-line" />
+                            </div>
+                          ) : clCourses.length ? (
+                            <div className="cl-cards">
+                              {clCourses.map((course) => (
+                                <div className="cl-card" key={course.id}>
+                                  <button className="cl-card-main" onClick={() => void openClassroomCourse(course)} type="button">
+                                    <span className="cl-card-banner" style={{ background: classroomBannerColor(course.id) }}>
+                                      <span className="cl-card-name">{String(course.name ?? "Course")}</span>
+                                      {typeof course.section === "string" && course.section ? (
+                                        <span className="cl-card-section">{course.section}</span>
+                                      ) : null}
+                                    </span>
+                                    <span className="cl-card-body" />
+                                  </button>
+                                  <span className="cl-card-footer">
+                                    {typeof course.alternate_link === "string" ? (
+                                      <a
+                                        aria-label="Open in Classroom"
+                                        className="dr-icon-button"
+                                        href={course.alternate_link}
+                                        rel="noreferrer noopener"
+                                        target="_blank"
+                                        title="Open in Classroom"
+                                      >
+                                        <ExternalLink aria-hidden="true" size={15} />
+                                      </a>
+                                    ) : null}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          ) : (
+                            <div className="chat-empty workspace-empty-state compact-empty-state">
+                              <h3>No classes</h3>
+                              <p className="panel-copy">Active Classroom courses will show up here as cards.</p>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </section>
                   ) : activeGenericPanelService ? (
                     <>
                       <section className="service-subpanel drive-panel">

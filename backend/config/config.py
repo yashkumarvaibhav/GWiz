@@ -100,7 +100,7 @@ class Settings(BaseSettings):
     app_token_key: str = ""
     app_session_secret: str = "change-this-session-secret"
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-3.5-flash"
     openrouter_api_key: str = ""
     openrouter_model: str = "openai/gpt-4o-mini"
     groq_api_key: str = ""
@@ -136,7 +136,7 @@ class Settings(BaseSettings):
     # this is wire-compatible with 'off' (every prompt bypasses to the
     # simple loop) but planner spans appear in LangSmith. M3 lands real
     # planning behavior behind this same flag.
-    chat_planner_mode: str = "off"
+    chat_planner_mode: str = "on"
     # HALLUCINATION_MITIGATION_PLAN.md §5 R1 + §12: backend verification-intent
     # gate. When 'on' (default), a "recheck"/"verify"-style user message after
     # a tool-grounded assistant turn must trigger a fresh read-only tool call

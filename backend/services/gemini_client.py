@@ -12,7 +12,7 @@ from backend.openai_intent import SYSTEM_PROMPT as INTENT_SYSTEM_PROMPT
 
 GeminiTransport = Callable[[dict[str, Any], str, str], dict[str, Any]]
 
-DEFAULT_GEMINI_MODEL = "gemini-2.0-flash"
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash"
 
 PLAN_SYSTEM_PROMPT = """You are a workspace planning agent.
 Read the email, infer the user's intent, choose the next action type,

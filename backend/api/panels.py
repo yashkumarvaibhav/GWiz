@@ -23,6 +23,7 @@ from backend.models.schemas import (
     CalendarEventListResponse,
     CalendarEventSummary,
     DriveFileDetail,
+    DriveAboutResponse,
     DriveFileListResponse,
     DriveFileSummary,
     DriveOwner,
@@ -1539,6 +1540,25 @@ def list_drive_files(
         query=_clean_text(query) or None,
         files=files,
         next_page_token=_clean_text(str(payload.get("nextPageToken") or "")) or None,
+    )
+
+
+@router.get("/drive/about", response_model=DriveAboutResponse)
+def get_drive_about(
+    current_user: CurrentUser = Depends(get_current_user),
+) -> DriveAboutResponse:
+    payload = _run_panel_gws(
+        current_user.id,
+        ["drive", "about", "get", "--params", json.dumps({"fields": "storageQuota,user"})],
+    )
+    quota = payload.get("storageQuota") if isinstance(payload.get("storageQuota"), Mapping) else {}
+    user = payload.get("user") if isinstance(payload.get("user"), Mapping) else {}
+    return DriveAboutResponse(
+        storage_used=_drive_size_bytes(quota.get("usage")),
+        storage_limit=_drive_size_bytes(quota.get("limit")),
+        user_email=_clean_text(str(user.get("emailAddress") or "")) or None,
+        user_name=_clean_text(str(user.get("displayName") or "")) or None,
+        user_photo=_clean_text(str(user.get("photoLink") or "")) or None,
     )
 
 

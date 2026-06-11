@@ -310,6 +310,14 @@ class DriveFileListResponse(BaseModel):
     next_page_token: str | None = None
 
 
+class DriveAboutResponse(BaseModel):
+    storage_used: int | None = None
+    storage_limit: int | None = None
+    user_email: str | None = None
+    user_name: str | None = None
+    user_photo: str | None = None
+
+
 class GenericPanelColumn(BaseModel):
     key: str
     label: str

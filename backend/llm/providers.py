@@ -6,6 +6,7 @@ Includes response-parsing helpers used by both providers.
 from __future__ import annotations
 
 import json
+import logging
 import re
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -18,6 +19,8 @@ from pydantic import BaseModel, ValidationError
 
 from backend.config.config import get_settings
 from backend.utils.text import clean_text
+
+logger = logging.getLogger(__name__)
 
 
 # -- Phase 7 M3.2: structured-output exceptions --------------------------------
@@ -205,6 +208,7 @@ class GeminiProvider:
             self._client = genai.Client(vertexai=True, api_key=api_key)
         else:
             self._client = genai.Client(api_key=api_key)
+        self._name = "Gemini/vertex" if vertexai else "Gemini"
         self._model = model
 
     def generate_structured(
@@ -565,6 +569,12 @@ class ProviderChain:
                     sampling=sampling,
                 )
             except Exception as exc:
+                logger.warning(
+                    "provider_failed method=generate_content provider=%s error=%s: %s",
+                    getattr(provider, "_name", type(provider).__name__),
+                    type(exc).__name__,
+                    str(exc)[:300],
+                )
                 last_error = exc
 
         if last_error is not None:
@@ -600,9 +610,21 @@ class ProviderChain:
                     sampling=sampling,
                 )
             except PlannerStructuredOutputError as exc:
+                logger.warning(
+                    "provider_failed method=generate_structured provider=%s error=%s: %s",
+                    getattr(provider, "_name", type(provider).__name__),
+                    type(exc).__name__,
+                    str(exc)[:300],
+                )
                 last_structured_error = exc
                 continue  # try next provider
             except Exception as exc:
+                logger.warning(
+                    "provider_failed method=generate_structured provider=%s error=%s: %s",
+                    getattr(provider, "_name", type(provider).__name__),
+                    type(exc).__name__,
+                    str(exc)[:300],
+                )
                 last_transport_error = exc
                 continue  # treat transport errors the same way
 

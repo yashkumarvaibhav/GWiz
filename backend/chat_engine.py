@@ -1468,21 +1468,27 @@ def _handle_llm_turn(
                 )
             break
 
-        contents.append(
-            types.Content(
-                role="model",
-                parts=[
-                    types.Part(
-                        function_call=types.FunctionCall(
-                            id=function_call.id,
-                            name=function_call.name,
-                            args=function_call.args,
+        if response.model_content is not None:
+            # Append the model turn verbatim: gemini-3.x function_call parts
+            # carry thought_signature tokens that Vertex requires on the
+            # next request; rebuilding the parts strips them (400).
+            contents.append(response.model_content)
+        else:
+            contents.append(
+                types.Content(
+                    role="model",
+                    parts=[
+                        types.Part(
+                            function_call=types.FunctionCall(
+                                id=function_call.id,
+                                name=function_call.name,
+                                args=function_call.args,
+                            )
                         )
-                    )
-                    for function_call in response.function_calls
-                ],
+                        for function_call in response.function_calls
+                    ],
+                )
             )
-        )
 
         function_responses: list[types.Part] = []
         present_table_refusal_triggered = False
@@ -6371,21 +6377,25 @@ def handle_calendar_agent_turn(
                 metadata=metadata,
             )
 
-        contents.append(
-            types.Content(
-                role="model",
-                parts=[
-                    types.Part(
-                        function_call=types.FunctionCall(
-                            id=function_call.id,
-                            name=function_call.name,
-                            args=function_call.args,
+        if response.model_content is not None:
+            # Same thought_signature preservation as the main LLM loop.
+            contents.append(response.model_content)
+        else:
+            contents.append(
+                types.Content(
+                    role="model",
+                    parts=[
+                        types.Part(
+                            function_call=types.FunctionCall(
+                                id=function_call.id,
+                                name=function_call.name,
+                                args=function_call.args,
+                            )
                         )
-                    )
-                    for function_call in response.function_calls
-                ],
+                        for function_call in response.function_calls
+                    ],
+                )
             )
-        )
 
         function_response_parts: list[types.Part] = []
         for function_call in response.function_calls:

@@ -46,6 +46,12 @@ class LLMFunctionCallRequest:
 class LLMResponse:
     text: str = ""
     function_calls: list[LLMFunctionCallRequest] = field(default_factory=list)
+    # The model turn exactly as the provider returned it, when available.
+    # Thinking models (gemini-3.x) attach thought_signature tokens to
+    # function_call parts, and Vertex AI rejects a follow-up request whose
+    # echoed function_call lacks them — so tool loops must append this
+    # Content verbatim to the history instead of rebuilding the parts.
+    model_content: types.Content | None = None
 
 
 # -- Provider protocol ---------------------------------------------------------
@@ -146,6 +152,51 @@ def response_function_calls(parts: Sequence[types.Part]) -> list[types.FunctionC
 # -- Provider implementations --------------------------------------------------
 
 
+def _sanitize_struct_keys(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {
+            (f"_{key[1:]}" if isinstance(key, str) and key.startswith("$") else key): _sanitize_struct_keys(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_sanitize_struct_keys(item) for item in value]
+    return value
+
+
+def _gemini_safe_contents(contents: Sequence[types.Content]) -> list[types.Content]:
+    """Copy contents with `$`-prefixed keys renamed inside function responses.
+
+    Vertex AI treats `$ref`-style keys in function_response.response as
+    references to attached multimodal parts and rejects the request when
+    they don't resolve (API discovery schemas from gws_schema are full of
+    them). The original Content objects are never mutated — fallback
+    providers in the chain still see the raw history.
+    """
+    safe: list[types.Content] = []
+    for content in contents:
+        parts = getattr(content, "parts", None) or []
+        if not any(getattr(part, "function_response", None) is not None for part in parts):
+            safe.append(content)
+            continue
+        new_parts: list[types.Part] = []
+        for part in parts:
+            function_response = getattr(part, "function_response", None)
+            if function_response is not None and isinstance(function_response.response, dict):
+                new_parts.append(
+                    types.Part(
+                        function_response=types.FunctionResponse(
+                            id=function_response.id,
+                            name=function_response.name,
+                            response=_sanitize_struct_keys(function_response.response),
+                        )
+                    )
+                )
+            else:
+                new_parts.append(part)
+        safe.append(types.Content(role=content.role, parts=new_parts))
+    return safe
+
+
 class GeminiProvider:
     def __init__(self, *, api_key: str, model: str, vertexai: bool = False) -> None:
         # vertexai=True expects a Vertex AI express-mode key (AQ.*);
@@ -189,7 +240,7 @@ class GeminiProvider:
             try:
                 raw_response = self._client.models.generate_content(
                     model=self._model,
-                    contents=contents,
+                    contents=_gemini_safe_contents(contents),
                     config=config,
                 )
             except Exception:
@@ -246,7 +297,7 @@ class GeminiProvider:
         config = types.GenerateContentConfig(**config_kwargs)
         raw_response = self._client.models.generate_content(
             model=self._model,
-            contents=contents,
+            contents=_gemini_safe_contents(contents),
             config=config,
         )
 
@@ -259,7 +310,11 @@ class GeminiProvider:
             )
             for index, function_call in enumerate(response_function_calls(parts), start=1)
         ]
-        return LLMResponse(text=response_text(parts), function_calls=function_calls)
+        return LLMResponse(
+            text=response_text(parts),
+            function_calls=function_calls,
+            model_content=candidate_content(raw_response),
+        )
 
 
 def _contents_to_openai_messages(system_instruction: str, contents: Sequence[types.Content]) -> list[dict[str, Any]]:

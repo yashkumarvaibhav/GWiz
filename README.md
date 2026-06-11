@@ -585,7 +585,8 @@ Copy `.env.example` to `.env` and fill in. **Required** fields are marked.
 | `GEMINI_API_KEY` | recommended | From [Google AI Studio](https://aistudio.google.com/apikey). Free tier covers normal use. |
 | `OPENAI_API_KEY` | optional | Enables OpenAI structured-output intent extraction, document summaries, Whisper |
 | `OPENAI_INTENT_MODEL` | optional | Defaults to `gpt-4o-mini` |
-| `GEMINI_MODEL` | optional | Defaults to `gemini-3.5-flash` |
+|| `VERTEX_API_KEY` | optional | Vertex AI express-mode key (AQ.*). When set, a Vertex-backed Gemini provider is placed first in the chain. |
+|| `GEMINI_MODEL` | optional | Defaults to `gemini-3.5-flash` |
 | `OPENROUTER_API_KEY` | optional | Alternative LLM provider |
 | `OPENROUTER_MODEL` | optional | e.g. `openai/gpt-4o-mini` |
 | `GROQ_API_KEY` | optional | Alternative LLM provider (very fast) |

@@ -611,10 +611,10 @@ class ProviderChain:
                 )
             except PlannerStructuredOutputError as exc:
                 logger.warning(
-                    "provider_failed method=generate_structured provider=%s error=%s: %s",
+                    "provider_failed method=generate_structured provider=%s error=%s",
                     getattr(provider, "_name", type(provider).__name__),
                     type(exc).__name__,
-                    str(exc)[:300],
+                    exc_info=True,
                 )
                 last_structured_error = exc
                 continue  # try next provider

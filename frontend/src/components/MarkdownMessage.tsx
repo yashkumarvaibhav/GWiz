@@ -3,7 +3,7 @@ import remarkGfm from "remark-gfm";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import rehypeHighlight from "rehype-highlight";
 import { Check, Copy } from "lucide-react";
-import { isValidElement, useRef, useState } from "react";
+import { isValidElement, useEffect, useRef, useState } from "react";
 import type { HTMLAttributes, ReactNode } from "react";
 
 const SANITIZE_SCHEMA = {
@@ -49,8 +49,11 @@ function CodeBlock({
   ...props
 }: HTMLAttributes<HTMLPreElement> & { node?: unknown }) {
   const preRef = useRef<HTMLPreElement>(null);
+  const copyResetTimerRef = useRef<number>();
   const [copied, setCopied] = useState(false);
   const language = extractLanguage(children);
+
+  useEffect(() => () => window.clearTimeout(copyResetTimerRef.current), []);
 
   const handleCopy = async () => {
     const text = preRef.current?.textContent ?? "";
@@ -58,7 +61,8 @@ function CodeBlock({
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
+      window.clearTimeout(copyResetTimerRef.current);
+      copyResetTimerRef.current = window.setTimeout(() => setCopied(false), 1500);
     } catch {
       // Ignore clipboard failures (permissions / insecure context).
     }

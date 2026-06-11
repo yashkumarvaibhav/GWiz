@@ -2015,7 +2015,7 @@ export default function App() {
     stickToBottomRef.current = true;
     pendingAssistantScrollIdRef.current = null;
     suppressNextBottomScrollRef.current = false;
-    revealMessageIdsRef.current = new Set();
+    revealMessageIdsRef.current = new Set<string>();
     const frame = requestAnimationFrame(() => {
       transcriptBottomAnchorRef.current?.scrollIntoView({ block: "end" });
     });

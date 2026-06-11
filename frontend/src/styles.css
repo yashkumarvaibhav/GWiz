@@ -4758,6 +4758,195 @@ a.gm-external-link {
   height: auto;
 }
 
+/* Drive panel (native file-table look) -------------------------------------- */
+
+.dr-shell {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  min-height: 0;
+  container-type: inline-size;
+}
+
+.dr-topbar {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-raised);
+}
+
+.dr-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px 6px;
+}
+
+.dr-breadcrumbs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  min-width: 0;
+}
+
+.dr-crumb-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.dr-crumb {
+  border: 0;
+  background: transparent;
+  padding: 4px 8px;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 0.92rem;
+  color: var(--text-muted);
+  cursor: pointer;
+  white-space: nowrap;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dr-crumb:hover {
+  background: var(--bg-hover);
+  color: var(--text-strong);
+}
+
+.dr-crumb.active {
+  color: var(--text-strong);
+  font-size: 1.04rem;
+  font-weight: 600;
+}
+
+.dr-crumb-sep {
+  color: var(--text-faint);
+  flex-shrink: 0;
+}
+
+.dr-results-note {
+  margin-left: 8px;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.dr-selection-note {
+  flex-shrink: 0;
+  font-size: 0.8rem;
+  color: var(--text-strong);
+  background: var(--accent-soft);
+  border-radius: 999px;
+  padding: 4px 12px;
+}
+
+.dr-table {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.dr-table-head,
+.dr-row {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) 150px 132px 84px;
+  align-items: center;
+  column-gap: 8px;
+  padding: 0 16px 0 10px;
+}
+
+.dr-table-head {
+  padding-top: 2px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.dr-table-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.dr-row {
+  border-bottom: 1px solid rgba(51, 51, 51, 0.06);
+  transition: background 120ms ease;
+}
+
+.dr-row:hover,
+.dr-row:focus-within {
+  background: var(--bg-hover);
+}
+
+.dr-row.active,
+.dr-row.selected {
+  background: var(--accent-soft);
+}
+
+/* The row button dissolves into the grid so each cell lines up with the
+   table header while the whole row stays one click target. */
+.dr-row-main {
+  display: contents;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+}
+
+.dr-row-main > * {
+  cursor: pointer;
+}
+
+.dr-col-name {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 9px 0;
+  font-size: 0.875rem;
+  color: var(--text-strong);
+}
+
+.dr-file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.dr-name-badge {
+  flex-shrink: 0;
+  color: var(--text-faint);
+}
+
+.dr-file-icon {
+  flex-shrink: 0;
+}
+
+.dr-icon-folder {
+  color: var(--ink-700);
+}
+
+.dr-icon-file {
+  color: var(--accent);
+}
+
+.dr-col-owner,
+.dr-col-modified,
+.dr-col-size {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* Gmail compose card (docked bottom-right, like Gmail's) -------------------- */
 
 .gmc-card {

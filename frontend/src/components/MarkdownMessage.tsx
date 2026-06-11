@@ -52,12 +52,16 @@ function CodeBlock({
   const [copied, setCopied] = useState(false);
   const language = extractLanguage(children);
 
-  const handleCopy = () => {
+  const handleCopy = async () => {
     const text = preRef.current?.textContent ?? "";
-    if (!text) return;
-    void navigator.clipboard?.writeText(text);
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1500);
+    if (!text || !navigator.clipboard?.writeText) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // Ignore clipboard failures (permissions / insecure context).
+    }
   };
 
   return (

@@ -1485,13 +1485,32 @@ def list_drive_files(
     page_size: int = Query(default=80, ge=1, le=100),
     page_token: str | None = Query(default=None),
     query: str | None = Query(default=None),
+    collection: str = Query(default="my-drive"),
     current_user: CurrentUser = Depends(get_current_user),
 ) -> DriveFileListResponse:
-    query_parts = ["trashed = false"]
-    if parent_id:
-        query_parts.append(f"'{_drive_query_literal(parent_id)}' in parents")
+    # Mirrors the Drive web app's left-rail collections. Every collection
+    # except the trash itself excludes trashed items; only "my-drive"
+    # navigates by folder.
+    order_by = "folder,name_natural"
+    if collection == "shared":
+        query_parts = ["trashed = false", "sharedWithMe = true"]
+        order_by = "sharedWithMeTime desc"
+    elif collection == "recent":
+        query_parts = [
+            "trashed = false",
+            "mimeType != 'application/vnd.google-apps.folder'",
+        ]
+        order_by = "viewedByMeTime desc"
+    elif collection == "starred":
+        query_parts = ["trashed = false", "starred = true"]
+    elif collection == "trash":
+        query_parts = ["trashed = true"]
     else:
-        query_parts.append("'root' in parents")
+        query_parts = ["trashed = false"]
+        if parent_id:
+            query_parts.append(f"'{_drive_query_literal(parent_id)}' in parents")
+        else:
+            query_parts.append("'root' in parents")
     if query:
         query_parts.append(f"name contains '{_drive_query_literal(query)}'")
 
@@ -1499,7 +1518,7 @@ def list_drive_files(
         "pageSize": page_size,
         "supportsAllDrives": True,
         "includeItemsFromAllDrives": True,
-        "orderBy": "folder,name_natural",
+        "orderBy": order_by,
         "q": " and ".join(query_parts),
     }
     if page_token:

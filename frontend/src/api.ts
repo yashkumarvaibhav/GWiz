@@ -234,18 +234,25 @@ export async function fetchCalendarEvent(eventId: string, calendarId = "primary"
   return requestJson<CalendarEventDetail>(`/panels/calendar/events/${eventId}?${searchParams.toString()}`);
 }
 
+export type DriveCollection = "my-drive" | "shared" | "recent" | "starred" | "trash";
+
 export async function fetchDriveFiles(
   parentId?: string | null,
   query?: string,
   pageSize = 80,
   pageToken?: string | null,
+  collection: DriveCollection = "my-drive",
 ): Promise<DriveFileListResponse> {
   const searchParams = new URLSearchParams({
     page_size: String(pageSize),
   });
 
-  if (parentId) {
+  if (parentId && collection === "my-drive") {
     searchParams.set("parent_id", parentId);
+  }
+
+  if (collection !== "my-drive") {
+    searchParams.set("collection", collection);
   }
 
   if (query?.trim()) {

@@ -209,7 +209,13 @@ class GeminiProvider:
         else:
             self._client = genai.Client(api_key=api_key)
         self._name = "Gemini/vertex" if vertexai else "Gemini"
+        self._vertexai = vertexai
         self._model = model
+
+    def _request_contents(self, contents: list[types.Content]) -> list[types.Content]:
+        # The $-key rewrite works around a Vertex-only validation; the
+        # Developer API path keeps the raw tool payloads untouched.
+        return _gemini_safe_contents(contents) if self._vertexai else contents
 
     def generate_structured(
         self,
@@ -244,7 +250,7 @@ class GeminiProvider:
             try:
                 raw_response = self._client.models.generate_content(
                     model=self._model,
-                    contents=_gemini_safe_contents(contents),
+                    contents=self._request_contents(contents),
                     config=config,
                 )
             except Exception:
@@ -301,7 +307,7 @@ class GeminiProvider:
         config = types.GenerateContentConfig(**config_kwargs)
         raw_response = self._client.models.generate_content(
             model=self._model,
-            contents=_gemini_safe_contents(contents),
+            contents=self._request_contents(contents),
             config=config,
         )
 

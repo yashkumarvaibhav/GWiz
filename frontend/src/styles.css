@@ -6288,6 +6288,73 @@ a.gm-external-link {
   color: #b3261e;
 }
 
+/* Attachment chips above the footer; bytes stay in the browser until Send. */
+.gmc-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 14px 0;
+}
+
+.gmc-attachment-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-sidebar);
+  font-size: 0.74rem;
+  color: var(--text-body);
+}
+
+.gmc-attachment-name {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.gmc-attachment-size {
+  color: var(--text-faint);
+}
+
+.gmc-attachment-remove {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.gmc-attachment-remove:hover {
+  background: var(--bg-hover);
+  color: var(--text-strong);
+}
+
+.gmc-attach {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.gmc-attach:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-strong);
+}
+
 .gmc-footer {
   display: flex;
   align-items: center;

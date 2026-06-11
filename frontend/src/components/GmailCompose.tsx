@@ -1,7 +1,19 @@
-import { KeyboardEvent, useEffect, useRef, useState } from "react";
-import { Minus, Trash2, X } from "lucide-react";
+import { ChangeEvent, KeyboardEvent, useEffect, useRef, useState } from "react";
+import { Minus, Paperclip, Trash2, X } from "lucide-react";
 
-import { sendGmailMessage } from "../api";
+import { sendGmailMessage, sendGmailMessageWithAttachments } from "../api";
+
+const ATTACHMENTS_MAX_TOTAL_BYTES = 15 * 1024 * 1024;
+
+function formatAttachmentSize(bytes: number): string {
+  if (bytes >= 1024 * 1024) {
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+  if (bytes >= 1024) {
+    return `${Math.round(bytes / 1024)} KB`;
+  }
+  return `${bytes} B`;
+}
 
 // Prefill for the docked compose card. Reply/forward carry the thread id and
 // RFC headers so Gmail threads the outgoing message correctly.
@@ -41,8 +53,26 @@ export function GmailCompose({ draft, onClose, onSent }: GmailComposeProps) {
   const [minimized, setMinimized] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [attachments, setAttachments] = useState<File[]>([]);
   const toRef = useRef<HTMLInputElement | null>(null);
   const bodyRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleAttachmentsChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const picked = Array.from(event.target.files ?? []);
+    event.target.value = "";
+    if (!picked.length) {
+      return;
+    }
+    const merged = [...attachments, ...picked];
+    const total = merged.reduce((sum, file) => sum + file.size, 0);
+    if (total > ATTACHMENTS_MAX_TOTAL_BYTES) {
+      setError("Attachments exceed the 15 MB total limit.");
+      return;
+    }
+    setError(null);
+    setAttachments(merged);
+  };
 
   // Gmail focuses To for a blank compose and the body for replies.
   useEffect(() => {
@@ -67,7 +97,7 @@ export function GmailCompose({ draft, onClose, onSent }: GmailComposeProps) {
     setBusy(true);
     setError(null);
     try {
-      const response = await sendGmailMessage({
+      const payload = {
         to: splitAddresses(to),
         cc: splitAddresses(cc),
         bcc: splitAddresses(bcc),
@@ -76,7 +106,12 @@ export function GmailCompose({ draft, onClose, onSent }: GmailComposeProps) {
         thread_id: draft.threadId ?? null,
         in_reply_to: draft.inReplyTo ?? null,
         references: draft.references ?? null,
-      });
+      };
+      // Attachment bytes go straight from the browser into the send request
+      // — the server forwards them to Gmail without storing anything.
+      const response = attachments.length
+        ? await sendGmailMessageWithAttachments(payload, attachments)
+        : await sendGmailMessage(payload);
       onSent({ threadId: response.thread_id ?? draft.threadId ?? null });
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Unable to send the message.");
@@ -213,12 +248,50 @@ export function GmailCompose({ draft, onClose, onSent }: GmailComposeProps) {
             value={body}
           />
 
+          {attachments.length ? (
+            <div className="gmc-attachments">
+              {attachments.map((file, index) => (
+                <span className="gmc-attachment-chip" key={`${file.name}-${index}`}>
+                  <Paperclip aria-hidden="true" size={12} />
+                  <span className="gmc-attachment-name">{file.name}</span>
+                  <span className="gmc-attachment-size">{formatAttachmentSize(file.size)}</span>
+                  <button
+                    aria-label={`Remove ${file.name}`}
+                    className="gmc-attachment-remove"
+                    disabled={busy}
+                    onClick={() => setAttachments((current) => current.filter((_, i) => i !== index))}
+                    type="button"
+                  >
+                    <X aria-hidden="true" size={12} />
+                  </button>
+                </span>
+              ))}
+            </div>
+          ) : null}
+
           {error ? <p className="gmc-error">{error}</p> : null}
 
           <footer className="gmc-footer">
             <button className="gmc-send" disabled={busy} onClick={() => void handleSend()} type="button">
               {busy ? "Sending…" : "Send"}
             </button>
+            <button
+              aria-label="Attach files"
+              className="gmc-attach"
+              disabled={busy}
+              onClick={() => fileInputRef.current?.click()}
+              title="Attach files"
+              type="button"
+            >
+              <Paperclip aria-hidden="true" size={16} />
+            </button>
+            <input
+              hidden
+              multiple
+              onChange={handleAttachmentsChange}
+              ref={fileInputRef}
+              type="file"
+            />
             <span className="gmc-hint">Ctrl+Enter to send</span>
             <button
               aria-label="Discard draft"

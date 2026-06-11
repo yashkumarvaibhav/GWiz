@@ -178,6 +178,21 @@ export async function sendGmailMessage(payload: GmailSendRequest): Promise<Gmail
   });
 }
 
+export async function sendGmailMessageWithAttachments(
+  payload: GmailSendRequest,
+  files: File[],
+): Promise<GmailSendResponse> {
+  const form = new FormData();
+  form.set("payload", JSON.stringify(payload));
+  for (const file of files) {
+    form.append("files", file);
+  }
+  return requestJson<GmailSendResponse>("/panels/gmail/send-with-attachments", {
+    method: "POST",
+    body: form,
+  });
+}
+
 export async function modifyGmailThread(
   threadId: string,
   addLabelIds: string[],

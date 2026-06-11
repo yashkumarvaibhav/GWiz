@@ -20,11 +20,13 @@ import {
   Forward,
   Gauge,
   HardDrive,
+  Home,
   Image,
   Inbox,
   Info,
   Layers,
   LayoutGrid,
+  Link2,
   List,
   Mail,
   MailOpen,
@@ -48,6 +50,7 @@ import {
   Tag,
   Trash2,
   Upload,
+  UserPlus,
   Users,
   X,
 } from "lucide-react";
@@ -61,6 +64,7 @@ import {
   editConfirmation,
   fetchCalendarEvent,
   fetchCalendarEvents,
+  fetchDriveAbout,
   fetchDriveFile,
   fetchDriveFiles,
   fetchGenericPanelConfig,
@@ -97,6 +101,7 @@ import type {
   ChatSessionSummary,
   ConfirmationPreview,
   DriveFileDetail,
+  DriveAbout,
   DriveFileSummary,
   GmailAttachment,
   GenericPanelColumn,
@@ -851,6 +856,7 @@ function driveMimeLabel(mimeType: string, isFolder: boolean): string {
 }
 
 const DRIVE_COLLECTIONS: Array<{ id: DriveCollection; label: string; icon: typeof HardDrive }> = [
+  { id: "home", label: "Home", icon: Home },
   { id: "my-drive", label: "My Drive", icon: HardDrive },
   { id: "shared", label: "Shared with me", icon: Users },
   { id: "recent", label: "Recent", icon: Clock },
@@ -1296,8 +1302,12 @@ export default function App() {
   ]);
   const [driveLoading, setDriveLoading] = useState(false);
   const [driveQuery, setDriveQuery] = useState("");
-  const [driveCollection, setDriveCollection] = useState<DriveCollection>("my-drive");
+  const [driveCollection, setDriveCollection] = useState<DriveCollection>("home");
   const [driveView, setDriveView] = useState<"list" | "grid">("list");
+  const [driveAbout, setDriveAbout] = useState<DriveAbout | null>(null);
+  const [driveHomeFolders, setDriveHomeFolders] = useState<DriveFileSummary[]>([]);
+  const [drivePreviewId, setDrivePreviewId] = useState<string | null>(null);
+  const [driveTitleMenuOpen, setDriveTitleMenuOpen] = useState(false);
   const [driveSortKey, setDriveSortKey] = useState<"name" | "modified" | "size">("name");
   const [driveSortDir, setDriveSortDir] = useState<"asc" | "desc">("asc");
   const [driveTypeFilter, setDriveTypeFilter] = useState<string | null>(null);
@@ -1944,6 +1954,24 @@ export default function App() {
 
     void (async () => {
       try {
+        // Home mirrors drive.google.com: suggested folders from the My Drive
+        // root next to the most recent files.
+        if (driveCollection === "home") {
+          const [rootPayload, recentPayload] = await Promise.all([
+            fetchDriveFiles(null, driveQuery || undefined, 40, undefined, "my-drive"),
+            fetchDriveFiles(null, driveQuery || undefined, 30, undefined, "recent"),
+          ]);
+          const preferredFile = recentPayload.files[0] ?? null;
+          const detail = preferredFile ? await fetchDriveFile(preferredFile.id) : null;
+          if (!isDisposed) {
+            setDriveHomeFolders(rootPayload.files.filter((file) => file.is_folder).slice(0, 10));
+            setDriveFiles(recentPayload.files);
+            setActiveDriveFile(detail);
+            setDriveError(null);
+          }
+          return;
+        }
+
         const payload = await fetchDriveFiles(currentDriveFolderId, driveQuery || undefined, 80, undefined, driveCollection);
         const preferredFile = payload.files.find((file) => !file.is_folder) ?? payload.files[0] ?? null;
         const detail = preferredFile ? await fetchDriveFile(preferredFile.id) : null;
@@ -2467,6 +2495,25 @@ export default function App() {
     }
   };
 
+  useEffect(() => {
+    if (status !== "authenticated" || activeService !== "drive" || driveAbout) {
+      return;
+    }
+    let isDisposed = false;
+    void fetchDriveAbout()
+      .then((about) => {
+        if (!isDisposed) {
+          setDriveAbout(about);
+        }
+      })
+      .catch(() => {
+        /* the storage meter is decorative; ignore failures */
+      });
+    return () => {
+      isDisposed = true;
+    };
+  }, [activeService, driveAbout, status]);
+
   // Single click mirrors Drive: select the item and surface it in the
   // details panel. Folders are selectable too (files.get works for them).
   const selectDriveItem = async (file: DriveFileSummary) => {
@@ -2483,7 +2530,8 @@ export default function App() {
     }
   };
 
-  // Double click mirrors Drive: enter folders, open files in Drive itself.
+  // Double click mirrors Drive: enter folders, open the full-screen
+  // preview overlay for files.
   const openDriveItem = (file: DriveFileSummary) => {
     if (file.is_folder) {
       setDriveFolderTrail((currentTrail) =>
@@ -2497,10 +2545,7 @@ export default function App() {
       setSelectedDriveFileIds([]);
       return;
     }
-    if (file.web_view_link) {
-      window.open(file.web_view_link, "_blank", "noopener,noreferrer");
-      return;
-    }
+    setDrivePreviewId(file.id);
     void selectDriveItem(file);
   };
 
@@ -2512,7 +2557,9 @@ export default function App() {
     setSelectedDriveFileIds([]);
     setDriveTypeFilter(null);
     setDriveRowMenuId(null);
-    if (collection === "shared" || collection === "recent") {
+    setDrivePreviewId(null);
+    setDriveTitleMenuOpen(false);
+    if (collection === "shared" || collection === "recent" || collection === "home") {
       setDriveSortKey("modified");
       setDriveSortDir("desc");
     } else {
@@ -3009,6 +3056,25 @@ export default function App() {
   const driveGridFolders = visibleDriveFiles.filter((file) => file.is_folder);
   const driveGridFiles = visibleDriveFiles.filter((file) => !file.is_folder);
   const driveTypeFilterLabel = DRIVE_TYPE_FILTERS.find((entry) => entry.id === driveTypeFilter)?.label ?? null;
+  const drivePreviewIndex = drivePreviewId ? driveGridFiles.findIndex((file) => file.id === drivePreviewId) : -1;
+  const drivePreviewFile = drivePreviewIndex >= 0 ? driveGridFiles[drivePreviewIndex] : null;
+
+  useEffect(() => {
+    if (!drivePreviewFile) {
+      return;
+    }
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setDrivePreviewId(null);
+      } else if (event.key === "ArrowRight" && drivePreviewIndex < driveGridFiles.length - 1) {
+        setDrivePreviewId(driveGridFiles[drivePreviewIndex + 1].id);
+      } else if (event.key === "ArrowLeft" && drivePreviewIndex > 0) {
+        setDrivePreviewId(driveGridFiles[drivePreviewIndex - 1].id);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [drivePreviewFile, drivePreviewIndex, driveGridFiles]);
   const activeServiceLabel = WORKSPACE_SERVICES.find((service) => service.id === activeService)?.label ?? "Workspace";
   const genericPanelPrimaryColumn = genericPanel.config?.columns.find((column) => column.primary) ?? genericPanel.config?.columns[0] ?? null;
   const genericPanelStatusColumn = genericPanel.config?.columns.find((column) => column.key === "status") ?? null;

@@ -5,6 +5,7 @@ import type {
   ChatSessionSummary,
   ClarificationAnswerPayload,
   ClarificationResumeResponse,
+  DriveAbout,
   DriveFileDetail,
   DriveFileListResponse,
   EditConfirmationRequest,
@@ -234,7 +235,9 @@ export async function fetchCalendarEvent(eventId: string, calendarId = "primary"
   return requestJson<CalendarEventDetail>(`/panels/calendar/events/${eventId}?${searchParams.toString()}`);
 }
 
-export type DriveCollection = "my-drive" | "shared" | "recent" | "starred" | "trash";
+// "home" is composed client-side (root folders + recent files) and is never
+// sent to the backend as a collection parameter.
+export type DriveCollection = "home" | "my-drive" | "shared" | "recent" | "starred" | "trash";
 
 export async function fetchDriveFiles(
   parentId?: string | null,
@@ -268,6 +271,10 @@ export async function fetchDriveFiles(
 
 export async function fetchDriveFile(fileId: string): Promise<DriveFileDetail> {
   return requestJson<DriveFileDetail>(`/panels/drive/files/${fileId}`);
+}
+
+export async function fetchDriveAbout(): Promise<DriveAbout> {
+  return requestJson<DriveAbout>("/panels/drive/about");
 }
 
 export async function fetchGenericPanelConfig(service: string): Promise<GenericPanelConfig> {

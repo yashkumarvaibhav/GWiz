@@ -522,3 +522,11 @@ export type DriveFileListResponse = {
   files: DriveFileSummary[];
   next_page_token?: string | null;
 };
+
+export type DriveAbout = {
+  storage_used?: number | null;
+  storage_limit?: number | null;
+  user_email?: string | null;
+  user_name?: string | null;
+  user_photo?: string | null;
+};

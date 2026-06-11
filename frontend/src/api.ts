@@ -8,6 +8,7 @@ import type {
   DriveAbout,
   DriveFileDetail,
   DriveFileListResponse,
+  DriveFileSummary,
   EditConfirmationRequest,
   GenericPanelConfig,
   GenericPanelDetailResponse,
@@ -275,6 +276,35 @@ export async function fetchDriveFile(fileId: string): Promise<DriveFileDetail> {
 
 export async function fetchDriveAbout(): Promise<DriveAbout> {
   return requestJson<DriveAbout>("/panels/drive/about");
+}
+
+export async function createDriveFolder(name: string, parentId?: string | null): Promise<DriveFileSummary> {
+  return requestJson<DriveFileSummary>("/panels/drive/folders", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ name, parent_id: parentId ?? null }),
+  });
+}
+
+export async function uploadDriveFile(file: File, parentId?: string | null): Promise<DriveFileSummary> {
+  const form = new FormData();
+  form.set("file", file);
+  if (parentId) {
+    form.set("parent_id", parentId);
+  }
+  return requestJson<DriveFileSummary>("/panels/drive/upload", {
+    method: "POST",
+    body: form,
+  });
+}
+
+export async function setDriveFileTrashed(fileId: string, trashed: boolean): Promise<DriveFileSummary> {
+  return requestJson<DriveFileSummary>(
+    `/panels/drive/files/${encodeURIComponent(fileId)}/${trashed ? "trash" : "restore"}`,
+    { method: "POST" },
+  );
 }
 
 export async function fetchGenericPanelConfig(service: string): Promise<GenericPanelConfig> {

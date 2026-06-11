@@ -1,4 +1,4 @@
-import { CSSProperties, FormEvent, KeyboardEvent, UIEvent, useEffect, useRef, useState } from "react";
+import { ChangeEvent, CSSProperties, FormEvent, KeyboardEvent, UIEvent, useEffect, useRef, useState } from "react";
 import DOMPurify from "dompurify";
 import {
   Archive,
@@ -67,9 +67,12 @@ import {
   editConfirmation,
   fetchCalendarEvent,
   fetchCalendarEvents,
+  createDriveFolder,
   fetchDriveAbout,
   fetchDriveFile,
   fetchDriveFiles,
+  setDriveFileTrashed,
+  uploadDriveFile,
   fetchGenericPanelConfig,
   fetchGenericPanelDetail,
   fetchGenericPanelRows,
@@ -1311,6 +1314,11 @@ export default function App() {
   const [driveHomeFolders, setDriveHomeFolders] = useState<DriveFileSummary[]>([]);
   const [drivePreviewId, setDrivePreviewId] = useState<string | null>(null);
   const [driveTitleMenuOpen, setDriveTitleMenuOpen] = useState(false);
+  const [driveBusy, setDriveBusy] = useState<string | null>(null);
+  const [driveRefreshNonce, setDriveRefreshNonce] = useState(0);
+  const [driveNewFolderOpen, setDriveNewFolderOpen] = useState(false);
+  const [driveNewFolderName, setDriveNewFolderName] = useState("Untitled folder");
+  const driveFileInputRef = useRef<HTMLInputElement | null>(null);
   const [driveSortKey, setDriveSortKey] = useState<"name" | "modified" | "size">("name");
   const [driveSortDir, setDriveSortDir] = useState<"asc" | "desc">("asc");
   const [driveTypeFilter, setDriveTypeFilter] = useState<string | null>(null);
@@ -1999,7 +2007,7 @@ export default function App() {
     return () => {
       isDisposed = true;
     };
-  }, [activeService, currentDriveFolderId, driveCollection, driveQuery, grantedScopes, status]);
+  }, [activeService, currentDriveFolderId, driveCollection, driveQuery, driveRefreshNonce, grantedScopes, status]);
 
   useEffect(() => {
     let isDisposed = false;
@@ -2571,6 +2579,82 @@ export default function App() {
     }
   };
 
+  const refreshDrive = () => setDriveRefreshNonce((nonce) => nonce + 1);
+
+  const handleDriveCreateFolder = async () => {
+    const name = driveNewFolderName.trim() || "Untitled folder";
+    setDriveNewFolderOpen(false);
+    setDriveBusy(`Creating “${name}”…`);
+    try {
+      await createDriveFolder(name, driveCollection === "my-drive" ? currentDriveFolderId : null);
+      setDriveError(null);
+      refreshDrive();
+    } catch (requestError) {
+      setDriveError(requestError instanceof Error ? requestError.message : "Unable to create the folder.");
+    } finally {
+      setDriveBusy(null);
+    }
+  };
+
+  const handleDriveUploadChange = async (event: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.target.files ?? []);
+    event.target.value = "";
+    if (!files.length) {
+      return;
+    }
+    const parentId = driveCollection === "my-drive" ? currentDriveFolderId : null;
+    try {
+      for (let index = 0; index < files.length; index += 1) {
+        setDriveBusy(`Uploading ${files[index].name} (${index + 1}/${files.length})…`);
+        await uploadDriveFile(files[index], parentId);
+      }
+      setDriveError(null);
+    } catch (requestError) {
+      setDriveError(requestError instanceof Error ? requestError.message : "Upload failed.");
+    } finally {
+      setDriveBusy(null);
+      refreshDrive();
+    }
+  };
+
+  const handleDriveSetTrashed = async (file: DriveFileSummary, trashed: boolean) => {
+    setDriveRowMenuId(null);
+    setDriveBusy(trashed ? `Moving “${file.name}” to trash…` : `Restoring “${file.name}”…`);
+    try {
+      await setDriveFileTrashed(file.id, trashed);
+      setSelectedDriveFileIds((ids) => ids.filter((id) => id !== file.id));
+      if (activeDriveFile?.id === file.id) {
+        setActiveDriveFile(null);
+      }
+      setDriveError(null);
+      refreshDrive();
+    } catch (requestError) {
+      setDriveError(requestError instanceof Error ? requestError.message : "The trash update failed.");
+    } finally {
+      setDriveBusy(null);
+    }
+  };
+
+  const handleDriveTrashSelected = async () => {
+    const ids = [...selectedDriveFileIds];
+    if (!ids.length) {
+      return;
+    }
+    setDriveBusy(`Moving ${ids.length} item${ids.length === 1 ? "" : "s"} to trash…`);
+    try {
+      for (const id of ids) {
+        await setDriveFileTrashed(id, true);
+      }
+      setSelectedDriveFileIds([]);
+      setDriveError(null);
+      refreshDrive();
+    } catch (requestError) {
+      setDriveError(requestError instanceof Error ? requestError.message : "The trash update failed.");
+    } finally {
+      setDriveBusy(null);
+    }
+  };
+
   const toggleDriveSort = (key: "name" | "modified" | "size") => {
     if (driveSortKey === key) {
       setDriveSortDir((dir) => (dir === "asc" ? "desc" : "asc"));
@@ -3112,10 +3196,17 @@ export default function App() {
             <Sparkles aria-hidden="true" size={15} />
             <span>{selectedDriveFileIds.includes(file.id) ? "Remove from chat context" : "Use in chat"}</span>
           </button>
-          <button className="dr-menu-item" disabled title="Write support is coming next" type="button">
-            <Trash2 aria-hidden="true" size={15} />
-            <span>Move to trash</span>
-          </button>
+          {driveCollection === "trash" ? (
+            <button className="dr-menu-item" onClick={() => void handleDriveSetTrashed(file, false)} type="button">
+              <RotateCw aria-hidden="true" size={15} />
+              <span>Restore</span>
+            </button>
+          ) : (
+            <button className="dr-menu-item" onClick={() => void handleDriveSetTrashed(file, true)} type="button">
+              <Trash2 aria-hidden="true" size={15} />
+              <span>Move to trash</span>
+            </button>
+          )}
         </div>
       </>
     ) : null;
@@ -5185,19 +5276,33 @@ export default function App() {
                                     type="button"
                                   />
                                   <div className="dr-menu dr-new-menu" role="menu">
-                                    <button className="dr-menu-item" disabled title="Write support is coming next" type="button">
+                                    <button
+                                      className="dr-menu-item"
+                                      onClick={() => {
+                                        setDriveNewMenuOpen(false);
+                                        setDriveNewFolderName("Untitled folder");
+                                        setDriveNewFolderOpen(true);
+                                      }}
+                                      type="button"
+                                    >
                                       <FolderPlus aria-hidden="true" size={15} />
                                       <span>New folder</span>
                                     </button>
-                                    <button className="dr-menu-item" disabled title="Write support is coming next" type="button">
+                                    <button
+                                      className="dr-menu-item"
+                                      onClick={() => {
+                                        setDriveNewMenuOpen(false);
+                                        driveFileInputRef.current?.click();
+                                      }}
+                                      type="button"
+                                    >
                                       <Upload aria-hidden="true" size={15} />
                                       <span>File upload</span>
                                     </button>
-                                    <button className="dr-menu-item" disabled title="Write support is coming next" type="button">
+                                    <button className="dr-menu-item" disabled title="Coming soon" type="button">
                                       <Upload aria-hidden="true" size={15} />
                                       <span>Folder upload</span>
                                     </button>
-                                    <p className="dr-menu-note">Uploads unlock with write support.</p>
                                   </div>
                                 </>
                               ) : null}
@@ -5216,25 +5321,16 @@ export default function App() {
                                 </button>
                               );
                             })}
-                            {driveAbout?.storage_used != null ? (
+                            {driveAbout?.storage_in_drive != null || driveAbout?.storage_used != null ? (
                               <div className="dr-rail-storage">
                                 <div className="dr-storage-head">
                                   <Cloud aria-hidden="true" size={15} />
                                   <span>Storage</span>
                                 </div>
-                                {driveAbout.storage_limit ? (
-                                  <div className="dr-storage-bar">
-                                    <div
-                                      className="dr-storage-fill"
-                                      style={{
-                                        width: `${Math.min(100, Math.max(1, Math.round(((driveAbout.storage_used ?? 0) / driveAbout.storage_limit) * 100)))}%`,
-                                      }}
-                                    />
-                                  </div>
-                                ) : null}
+                                {/* Workspace pooled accounts have no personal limit, so the
+                                    meter shows the user's own Drive usage instead of a bar. */}
                                 <p className="dr-storage-text">
-                                  {formatDriveFileSize(driveAbout.storage_used ?? 0)}
-                                  {driveAbout.storage_limit ? ` of ${formatDriveFileSize(driveAbout.storage_limit)} used` : " used"}
+                                  {formatDriveFileSize(driveAbout.storage_in_drive ?? driveAbout.storage_used ?? 0)} used in Drive
                                 </p>
                               </div>
                             ) : null}
@@ -5290,15 +5386,30 @@ export default function App() {
                                         type="button"
                                       />
                                       <div className="dr-menu" role="menu">
-                                        <button className="dr-menu-item" disabled title="Write support is coming next" type="button">
+                                        <button
+                                          className="dr-menu-item"
+                                          onClick={() => {
+                                            setDriveTitleMenuOpen(false);
+                                            setDriveNewFolderName("Untitled folder");
+                                            setDriveNewFolderOpen(true);
+                                          }}
+                                          type="button"
+                                        >
                                           <FolderPlus aria-hidden="true" size={15} />
                                           <span>New folder</span>
                                         </button>
-                                        <button className="dr-menu-item" disabled title="Write support is coming next" type="button">
+                                        <button
+                                          className="dr-menu-item"
+                                          onClick={() => {
+                                            setDriveTitleMenuOpen(false);
+                                            driveFileInputRef.current?.click();
+                                          }}
+                                          type="button"
+                                        >
                                           <Upload aria-hidden="true" size={15} />
                                           <span>File upload</span>
                                         </button>
-                                        <button className="dr-menu-item" disabled title="Write support is coming next" type="button">
+                                        <button className="dr-menu-item" disabled title="Coming soon" type="button">
                                           <Upload aria-hidden="true" size={15} />
                                           <span>Folder upload</span>
                                         </button>
@@ -5362,6 +5473,13 @@ export default function App() {
                               </div>
                             </div>
 
+                            {driveBusy ? (
+                              <div className="dr-busy">
+                                <RotateCw aria-hidden="true" className="gm-spin" size={13} />
+                                <span>{driveBusy}</span>
+                              </div>
+                            ) : null}
+
                             {selectedDriveFileIds.length > 0 ? (
                               <div className="dr-selection-bar">
                                 <button
@@ -5396,7 +5514,14 @@ export default function App() {
                                   <button aria-label="Move" className="dr-icon-button" disabled title="Write support is coming next" type="button">
                                     <FolderInput aria-hidden="true" size={15} />
                                   </button>
-                                  <button aria-label="Move to trash" className="dr-icon-button" disabled title="Write support is coming next" type="button">
+                                  <button
+                                    aria-label="Move to trash"
+                                    className="dr-icon-button"
+                                    disabled={driveCollection === "trash"}
+                                    onClick={() => void handleDriveTrashSelected()}
+                                    title="Move to trash"
+                                    type="button"
+                                  >
                                     <Trash2 aria-hidden="true" size={15} />
                                   </button>
                                   <button
@@ -5850,6 +5975,51 @@ export default function App() {
                             </aside>
                           ) : null}
                         </div>
+
+                        <input
+                          hidden
+                          multiple
+                          onChange={(event) => void handleDriveUploadChange(event)}
+                          ref={driveFileInputRef}
+                          type="file"
+                        />
+
+                        {driveNewFolderOpen ? (
+                          <div
+                            className="dr-dialog-overlay"
+                            onClick={(event) => {
+                              if (event.target === event.currentTarget) {
+                                setDriveNewFolderOpen(false);
+                              }
+                            }}
+                          >
+                            <div className="dr-dialog" role="dialog" aria-label="New folder">
+                              <h3 className="dr-dialog-title">New folder</h3>
+                              <input
+                                autoFocus
+                                className="dr-dialog-input"
+                                onChange={(event) => setDriveNewFolderName(event.target.value)}
+                                onFocus={(event) => event.target.select()}
+                                onKeyDown={(event) => {
+                                  if (event.key === "Enter") {
+                                    void handleDriveCreateFolder();
+                                  } else if (event.key === "Escape") {
+                                    setDriveNewFolderOpen(false);
+                                  }
+                                }}
+                                value={driveNewFolderName}
+                              />
+                              <div className="dr-dialog-actions">
+                                <button className="dr-dialog-button" onClick={() => setDriveNewFolderOpen(false)} type="button">
+                                  Cancel
+                                </button>
+                                <button className="dr-dialog-button dr-dialog-primary" onClick={() => void handleDriveCreateFolder()} type="button">
+                                  Create
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        ) : null}
 
                         {drivePreviewFile ? (
                           <div aria-label={`Preview of ${drivePreviewFile.name}`} className="dr-preview-overlay" role="dialog">

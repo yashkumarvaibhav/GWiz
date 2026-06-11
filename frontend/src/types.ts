@@ -525,6 +525,7 @@ export type DriveFileListResponse = {
 
 export type DriveAbout = {
   storage_used?: number | null;
+  storage_in_drive?: number | null;
   storage_limit?: number | null;
   user_email?: string | null;
   user_name?: string | null;

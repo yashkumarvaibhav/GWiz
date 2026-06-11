@@ -5915,6 +5915,92 @@ a.gm-external-link {
   right: 14px;
 }
 
+/* Busy strip + small modal dialog ------------------------------------------- */
+
+.dr-busy {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 16px 8px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  font-size: 0.78rem;
+  color: var(--text-strong);
+}
+
+.dr-dialog-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 110;
+  display: grid;
+  place-items: center;
+  background: rgba(51, 51, 51, 0.32);
+}
+
+.dr-dialog {
+  width: min(340px, calc(100vw - 48px));
+  padding: 20px;
+  border-radius: 14px;
+  background: var(--bg-raised);
+  box-shadow: var(--shadow);
+}
+
+.dr-dialog-title {
+  margin: 0 0 14px;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.dr-dialog-input {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  font: inherit;
+  font-size: 0.9rem;
+  color: var(--text-strong);
+}
+
+.dr-dialog-input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+  border-color: transparent;
+}
+
+.dr-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 16px;
+}
+
+.dr-dialog-button {
+  padding: 8px 16px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.dr-dialog-button:hover {
+  background: var(--accent-soft);
+}
+
+.dr-dialog-primary {
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.dr-dialog-primary:hover {
+  background: var(--accent-hover);
+}
+
 /* The pane is user-resizable: shed chrome by panel width, widest first. */
 @container (max-width: 900px) {
   .dr-details {

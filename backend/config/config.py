@@ -101,6 +101,10 @@ class Settings(BaseSettings):
     app_session_secret: str = "change-this-session-secret"
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.5-flash"
+    # Vertex AI express-mode key (AQ.* format, not interchangeable with the
+    # AIzaSy* Developer API key above). When set, a Vertex-backed Gemini
+    # provider is placed first in the chain.
+    vertex_api_key: str = ""
     openrouter_api_key: str = ""
     openrouter_model: str = "openai/gpt-4o-mini"
     groq_api_key: str = ""

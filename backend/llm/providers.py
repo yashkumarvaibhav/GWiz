@@ -147,8 +147,13 @@ def response_function_calls(parts: Sequence[types.Part]) -> list[types.FunctionC
 
 
 class GeminiProvider:
-    def __init__(self, *, api_key: str, model: str) -> None:
-        self._client = genai.Client(api_key=api_key)
+    def __init__(self, *, api_key: str, model: str, vertexai: bool = False) -> None:
+        # vertexai=True expects a Vertex AI express-mode key (AQ.*);
+        # the default targets the Gemini Developer API (AIzaSy* keys).
+        if vertexai:
+            self._client = genai.Client(vertexai=True, api_key=api_key)
+        else:
+            self._client = genai.Client(api_key=api_key)
         self._model = model
 
     def generate_structured(
@@ -559,6 +564,15 @@ class ProviderChain:
 def get_llm_provider() -> LLMProvider | None:
     settings = get_settings()
     providers: list[LLMProvider] = []
+
+    if settings.vertex_api_key:
+        providers.append(
+            GeminiProvider(
+                api_key=settings.vertex_api_key,
+                model=settings.gemini_model,
+                vertexai=True,
+            )
+        )
 
     if settings.gemini_api_key:
         providers.append(GeminiProvider(api_key=settings.gemini_api_key, model=settings.gemini_model))

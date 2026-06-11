@@ -620,10 +620,10 @@ class ProviderChain:
                 continue  # try next provider
             except Exception as exc:
                 logger.warning(
-                    "provider_failed method=generate_structured provider=%s error=%s: %s",
+                    "provider_failed method=generate_structured provider=%s error=%s",
                     getattr(provider, "_name", type(provider).__name__),
                     type(exc).__name__,
-                    str(exc)[:300],
+                    exc_info=True,
                 )
                 last_transport_error = exc
                 continue  # treat transport errors the same way

@@ -3905,7 +3905,7 @@ h3 {
  * Other service panels keep the legacy gmail- and reader- prefixed classes.
  * ------------------------------------------------------------------------ */
 
-.service-grid.gmail-mode {
+.service-grid.single-shell {
   grid-template-columns: minmax(0, 1fr);
 }
 
@@ -5326,7 +5326,9 @@ a.gm-external-link {
 
 .dr-grid-folders {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  /* min() keeps single columns from forcing horizontal overflow in a
+     narrow pane. */
+  grid-template-columns: repeat(auto-fill, minmax(min(180px, 100%), 1fr));
   gap: 10px;
 }
 
@@ -5380,7 +5382,7 @@ a.gm-external-link {
 
 .dr-grid-files {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(170px, 100%), 1fr));
   gap: 12px;
 }
 

@@ -26,8 +26,9 @@ _EXCESS_NEWLINES_RE = re.compile(r"\n{3,}")
 def clean_text_preserve_lines(value: str | None) -> str:
     """clean_text for model reply text: newlines must survive so block-level
     Markdown (headings, lists, code fences) reaches the frontend renderer.
-    Horizontal whitespace is also kept — collapsing it would break
-    indentation inside code blocks."""
+
+    Indentation is preserved (important for code blocks), but trailing
+    whitespace is trimmed."""
     if not value:
         return ""
 

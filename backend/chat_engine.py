@@ -64,7 +64,11 @@ from backend.llm.providers import (
 )
 
 # Text helpers moved to backend.utils.text in phase 4b.
-from backend.utils.text import clean_text as _clean_text, shorten_for_prompt as _shorten_for_prompt
+from backend.utils.text import (
+    clean_text as _clean_text,
+    clean_text_preserve_lines as _clean_text_preserve_lines,
+    shorten_for_prompt as _shorten_for_prompt,
+)
 from backend.observability.langsmith_helpers import emit_event, tool_span
 
 
@@ -356,7 +360,7 @@ def _handle_selected_thread_summary(
                 system_instruction="Return a concise plain-text summary of the selected Gmail thread.",
                 function_declarations=[],
             )
-            summary = _clean_text(response.text)
+            summary = _clean_text_preserve_lines(response.text)
             if summary:
                 return TurnResult(assistant_content=summary, tool_calls=[])
         except Exception:
@@ -1394,7 +1398,7 @@ def _handle_llm_turn(
             # table detector needs newlines preserved); the cleaned form is
             # what we return to the user.
             raw_assistant_text = response.text or ""
-            assistant_text = _clean_text(response.text)
+            assistant_text = _clean_text_preserve_lines(response.text)
             if assistant_text:
                 # Gate fires only when the LLM is about to commit final text
                 # without a fresh read-only call on a verification-intent
@@ -6367,7 +6371,7 @@ def handle_calendar_agent_turn(
             return None
 
         if not response.function_calls:
-            text = _clean_text(response.text)
+            text = _clean_text_preserve_lines(response.text)
             if not text:
                 return None
             metadata = _calendar_agent_message_metadata(tool_executions)

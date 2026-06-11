@@ -18,7 +18,7 @@ from google.genai import types
 from pydantic import BaseModel, ValidationError
 
 from backend.config.config import get_settings
-from backend.utils.text import clean_text
+from backend.utils.text import clean_text_preserve_lines
 
 logger = logging.getLogger(__name__)
 
@@ -144,7 +144,7 @@ def response_parts(response: Any) -> list[types.Part]:
 
 
 def response_text(parts: Sequence[types.Part]) -> str:
-    fragments = [clean_text(part.text) for part in parts if getattr(part, "text", None)]
+    fragments = [clean_text_preserve_lines(part.text) for part in parts if getattr(part, "text", None)]
     return "\n\n".join(fragment for fragment in fragments if fragment)
 
 

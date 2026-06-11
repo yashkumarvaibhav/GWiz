@@ -1316,11 +1316,20 @@ def _clean_recipients(values: list[str], field: str) -> list[str]:
     return recipients
 
 
-@router.post("/gmail/send", response_model=GmailSendResponse)
-def send_gmail_message(
+_GMAIL_ATTACHMENTS_MAX_TOTAL_BYTES = 15 * 1024 * 1024
+
+
+def _send_gmail_email(
+    user_id: str,
     request: GmailSendRequest,
-    current_user: CurrentUser = Depends(get_current_user),
+    attachments: list[tuple[str, str, bytes]],
 ) -> GmailSendResponse:
+    """Build the MIME message and send it as the user.
+
+    ``attachments`` is a list of (filename, mime_type, data) tuples. Direct
+    panel sends pass the browser's bytes straight through — nothing is
+    persisted server-side.
+    """
     to = _clean_recipients(request.to, "To")
     cc = _clean_recipients(request.cc, "Cc")
     bcc = _clean_recipients(request.bcc, "Bcc")
@@ -1353,18 +1362,31 @@ def send_gmail_message(
         message["References"] = _clean_text(request.references or "") or in_reply_to
     message.set_content(body_text)
 
-    params: dict[str, Any] = {
-        "userId": "me",
+    for filename, mime_type, data in attachments:
+        maintype, _, subtype = (mime_type or "application/octet-stream").partition("/")
+        message.add_attachment(
+            data,
+            maintype=maintype or "application",
+            subtype=subtype or "octet-stream",
+            filename=filename or "attachment",
+        )
+
+    body: dict[str, Any] = {
         "raw": base64.urlsafe_b64encode(message.as_bytes()).decode("ascii").rstrip("="),
     }
     if request.thread_id:
-        params["threadId"] = request.thread_id
+        body["threadId"] = request.thread_id
 
-    payload = _run_panel_gws_mutation(
-        current_user.id,
-        ["gmail", "users", "messages", "send", "--params", json.dumps(params)],
+    # REST, not the gws CLI: `raw` must travel in the request body and the
+    # CLI's --params mapping cannot express that (it never could — plain
+    # panel sends were failing the same way).
+    payload = _google_rest(
+        user_id,
+        "POST",
+        "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+        json_body=body,
     )
-    _invalidate_gmail_cache(current_user.id)
+    _invalidate_gmail_cache(user_id)
 
     label_ids = payload.get("labelIds")
     return GmailSendResponse(
@@ -1372,6 +1394,49 @@ def send_gmail_message(
         thread_id=str(payload.get("threadId")) if payload.get("threadId") else None,
         label_ids=[str(label_id) for label_id in label_ids] if isinstance(label_ids, list) else [],
     )
+
+
+@router.post("/gmail/send", response_model=GmailSendResponse)
+def send_gmail_message(
+    request: GmailSendRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> GmailSendResponse:
+    return _send_gmail_email(current_user.id, request, [])
+
+
+@router.post("/gmail/send-with-attachments", response_model=GmailSendResponse)
+async def send_gmail_message_with_attachments(
+    payload: str = Form(...),
+    files: list[UploadFile] = File(default=[]),
+    current_user: CurrentUser = Depends(get_current_user),
+) -> GmailSendResponse:
+    """Direct compose send with attachments: multipart in, bytes forwarded
+    into the MIME message in this same request, never stored server-side.
+    """
+    try:
+        request = GmailSendRequest.model_validate_json(payload)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Invalid send payload.",
+        ) from exc
+
+    attachments: list[tuple[str, str, bytes]] = []
+    total = 0
+    for upload in files:
+        data = await upload.read()
+        total += len(data)
+        if total > _GMAIL_ATTACHMENTS_MAX_TOTAL_BYTES:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail="Attachments exceed the 15 MB total limit.",
+            )
+        if data:
+            attachments.append(
+                (upload.filename or "attachment", upload.content_type or "application/octet-stream", data)
+            )
+
+    return _send_gmail_email(current_user.id, request, attachments)
 
 
 @router.post("/gmail/threads/{thread_id}/modify", response_model=None)
@@ -1572,7 +1637,7 @@ _DRIVE_FILE_FIELDS = (
 _DRIVE_UPLOAD_MAX_BYTES = 50 * 1024 * 1024
 
 
-def _drive_rest(
+def _google_rest(
     user_id: str,
     method: str,
     url: str,
@@ -1582,10 +1647,10 @@ def _drive_rest(
     content: bytes | None = None,
     content_type: str | None = None,
 ) -> dict[str, Any]:
-    """Call the Drive REST API directly with the user's OAuth token.
+    """Call a Google REST API directly with the user's OAuth token.
 
     Used for writes: the gws CLI's --params JSON cannot split body vs
-    query for update/upload calls, and uploads need a media body anyway.
+    query (Drive updates, Gmail send raw), and uploads need a media body.
     """
     token = _current_access_token(user_id)
     headers = {"Authorization": f"Bearer {token}"}
@@ -1634,7 +1699,7 @@ def create_drive_folder(
     }
     if request.parent_id:
         metadata["parents"] = [request.parent_id]
-    payload = _drive_rest(
+    payload = _google_rest(
         current_user.id,
         "POST",
         "https://www.googleapis.com/drive/v3/files",
@@ -1649,7 +1714,7 @@ def trash_drive_file(
     file_id: str,
     current_user: CurrentUser = Depends(get_current_user),
 ) -> DriveFileSummary:
-    payload = _drive_rest(
+    payload = _google_rest(
         current_user.id,
         "PATCH",
         f"https://www.googleapis.com/drive/v3/files/{quote(file_id)}",
@@ -1664,7 +1729,7 @@ def restore_drive_file(
     file_id: str,
     current_user: CurrentUser = Depends(get_current_user),
 ) -> DriveFileSummary:
-    payload = _drive_rest(
+    payload = _google_rest(
         current_user.id,
         "PATCH",
         f"https://www.googleapis.com/drive/v3/files/{quote(file_id)}",
@@ -1710,7 +1775,7 @@ async def upload_drive_file(
             f"\r\n--{boundary}--\r\n".encode(),
         ]
     )
-    payload = _drive_rest(
+    payload = _google_rest(
         current_user.id,
         "POST",
         "https://www.googleapis.com/upload/drive/v3/files",

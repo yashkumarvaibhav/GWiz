@@ -34,6 +34,7 @@ from backend.persistence.db import (
 from backend.services.gws import ExecutionOutcome, execute_workspace_argv, resolve_gws_binary, run_gws
 from backend.services.gws_compose import execute_compose as _execute_compose, known_composer_keys
 from backend.services.google_oauth import refresh_google_access_token
+from backend.services.uploads_store import mark_consumed, read_staged_bytes
 
 # Verb sets + risk classification moved to backend.core.confirmation_flow in
 # phase 4b; re-imported here to keep the previously-public symbol names.
@@ -669,6 +670,34 @@ def _function_declarations() -> list[dict[str, Any]]:
             },
         },
         {
+            "name": "drive_upload_staged",
+            "description": (
+                "Upload a file the user attached to this conversation (listed in the [ATTACHMENTS] "
+                "block) into their Google Drive. Tell the user the destination before calling. "
+                "Resolve a named folder to its id with a gws_exec drive files list query; omit "
+                "parent_id to upload to My Drive root. The staged copy is deleted from this server "
+                "immediately after a successful upload."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "upload_id": {
+                        "type": "string",
+                        "description": "The staged attachment id exactly as shown in [ATTACHMENTS].",
+                    },
+                    "parent_id": {
+                        "type": "string",
+                        "description": "Optional destination Drive folder id.",
+                    },
+                    "name": {
+                        "type": "string",
+                        "description": "Optional new file name; defaults to the attachment's original name.",
+                    },
+                },
+                "required": ["upload_id"],
+            },
+        },
+        {
             "name": "present_table",
             "description": (
                 "Render a tool-grounded table. EVERY numeric cell MUST carry "
@@ -853,7 +882,8 @@ def _build_system_instruction(
         "- When the user shares a NEW durable fact (their name, a course name expansion, a recurring contact, a timezone, a long-term preference), call the `remember` tool to save it. Do NOT call `remember` for transient state ('they're busy today'), turn-local context, or anything the user did not explicitly share.\n"
         "- If something in USER CONTEXT becomes outdated and the user gives you a correction, call `remember` again with the same key to overwrite it.\n\n"
         "Rules:\n"
-        "- You have access to gws_help, gws_schema, gws_exec, gws_compose, present_table, and remember.\n"
+        "- You have access to gws_help, gws_schema, gws_exec, gws_compose, present_table, drive_upload_staged, and remember.\n"
+        "- When the user turn carries an [ATTACHMENTS] block, those staged files can be uploaded to their Drive with drive_upload_staged. State the destination folder before uploading; when the user names a folder, resolve its id with a gws_exec drive files list query first, and omit parent_id only for My Drive root.\n"
         "- Read-only gws_exec calls run immediately. Mutating or destructive ones are held for user confirmation before execution.\n"
         "- User turns may include panel selection context. Treat references like this, these, selected thread, or selected message as referring to that context.\n"
         "- Never invent CLI flags, methods, or tool results.\n"
@@ -1202,6 +1232,113 @@ def _current_user_message_text(history: Sequence[Mapping[str, Any]]) -> str:
     return str(_row_value(last, "content") or "").strip()
 
 
+def _extract_turn_attachments(conversation_history: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Staged attachments riding on the LAST user message's view_context.
+
+    Same same-turn-scope rule as _extract_fresh_panel_snapshot: only the
+    current user turn's attachments are surfaced to the model.
+    """
+    if not conversation_history:
+        return []
+    last = conversation_history[-1]
+    if str(last.get("role") or "") != "user":
+        return []
+    raw_vc = _row_value(last, "view_context_json")
+    if isinstance(raw_vc, str):
+        try:
+            view_context = json.loads(raw_vc)
+        except json.JSONDecodeError:
+            return []
+    elif isinstance(raw_vc, dict):
+        view_context = raw_vc
+    else:
+        return []
+    attachments = view_context.get("attachments")
+    if not isinstance(attachments, list):
+        return []
+    cleaned: list[dict[str, Any]] = []
+    for item in attachments:
+        if isinstance(item, Mapping) and item.get("upload_id"):
+            cleaned.append(
+                {
+                    "upload_id": str(item.get("upload_id")),
+                    "filename": _clean_text(str(item.get("filename") or "attachment")),
+                    "mime_type": _clean_text(str(item.get("mime_type") or "application/octet-stream")),
+                    "size_bytes": item.get("size_bytes"),
+                }
+            )
+    return cleaned
+
+
+def _drive_upload_staged_tool(user_id: str, raw_args: Mapping[str, Any]) -> ToolExecution:
+    upload_id = _clean_text(str(raw_args.get("upload_id", "")))
+    parent_id = _clean_text(str(raw_args.get("parent_id", ""))) or None
+    rename = _clean_text(str(raw_args.get("name", ""))) or None
+    argv = ["drive", "upload_staged", upload_id or "?"]
+    if not upload_id:
+        return _tool_error("drive_upload_staged", argv, "Missing required argument: upload_id.")
+
+    staged = read_staged_bytes(user_id, upload_id)
+    if staged is None:
+        return _tool_error(
+            "drive_upload_staged",
+            argv,
+            "No staged attachment with that upload_id — it may have expired (24 h limit) or already been uploaded.",
+        )
+    record, data = staged
+
+    started = time.perf_counter()
+    metadata: dict[str, Any] = {"name": rename or record["filename"]}
+    if parent_id:
+        metadata["parents"] = [parent_id]
+    boundary = "gwiz-staged-upload-91b4"
+    body = b"".join(
+        [
+            f"--{boundary}\r\n".encode(),
+            b"Content-Type: application/json; charset=UTF-8\r\n\r\n",
+            json.dumps(metadata).encode("utf-8"),
+            f"\r\n--{boundary}\r\n".encode(),
+            f"Content-Type: {record['mime_type']}\r\n\r\n".encode(),
+            data,
+            f"\r\n--{boundary}--\r\n".encode(),
+        ]
+    )
+    try:
+        response = httpx.post(
+            "https://www.googleapis.com/upload/drive/v3/files",
+            params={
+                "uploadType": "multipart",
+                "supportsAllDrives": True,
+                "fields": "id,name,mimeType,size,parents,webViewLink",
+            },
+            content=body,
+            headers={
+                "Authorization": f"Bearer {_current_access_token(user_id)}",
+                "Content-Type": f"multipart/related; boundary={boundary}",
+            },
+            timeout=120,
+        )
+    except httpx.HTTPError as exc:
+        return _tool_error("drive_upload_staged", argv, f"Drive upload failed: {type(exc).__name__}.")
+    duration_ms = int((time.perf_counter() - started) * 1000)
+    if response.status_code >= 400:
+        detail = "Drive rejected the upload."
+        try:
+            detail = str(response.json().get("error", {}).get("message") or detail)
+        except ValueError:
+            pass
+        return _tool_error("drive_upload_staged", argv, detail)
+    payload = response.json()
+    mark_consumed(user_id, upload_id, f"drive:{payload.get('id', '')}")
+    return ToolExecution(
+        tool="drive_upload_staged",
+        argv=argv,
+        result_json={"uploaded": payload, "staged_copy_deleted": True},
+        exit_code=0,
+        duration_ms=duration_ms,
+    )
+
+
 def _tool_error(tool: str, argv: list[str], message: str) -> ToolExecution:
     return ToolExecution(
         tool=tool,
@@ -1256,6 +1393,9 @@ def _dispatch_tool(
             if not isinstance(argv, list) or not all(isinstance(item, str) for item in argv):
                 return _tool_error(tool_name, [], "The argv argument must be a list of strings.")
             return gws_compose(list(argv), user_id)
+
+        if tool_name == "drive_upload_staged":
+            return _drive_upload_staged_tool(user_id, raw_args)
 
         if tool_name == "present_table":
             # Review fix Med #7: only source-data ToolExecutions (those in
@@ -1345,6 +1485,33 @@ def _handle_llm_turn(
         emit_event(
             "panel_snapshot.attached",
             metadata={"service": snapshot.argv[0], "tool_call_id": snapshot.id},
+        )
+
+    # Agent-mediated attachments: staged files riding on the current user
+    # turn are announced to the model so drive_upload_staged can hand them
+    # to Drive. Same same-turn-scope rule as the panel snapshot above.
+    turn_attachments = _extract_turn_attachments(conversation_history)
+    if turn_attachments:
+        attachment_lines = "\n".join(
+            f"- {item['filename']} ({item['mime_type']}, {item.get('size_bytes') or '?'} bytes) "
+            f"upload_id={item['upload_id']}"
+            for item in turn_attachments
+        )
+        contents.append(
+            types.Content(
+                role="user",
+                parts=[types.Part(text=(
+                    "[ATTACHMENTS] The user attached these staged files to this "
+                    "conversation. To put one into Google Drive, call "
+                    "drive_upload_staged with its upload_id. State the destination "
+                    "folder before uploading; omit parent_id for My Drive root:\n"
+                    + attachment_lines
+                ))],
+            )
+        )
+        emit_event(
+            "attachments.announced",
+            metadata={"count": len(turn_attachments)},
         )
 
     # HALLUCINATION_MITIGATION_PLAN.md §5 R1: verification-intent gate.

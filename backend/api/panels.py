@@ -1020,6 +1020,20 @@ def _safe_run_panel_gws(user_id: str, argv: list[str]) -> dict[str, Any]:
         return {}
 
 
+def _classroom_person_row(person: Mapping[str, Any]) -> dict[str, Any]:
+    profile = person.get("profile") if isinstance(person.get("profile"), Mapping) else {}
+    name = profile.get("name") if isinstance(profile.get("name"), Mapping) else {}
+    photo = _clean_text(str(profile.get("photoUrl") or ""))
+    if photo.startswith("//"):
+        photo = f"https:{photo}"
+    return {
+        "user_id": _clean_text(str(person.get("userId") or profile.get("id") or "")) or None,
+        "name": _clean_text(str(name.get("fullName") or "")) or "Unknown",
+        "email": _clean_text(str(profile.get("emailAddress") or "")) or None,
+        "photo_url": photo or None,
+    }
+
+
 def _classroom_announcement_row(item: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "id": _clean_text(str(item.get("id") or "")),
@@ -2099,8 +2113,27 @@ def get_classroom_course_generic(
                 total_assigned += float(graded)
                 total_max += float(max_points)
 
+    teachers_payload = _safe_run_panel_gws(
+        current_user.id,
+        ["classroom", "courses", "teachers", "list", "--params", json.dumps({"courseId": course_id, "pageSize": 50})],
+    )
+    students_payload = _safe_run_panel_gws(
+        current_user.id,
+        ["classroom", "courses", "students", "list", "--params", json.dumps({"courseId": course_id, "pageSize": 100})],
+    )
+
     detail.update(
         {
+            "teachers": [
+                _classroom_person_row(item)
+                for item in teachers_payload.get("teachers", []) or []
+                if isinstance(item, Mapping)
+            ],
+            "students": [
+                _classroom_person_row(item)
+                for item in students_payload.get("students", []) or []
+                if isinstance(item, Mapping)
+            ],
             "stream": [
                 _classroom_announcement_row(item)
                 for item in announcements_payload.get("announcements", []) or []

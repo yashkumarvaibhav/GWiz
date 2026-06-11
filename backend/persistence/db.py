@@ -147,6 +147,27 @@ CREATE TABLE IF NOT EXISTS planner_runs (
     metadata_json TEXT
 );
 
+-- Staged uploads for agent-mediated file hand-off. Rows persist as an audit
+-- trail; the bytes on disk are deleted as soon as the hand-off succeeds and
+-- at latest after 24 h (see backend/services/uploads_store.py). Direct panel
+-- uploads never touch this table.
+CREATE TABLE IF NOT EXISTS uploads (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id),
+    filename TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    sha256 TEXT NOT NULL,
+    stored_path TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'staged',
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    consumed_at TEXT,
+    consumed_into TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_uploads_user ON uploads(user_id, status, expires_at);
+
 CREATE INDEX IF NOT EXISTS idx_web_sessions_user_id ON web_sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_chat_sessions_user_id ON chat_sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_messages_chat_session_id ON messages(chat_session_id);

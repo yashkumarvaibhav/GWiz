@@ -24,6 +24,8 @@ from backend.api.evaluation import router as evaluation_router
 from backend.api.agent import router as agent_router
 from backend.api.parse_plan import router as parse_plan_router
 from backend.api.inbox import router as inbox_router
+from backend.api.uploads import router as uploads_router
+from backend.services.uploads_store import purge_expired_uploads
 
 
 settings = get_settings()
@@ -31,13 +33,14 @@ frontend_dist = Path(__file__).resolve().parent / "static"
 reserved_prefixes = {
     "auth", "confirmations", "health", "panels", "preferences", "memory",
     "sessions", "system", "telemetry", "evaluation", "agent",
-    "parse", "plan", "documents", "inbox",
+    "parse", "plan", "documents", "inbox", "uploads",
 }
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     initialize_database()
+    purge_expired_uploads()
     # Phase 7 M2.1: open the LangGraph SqliteSaver against the same DB.
     # Idempotent; safe even when the planner is never invoked (the
     # checkpoint tables sit unused until M3 lands real planning).
@@ -70,6 +73,7 @@ app.include_router(evaluation_router)
 app.include_router(agent_router)
 app.include_router(parse_plan_router)
 app.include_router(inbox_router)
+app.include_router(uploads_router)
 
 
 @app.get("/", response_model=None)

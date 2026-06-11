@@ -8,20 +8,28 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Copy,
+  Download,
   ExternalLink,
   File,
   FileText,
   Film,
   Folder,
+  FolderPlus,
   Forward,
   Gauge,
+  HardDrive,
   Image,
   Inbox,
+  Info,
   Layers,
+  LayoutGrid,
+  List,
   Mail,
   MailOpen,
   MoreHorizontal,
+  MoreVertical,
   Music,
   Paperclip,
   PanelLeft,
@@ -39,9 +47,11 @@ import {
   Table2,
   Tag,
   Trash2,
+  Upload,
   Users,
   X,
 } from "lucide-react";
+import type { DriveCollection } from "./api";
 
 import {
   approveConfirmation,
@@ -840,6 +850,40 @@ function driveMimeLabel(mimeType: string, isFolder: boolean): string {
   return suffix ? suffix.replace(/[-+.]/g, " ") : mimeType || "File";
 }
 
+const DRIVE_COLLECTIONS: Array<{ id: DriveCollection; label: string; icon: typeof HardDrive }> = [
+  { id: "my-drive", label: "My Drive", icon: HardDrive },
+  { id: "shared", label: "Shared with me", icon: Users },
+  { id: "recent", label: "Recent", icon: Clock },
+  { id: "starred", label: "Starred", icon: Star },
+  { id: "trash", label: "Trash", icon: Trash2 },
+];
+
+const DRIVE_TYPE_FILTERS: Array<{ id: string; label: string }> = [
+  { id: "folder", label: "Folders" },
+  { id: "document", label: "Documents" },
+  { id: "spreadsheet", label: "Spreadsheets" },
+  { id: "presentation", label: "Presentations" },
+  { id: "pdf", label: "PDFs" },
+  { id: "image", label: "Images" },
+  { id: "video", label: "Videos" },
+  { id: "audio", label: "Audio" },
+];
+
+function driveTypeGroup(file: DriveFileSummary): string {
+  if (file.is_folder) {
+    return "folder";
+  }
+  const mime = file.mime_type;
+  if (mime === "application/vnd.google-apps.document") return "document";
+  if (mime === "application/vnd.google-apps.spreadsheet") return "spreadsheet";
+  if (mime === "application/vnd.google-apps.presentation") return "presentation";
+  if (mime === "application/pdf") return "pdf";
+  if (mime.startsWith("image/")) return "image";
+  if (mime.startsWith("video/")) return "video";
+  if (mime.startsWith("audio/")) return "audio";
+  return "other";
+}
+
 function DriveFileTypeIcon({ isFolder, mimeType }: { isFolder: boolean; mimeType: string }) {
   if (isFolder) {
     return <Folder aria-hidden="true" className="dr-file-icon dr-icon-folder" size={18} />;
@@ -1252,6 +1296,15 @@ export default function App() {
   ]);
   const [driveLoading, setDriveLoading] = useState(false);
   const [driveQuery, setDriveQuery] = useState("");
+  const [driveCollection, setDriveCollection] = useState<DriveCollection>("my-drive");
+  const [driveView, setDriveView] = useState<"list" | "grid">("list");
+  const [driveSortKey, setDriveSortKey] = useState<"name" | "modified" | "size">("name");
+  const [driveSortDir, setDriveSortDir] = useState<"asc" | "desc">("asc");
+  const [driveTypeFilter, setDriveTypeFilter] = useState<string | null>(null);
+  const [driveDetailsOpen, setDriveDetailsOpen] = useState(true);
+  const [driveTypeMenuOpen, setDriveTypeMenuOpen] = useState(false);
+  const [driveNewMenuOpen, setDriveNewMenuOpen] = useState(false);
+  const [driveRowMenuId, setDriveRowMenuId] = useState<string | null>(null);
   const error = useAuthStore((state) => state.error);
   const [gmailError, setGmailError] = useState<string | null>(null);
   const [gmailLabelId, setGmailLabelId] = useState<string>("INBOX");
@@ -1891,7 +1944,7 @@ export default function App() {
 
     void (async () => {
       try {
-        const payload = await fetchDriveFiles(currentDriveFolderId, driveQuery || undefined);
+        const payload = await fetchDriveFiles(currentDriveFolderId, driveQuery || undefined, 80, undefined, driveCollection);
         const preferredFile = payload.files.find((file) => !file.is_folder) ?? payload.files[0] ?? null;
         const detail = preferredFile ? await fetchDriveFile(preferredFile.id) : null;
 
@@ -1915,7 +1968,7 @@ export default function App() {
     return () => {
       isDisposed = true;
     };
-  }, [activeService, currentDriveFolderId, driveQuery, grantedScopes, status]);
+  }, [activeService, currentDriveFolderId, driveCollection, driveQuery, grantedScopes, status]);
 
   useEffect(() => {
     let isDisposed = false;
@@ -2414,15 +2467,10 @@ export default function App() {
     }
   };
 
-  const openDriveFile = async (file: DriveFileSummary) => {
-    if (file.is_folder) {
-      setDriveFolderTrail((currentTrail) => [...currentTrail, { id: file.id, name: file.name }]);
-      setActiveDriveFile(null);
-      setDriveQuery("");
-      setSelectedDriveFileIds([]);
-      return;
-    }
-
+  // Single click mirrors Drive: select the item and surface it in the
+  // details panel. Folders are selectable too (files.get works for them).
+  const selectDriveItem = async (file: DriveFileSummary) => {
+    setDriveRowMenuId(null);
     setDriveDetailLoading(true);
     try {
       const detail = await fetchDriveFile(file.id);
@@ -2432,6 +2480,53 @@ export default function App() {
       setDriveError(requestError instanceof Error ? requestError.message : "Unable to open the selected Drive file.");
     } finally {
       setDriveDetailLoading(false);
+    }
+  };
+
+  // Double click mirrors Drive: enter folders, open files in Drive itself.
+  const openDriveItem = (file: DriveFileSummary) => {
+    if (file.is_folder) {
+      setDriveFolderTrail((currentTrail) =>
+        driveCollection === "my-drive"
+          ? [...currentTrail, { id: file.id, name: file.name }]
+          : [{ id: null, name: "My Drive" }, { id: file.id, name: file.name }],
+      );
+      setDriveCollection("my-drive");
+      setActiveDriveFile(null);
+      setDriveQuery("");
+      setSelectedDriveFileIds([]);
+      return;
+    }
+    if (file.web_view_link) {
+      window.open(file.web_view_link, "_blank", "noopener,noreferrer");
+      return;
+    }
+    void selectDriveItem(file);
+  };
+
+  const changeDriveCollection = (collection: DriveCollection) => {
+    setDriveCollection(collection);
+    setDriveFolderTrail([{ id: null, name: "My Drive" }]);
+    setActiveDriveFile(null);
+    setDriveQuery("");
+    setSelectedDriveFileIds([]);
+    setDriveTypeFilter(null);
+    setDriveRowMenuId(null);
+    if (collection === "shared" || collection === "recent") {
+      setDriveSortKey("modified");
+      setDriveSortDir("desc");
+    } else {
+      setDriveSortKey("name");
+      setDriveSortDir("asc");
+    }
+  };
+
+  const toggleDriveSort = (key: "name" | "modified" | "size") => {
+    if (driveSortKey === key) {
+      setDriveSortDir((dir) => (dir === "asc" ? "desc" : "asc"));
+    } else {
+      setDriveSortKey(key);
+      setDriveSortDir(key === "name" ? "asc" : "desc");
     }
   };
 
@@ -2892,6 +2987,28 @@ export default function App() {
   const currentGmailMailboxNameLower = currentGmailMailbox.label.toLowerCase();
   const gmailPageNumber = gmailPageHistory.length + 1;
   const currentDriveFolderName = driveFolderTrail[driveFolderTrail.length - 1]?.name ?? "My Drive";
+  const driveCollectionLabel = DRIVE_COLLECTIONS.find((entry) => entry.id === driveCollection)?.label ?? "My Drive";
+  const visibleDriveFiles = (() => {
+    const filtered = driveTypeFilter
+      ? driveFiles.filter((file) => driveTypeGroup(file) === driveTypeFilter)
+      : driveFiles;
+    const direction = driveSortDir === "asc" ? 1 : -1;
+    return [...filtered].sort((a, b) => {
+      if (a.is_folder !== b.is_folder) {
+        return a.is_folder ? -1 : 1;
+      }
+      if (driveSortKey === "name") {
+        return direction * a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" });
+      }
+      if (driveSortKey === "modified") {
+        return direction * (a.modified_time ?? "").localeCompare(b.modified_time ?? "");
+      }
+      return direction * ((a.size_bytes ?? -1) - (b.size_bytes ?? -1));
+    });
+  })();
+  const driveGridFolders = visibleDriveFiles.filter((file) => file.is_folder);
+  const driveGridFiles = visibleDriveFiles.filter((file) => !file.is_folder);
+  const driveTypeFilterLabel = DRIVE_TYPE_FILTERS.find((entry) => entry.id === driveTypeFilter)?.label ?? null;
   const activeServiceLabel = WORKSPACE_SERVICES.find((service) => service.id === activeService)?.label ?? "Workspace";
   const genericPanelPrimaryColumn = genericPanel.config?.columns.find((column) => column.primary) ?? genericPanel.config?.columns[0] ?? null;
   const genericPanelStatusColumn = genericPanel.config?.columns.find((column) => column.key === "status") ?? null;
@@ -4920,182 +5037,501 @@ export default function App() {
                           </div>
                         </div>
 
-                        <div className="dr-header">
-                          <nav aria-label="Drive folders" className="dr-breadcrumbs">
-                            {driveFolderTrail.map((folder, index) => {
-                              const isLastCrumb = index === driveFolderTrail.length - 1;
-                              return (
-                                <span className="dr-crumb-group" key={`${folder.id ?? "root"}-${index}`}>
+                        <div className="dr-body">
+                          <nav aria-label="Drive" className="dr-rail">
+                            <div className="dr-new-wrap">
+                              <button className="dr-new" onClick={() => setDriveNewMenuOpen((open) => !open)} type="button">
+                                <Plus aria-hidden="true" size={18} />
+                                <span>New</span>
+                              </button>
+                              {driveNewMenuOpen ? (
+                                <>
                                   <button
-                                    className={`dr-crumb ${isLastCrumb ? "active" : ""}`}
-                                    onClick={() => jumpToDriveFolder(index)}
+                                    aria-label="Close menu"
+                                    className="dr-menu-backdrop"
+                                    onClick={() => setDriveNewMenuOpen(false)}
                                     type="button"
-                                  >
-                                    {folder.name}
-                                  </button>
-                                  {!isLastCrumb ? <ChevronRight aria-hidden="true" className="dr-crumb-sep" size={15} /> : null}
-                                </span>
-                              );
-                            })}
-                            {driveQuery ? <span className="dr-results-note">Results for “{driveQuery}”</span> : null}
-                          </nav>
-                          {selectedDriveFileIds.length > 0 ? (
-                            <span className="dr-selection-note">{selectedDriveFileIds.length} selected</span>
-                          ) : null}
-                        </div>
-
-                        {driveLoading && !driveFiles.length ? (
-                          <div className="loading-state">
-                            <div className="loading-line" />
-                            <div className="loading-line short" />
-                            <div className="loading-line" />
-                          </div>
-                        ) : !driveFiles.length ? (
-                          <div className="chat-empty workspace-empty-state compact-empty-state">
-                            <h3>No files here</h3>
-                            <p className="panel-copy">Try a different Drive folder or clear the current search.</p>
-                          </div>
-                        ) : (
-                          <div className="dr-table">
-                            <div aria-hidden="true" className="dr-table-head">
-                              <span className="dr-col-check" />
-                              <span className="dr-col-name">Name</span>
-                              <span className="dr-col-owner">Owner</span>
-                              <span className="dr-col-modified">Last modified</span>
-                              <span className="dr-col-size">File size</span>
-                            </div>
-                            <div className="dr-table-body">
-                              {driveFiles.map((file) => (
-                                <div
-                                  className={`dr-row ${activeDriveFile?.id === file.id ? "active" : ""} ${selectedDriveFileIds.includes(file.id) ? "selected" : ""}`}
-                                  key={file.id}
-                                >
-                                  <input
-                                    aria-label={`Select ${file.name}`}
-                                    checked={selectedDriveFileIds.includes(file.id)}
-                                    className="gm-check dr-col-check"
-                                    onChange={() => toggleDriveSelection(file.id)}
-                                    type="checkbox"
                                   />
-                                  <button className="dr-row-main" onClick={() => void openDriveFile(file)} title={file.name} type="button">
-                                    <span className="dr-col-name">
-                                      <DriveFileTypeIcon isFolder={file.is_folder} mimeType={file.mime_type} />
-                                      <span className="dr-file-name">{file.name}</span>
-                                      {file.shared ? <Users aria-hidden="true" className="dr-name-badge" size={13} /> : null}
-                                      {file.starred ? <Star aria-hidden="true" className="dr-name-badge" size={13} /> : null}
-                                    </span>
-                                    <span className="dr-col-owner">{file.owner_name ?? file.owner_email ?? "me"}</span>
-                                    <span className="dr-col-modified">{formatDriveTimestamp(file.modified_time)}</span>
-                                    <span className="dr-col-size">
-                                      {file.is_folder ? "—" : file.size_bytes ? formatDriveFileSize(file.size_bytes) : "—"}
-                                    </span>
-                                  </button>
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-                      </section>
-
-                      <section className="service-subpanel workspace-reader">
-                        <div className="workspace-pane-header">
-                          <div>
-                            <p className="eyebrow">Drive preview</p>
-                            <h3>{activeDriveFile?.name ?? "Select a Drive file"}</h3>
-                          </div>
-                          <span className="status-chip">
-                            {selectedDriveFileIds.length > 0
-                              ? `${selectedDriveFileIds.length} in chat`
-                              : activeDriveFile
-                                ? driveMimeLabel(activeDriveFile.mime_type, activeDriveFile.is_folder)
-                                : "Drive focus"}
-                          </span>
-                        </div>
-
-                        {driveDetailLoading && !activeDriveFile ? (
-                          <div className="loading-state">
-                            <div className="loading-line" />
-                            <div className="loading-line short" />
-                            <div className="loading-line" />
-                          </div>
-                        ) : activeDriveFile ? (
-                          <div className="reader-scroll-shell">
-                            <div className="drive-detail-meta">
-                              <p>{driveMimeLabel(activeDriveFile.mime_type, activeDriveFile.is_folder)}</p>
-                              <p>Modified {formatDriveTimestamp(activeDriveFile.modified_time)}</p>
-                              {activeDriveFile.size_bytes ? <p>{formatDriveFileSize(activeDriveFile.size_bytes)}</p> : null}
-                              {activeDriveFile.owner_name || activeDriveFile.owner_email ? (
-                                <p>Owner: {activeDriveFile.owner_name ?? activeDriveFile.owner_email}</p>
+                                  <div className="dr-menu dr-new-menu" role="menu">
+                                    <button className="dr-menu-item" disabled title="Write support is coming next" type="button">
+                                      <FolderPlus aria-hidden="true" size={15} />
+                                      <span>New folder</span>
+                                    </button>
+                                    <button className="dr-menu-item" disabled title="Write support is coming next" type="button">
+                                      <Upload aria-hidden="true" size={15} />
+                                      <span>File upload</span>
+                                    </button>
+                                    <button className="dr-menu-item" disabled title="Write support is coming next" type="button">
+                                      <Upload aria-hidden="true" size={15} />
+                                      <span>Folder upload</span>
+                                    </button>
+                                    <p className="dr-menu-note">Uploads unlock with write support.</p>
+                                  </div>
+                                </>
                               ) : null}
                             </div>
+                            {DRIVE_COLLECTIONS.map((entry) => {
+                              const CollectionIcon = entry.icon;
+                              return (
+                                <button
+                                  className={`dr-rail-item ${driveCollection === entry.id ? "active" : ""}`}
+                                  key={entry.id}
+                                  onClick={() => changeDriveCollection(entry.id)}
+                                  type="button"
+                                >
+                                  <CollectionIcon aria-hidden="true" size={15} />
+                                  <span>{entry.label}</span>
+                                </button>
+                              );
+                            })}
+                          </nav>
 
-                            {(activeDriveFile.web_view_link || activeDriveFile.web_content_link || activeDriveFile.export_links["application/pdf"]) ? (
-                              <div className="calendar-link-row">
-                                {activeDriveFile.web_view_link ? (
-                                  <a className="secondary-button calendar-link-button" href={activeDriveFile.web_view_link} rel="noreferrer noopener" target="_blank">
-                                    Open in Drive
-                                  </a>
-                                ) : null}
-                                {activeDriveFile.web_content_link ? (
-                                  <a className="secondary-button calendar-link-button" href={activeDriveFile.web_content_link} rel="noreferrer noopener" target="_blank">
-                                    Download file
-                                  </a>
-                                ) : null}
-                                {activeDriveFile.export_links["application/pdf"] ? (
-                                  <a className="secondary-button calendar-link-button" href={activeDriveFile.export_links["application/pdf"]} rel="noreferrer noopener" target="_blank">
-                                    Export PDF
-                                  </a>
-                                ) : null}
+                          <div className="dr-main">
+                            <div className="dr-header">
+                              {driveCollection === "my-drive" ? (
+                                <nav aria-label="Drive folders" className="dr-breadcrumbs">
+                                  {driveFolderTrail.map((folder, index) => {
+                                    const isLastCrumb = index === driveFolderTrail.length - 1;
+                                    return (
+                                      <span className="dr-crumb-group" key={`${folder.id ?? "root"}-${index}`}>
+                                        <button
+                                          className={`dr-crumb ${isLastCrumb ? "active" : ""}`}
+                                          onClick={() => jumpToDriveFolder(index)}
+                                          type="button"
+                                        >
+                                          {folder.name}
+                                        </button>
+                                        {!isLastCrumb ? (
+                                          <ChevronRight aria-hidden="true" className="dr-crumb-sep" size={15} />
+                                        ) : null}
+                                      </span>
+                                    );
+                                  })}
+                                </nav>
+                              ) : (
+                                <h3 className="dr-collection-title">{driveCollectionLabel}</h3>
+                              )}
+                              <div className="dr-header-tools">
+                                <div aria-label="Layout" className="dr-view-toggle" role="group">
+                                  <button
+                                    aria-label="List layout"
+                                    className={`dr-view-button ${driveView === "list" ? "active" : ""}`}
+                                    onClick={() => setDriveView("list")}
+                                    title="List layout"
+                                    type="button"
+                                  >
+                                    <List aria-hidden="true" size={15} />
+                                  </button>
+                                  <button
+                                    aria-label="Grid layout"
+                                    className={`dr-view-button ${driveView === "grid" ? "active" : ""}`}
+                                    onClick={() => setDriveView("grid")}
+                                    title="Grid layout"
+                                    type="button"
+                                  >
+                                    <LayoutGrid aria-hidden="true" size={15} />
+                                  </button>
+                                </div>
+                                <button
+                                  aria-label="View details"
+                                  className={`dr-icon-button ${driveDetailsOpen ? "active" : ""}`}
+                                  onClick={() => setDriveDetailsOpen((open) => !open)}
+                                  title="View details"
+                                  type="button"
+                                >
+                                  <Info aria-hidden="true" size={16} />
+                                </button>
                               </div>
-                            ) : null}
+                            </div>
 
-                            {activeDriveFile.preview_link ? (
-                              <iframe
-                                className="drive-preview-frame"
-                                src={activeDriveFile.preview_link}
-                                title={activeDriveFile.name}
-                              />
-                            ) : activeDriveFile.thumbnail_link ? (
-                              <img alt={activeDriveFile.name} className="drive-preview-image" src={activeDriveFile.thumbnail_link} />
-                            ) : activeDriveFile.is_folder ? (
-                              <div className="chat-empty compact-empty-state">
-                                <h3>Folder selected</h3>
-                                <p className="panel-copy">Use the file list to open this folder and browse its contents.</p>
+                            {selectedDriveFileIds.length > 0 ? (
+                              <div className="dr-selection-bar">
+                                <button
+                                  aria-label="Clear selection"
+                                  className="dr-icon-button"
+                                  onClick={() => setSelectedDriveFileIds([])}
+                                  type="button"
+                                >
+                                  <X aria-hidden="true" size={15} />
+                                </button>
+                                <span className="dr-selection-count">{selectedDriveFileIds.length} selected</span>
+                                <span className="dr-selection-hint">shared with the assistant as context</span>
                               </div>
-                            ) : null}
-
-                            {activeDriveFile.description ? (
-                              <section className="calendar-detail-section">
-                                <h4>Description</h4>
-                                <p className="calendar-description">{activeDriveFile.description}</p>
-                              </section>
-                            ) : null}
-
-                            {activeDriveFile.owners.length ? (
-                              <section className="calendar-detail-section">
-                                <h4>Owners</h4>
-                                <div className="calendar-attendee-list">
-                                  {activeDriveFile.owners.map((owner) => (
-                                    <div className="calendar-attendee-row" key={`${owner.email ?? owner.display_name ?? "owner"}`}> 
-                                      <div className="calendar-attendee-copy">
-                                        <strong className="calendar-attendee-name">{owner.display_name ?? owner.email ?? "Unknown owner"}</strong>
-                                        {owner.email ? <span className="calendar-attendee-email">{owner.email}</span> : null}
+                            ) : (
+                              <div className="dr-chips">
+                                <div className="dr-chip-wrap">
+                                  <button
+                                    className={`dr-chip ${driveTypeFilter ? "active" : ""}`}
+                                    onClick={() => setDriveTypeMenuOpen((open) => !open)}
+                                    type="button"
+                                  >
+                                    <span>{driveTypeFilterLabel ?? "Type"}</span>
+                                    <ChevronDown aria-hidden="true" size={14} />
+                                  </button>
+                                  {driveTypeMenuOpen ? (
+                                    <>
+                                      <button
+                                        aria-label="Close menu"
+                                        className="dr-menu-backdrop"
+                                        onClick={() => setDriveTypeMenuOpen(false)}
+                                        type="button"
+                                      />
+                                      <div className="dr-menu" role="menu">
+                                        <button
+                                          className={`dr-menu-item ${driveTypeFilter === null ? "active" : ""}`}
+                                          onClick={() => {
+                                            setDriveTypeFilter(null);
+                                            setDriveTypeMenuOpen(false);
+                                          }}
+                                          type="button"
+                                        >
+                                          <span>All types</span>
+                                        </button>
+                                        {DRIVE_TYPE_FILTERS.map((entry) => (
+                                          <button
+                                            className={`dr-menu-item ${driveTypeFilter === entry.id ? "active" : ""}`}
+                                            key={entry.id}
+                                            onClick={() => {
+                                              setDriveTypeFilter(entry.id);
+                                              setDriveTypeMenuOpen(false);
+                                            }}
+                                            type="button"
+                                          >
+                                            <span>{entry.label}</span>
+                                          </button>
+                                        ))}
                                       </div>
+                                    </>
+                                  ) : null}
+                                </div>
+                                {driveQuery ? <span className="dr-results-note">Results for “{driveQuery}”</span> : null}
+                              </div>
+                            )}
+
+                            {driveCollection === "trash" ? (
+                              <p className="dr-trash-note">Items in the trash are deleted forever after 30 days.</p>
+                            ) : null}
+
+                            {driveLoading && !driveFiles.length ? (
+                              <div className="loading-state">
+                                <div className="loading-line" />
+                                <div className="loading-line short" />
+                                <div className="loading-line" />
+                              </div>
+                            ) : !visibleDriveFiles.length ? (
+                              <div className="chat-empty workspace-empty-state compact-empty-state">
+                                <h3>Nothing here</h3>
+                                <p className="panel-copy">
+                                  {driveTypeFilter
+                                    ? "No items match the current type filter."
+                                    : driveQuery
+                                      ? "No results for this search."
+                                      : "This view is empty."}
+                                </p>
+                              </div>
+                            ) : driveView === "list" ? (
+                              <div className="dr-table">
+                                <div className="dr-table-head">
+                                  <span className="dr-col-check" />
+                                  <button className="dr-col-name dr-sort" onClick={() => toggleDriveSort("name")} type="button">
+                                    <span>Name</span>
+                                    {driveSortKey === "name" ? (
+                                      <ArrowUp aria-hidden="true" className={`dr-sort-arrow ${driveSortDir === "desc" ? "desc" : ""}`} size={13} />
+                                    ) : null}
+                                  </button>
+                                  <span className="dr-col-owner">Owner</span>
+                                  <button className="dr-col-modified dr-sort" onClick={() => toggleDriveSort("modified")} type="button">
+                                    <span>Last modified</span>
+                                    {driveSortKey === "modified" ? (
+                                      <ArrowUp aria-hidden="true" className={`dr-sort-arrow ${driveSortDir === "desc" ? "desc" : ""}`} size={13} />
+                                    ) : null}
+                                  </button>
+                                  <button className="dr-col-size dr-sort" onClick={() => toggleDriveSort("size")} type="button">
+                                    <span>File size</span>
+                                    {driveSortKey === "size" ? (
+                                      <ArrowUp aria-hidden="true" className={`dr-sort-arrow ${driveSortDir === "desc" ? "desc" : ""}`} size={13} />
+                                    ) : null}
+                                  </button>
+                                  <span className="dr-col-actions" />
+                                </div>
+                                <div className="dr-table-body">
+                                  {visibleDriveFiles.map((file) => (
+                                    <div
+                                      className={`dr-row ${activeDriveFile?.id === file.id ? "active" : ""} ${selectedDriveFileIds.includes(file.id) ? "selected" : ""}`}
+                                      key={file.id}
+                                    >
+                                      <span className="dr-col-check">
+                                        <input
+                                          aria-label={`Share ${file.name} with the assistant`}
+                                          checked={selectedDriveFileIds.includes(file.id)}
+                                          className="gm-check dr-row-check"
+                                          onChange={() => toggleDriveSelection(file.id)}
+                                          type="checkbox"
+                                        />
+                                      </span>
+                                      <button
+                                        className="dr-row-main"
+                                        onClick={() => void selectDriveItem(file)}
+                                        onDoubleClick={() => openDriveItem(file)}
+                                        title={file.name}
+                                        type="button"
+                                      >
+                                        <span className="dr-col-name">
+                                          <DriveFileTypeIcon isFolder={file.is_folder} mimeType={file.mime_type} />
+                                          <span className="dr-file-name">{file.name}</span>
+                                          {file.shared ? <Users aria-hidden="true" className="dr-name-badge" size={13} /> : null}
+                                          {file.starred ? <Star aria-hidden="true" className="dr-name-badge" size={13} /> : null}
+                                        </span>
+                                        <span className="dr-col-owner">
+                                          <span
+                                            className="dr-owner-avatar"
+                                            style={{ background: gmailAvatarColor(file.owner_email ?? file.owner_name ?? "me") }}
+                                          >
+                                            {(file.owner_name ?? file.owner_email ?? "M").charAt(0).toUpperCase()}
+                                          </span>
+                                          <span className="dr-owner-name">{file.owner_name ?? file.owner_email ?? "me"}</span>
+                                        </span>
+                                        <span className="dr-col-modified">{formatDriveTimestamp(file.modified_time)}</span>
+                                        <span className="dr-col-size">
+                                          {file.is_folder ? "—" : file.size_bytes ? formatDriveFileSize(file.size_bytes) : "—"}
+                                        </span>
+                                      </button>
+                                      <span className="dr-col-actions">
+                                        <button
+                                          aria-label={`More actions for ${file.name}`}
+                                          className="dr-icon-button dr-row-action"
+                                          onClick={() => setDriveRowMenuId((current) => (current === file.id ? null : file.id))}
+                                          title="More actions"
+                                          type="button"
+                                        >
+                                          <MoreVertical aria-hidden="true" size={15} />
+                                        </button>
+                                        {driveRowMenuId === file.id ? (
+                                          <>
+                                            <button
+                                              aria-label="Close menu"
+                                              className="dr-menu-backdrop"
+                                              onClick={() => setDriveRowMenuId(null)}
+                                              type="button"
+                                            />
+                                            <div className="dr-menu dr-row-menu" role="menu">
+                                              {file.web_view_link ? (
+                                                <a
+                                                  className="dr-menu-item"
+                                                  href={file.web_view_link}
+                                                  onClick={() => setDriveRowMenuId(null)}
+                                                  rel="noreferrer noopener"
+                                                  target="_blank"
+                                                >
+                                                  <ExternalLink aria-hidden="true" size={15} />
+                                                  <span>Open in Drive</span>
+                                                </a>
+                                              ) : null}
+                                              <button
+                                                className="dr-menu-item"
+                                                onClick={() => {
+                                                  toggleDriveSelection(file.id);
+                                                  setDriveRowMenuId(null);
+                                                }}
+                                                type="button"
+                                              >
+                                                <Sparkles aria-hidden="true" size={15} />
+                                                <span>
+                                                  {selectedDriveFileIds.includes(file.id) ? "Remove from chat context" : "Use in chat"}
+                                                </span>
+                                              </button>
+                                              <button className="dr-menu-item" disabled title="Write support is coming next" type="button">
+                                                <Trash2 aria-hidden="true" size={15} />
+                                                <span>Move to trash</span>
+                                              </button>
+                                            </div>
+                                          </>
+                                        ) : null}
+                                      </span>
                                     </div>
                                   ))}
                                 </div>
-                              </section>
-                            ) : null}
+                              </div>
+                            ) : (
+                              <div className="dr-grid">
+                                {driveGridFolders.length ? (
+                                  <>
+                                    <p className="dr-grid-label">Folders</p>
+                                    <div className="dr-grid-folders">
+                                      {driveGridFolders.map((file) => (
+                                        <button
+                                          className={`dr-folder-chip ${activeDriveFile?.id === file.id ? "active" : ""}`}
+                                          key={file.id}
+                                          onClick={() => void selectDriveItem(file)}
+                                          onDoubleClick={() => openDriveItem(file)}
+                                          title={file.name}
+                                          type="button"
+                                        >
+                                          <Folder aria-hidden="true" className="dr-icon-folder" size={16} />
+                                          <span className="dr-file-name">{file.name}</span>
+                                        </button>
+                                      ))}
+                                    </div>
+                                  </>
+                                ) : null}
+                                {driveGridFiles.length ? (
+                                  <>
+                                    <p className="dr-grid-label">Files</p>
+                                    <div className="dr-grid-files">
+                                      {driveGridFiles.map((file) => (
+                                        <div
+                                          className={`dr-card ${activeDriveFile?.id === file.id ? "active" : ""} ${selectedDriveFileIds.includes(file.id) ? "selected" : ""}`}
+                                          key={file.id}
+                                        >
+                                          <input
+                                            aria-label={`Share ${file.name} with the assistant`}
+                                            checked={selectedDriveFileIds.includes(file.id)}
+                                            className="gm-check dr-card-check"
+                                            onChange={() => toggleDriveSelection(file.id)}
+                                            type="checkbox"
+                                          />
+                                          <button
+                                            className="dr-card-main"
+                                            onClick={() => void selectDriveItem(file)}
+                                            onDoubleClick={() => openDriveItem(file)}
+                                            title={file.name}
+                                            type="button"
+                                          >
+                                            <span className="dr-card-thumb">
+                                              {file.thumbnail_link ? (
+                                                <img alt="" loading="lazy" src={file.thumbnail_link} />
+                                              ) : (
+                                                <DriveFileTypeIcon isFolder={false} mimeType={file.mime_type} />
+                                              )}
+                                            </span>
+                                            <span className="dr-card-footer">
+                                              <DriveFileTypeIcon isFolder={false} mimeType={file.mime_type} />
+                                              <span className="dr-file-name">{file.name}</span>
+                                            </span>
+                                          </button>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  </>
+                                ) : null}
+                              </div>
+                            )}
                           </div>
-                        ) : (
-                          <div className="chat-empty workspace-empty-state">
-                            <h3>Select a file</h3>
-                            <p className="panel-copy">
-                              Open a Drive file to preview it here, or check multiple files and ask the assistant to act on the selection.
-                            </p>
-                          </div>
-                        )}
+
+                          {driveDetailsOpen ? (
+                            <aside className="dr-details">
+                              {driveDetailLoading && !activeDriveFile ? (
+                                <div className="loading-state">
+                                  <div className="loading-line" />
+                                  <div className="loading-line short" />
+                                  <div className="loading-line" />
+                                </div>
+                              ) : activeDriveFile ? (
+                                <>
+                                  <div className="dr-details-head">
+                                    <DriveFileTypeIcon isFolder={activeDriveFile.is_folder} mimeType={activeDriveFile.mime_type} />
+                                    <h3 className="dr-details-name">{activeDriveFile.name}</h3>
+                                    <button
+                                      aria-label="Close details"
+                                      className="dr-icon-button"
+                                      onClick={() => setDriveDetailsOpen(false)}
+                                      type="button"
+                                    >
+                                      <X aria-hidden="true" size={15} />
+                                    </button>
+                                  </div>
+                                  <div className="dr-details-scroll">
+                                    {activeDriveFile.preview_link && !activeDriveFile.is_folder ? (
+                                      <iframe
+                                        className="dr-details-preview"
+                                        src={activeDriveFile.preview_link}
+                                        title={activeDriveFile.name}
+                                      />
+                                    ) : activeDriveFile.thumbnail_link ? (
+                                      <img
+                                        alt={activeDriveFile.name}
+                                        className="dr-details-thumb"
+                                        src={activeDriveFile.thumbnail_link}
+                                      />
+                                    ) : null}
+
+                                    <h4 className="dr-details-sub">File details</h4>
+                                    <dl className="dr-details-meta">
+                                      <div>
+                                        <dt>Type</dt>
+                                        <dd>{driveMimeLabel(activeDriveFile.mime_type, activeDriveFile.is_folder)}</dd>
+                                      </div>
+                                      {activeDriveFile.size_bytes ? (
+                                        <div>
+                                          <dt>Size</dt>
+                                          <dd>{formatDriveFileSize(activeDriveFile.size_bytes)}</dd>
+                                        </div>
+                                      ) : null}
+                                      {activeDriveFile.owner_name || activeDriveFile.owner_email ? (
+                                        <div>
+                                          <dt>Owner</dt>
+                                          <dd>{activeDriveFile.owner_name ?? activeDriveFile.owner_email}</dd>
+                                        </div>
+                                      ) : null}
+                                      <div>
+                                        <dt>Modified</dt>
+                                        <dd>{formatDriveTimestamp(activeDriveFile.modified_time)}</dd>
+                                      </div>
+                                    </dl>
+
+                                    {activeDriveFile.description ? (
+                                      <>
+                                        <h4 className="dr-details-sub">Description</h4>
+                                        <p className="dr-details-description">{activeDriveFile.description}</p>
+                                      </>
+                                    ) : null}
+
+                                    <div className="dr-details-actions">
+                                      {activeDriveFile.web_view_link ? (
+                                        <a
+                                          className="secondary-button calendar-link-button"
+                                          href={activeDriveFile.web_view_link}
+                                          rel="noreferrer noopener"
+                                          target="_blank"
+                                        >
+                                          Open in Drive
+                                        </a>
+                                      ) : null}
+                                      {activeDriveFile.web_content_link ? (
+                                        <a
+                                          className="secondary-button calendar-link-button"
+                                          href={activeDriveFile.web_content_link}
+                                          rel="noreferrer noopener"
+                                          target="_blank"
+                                        >
+                                          <Download aria-hidden="true" size={14} />
+                                          Download
+                                        </a>
+                                      ) : null}
+                                      {activeDriveFile.export_links["application/pdf"] ? (
+                                        <a
+                                          className="secondary-button calendar-link-button"
+                                          href={activeDriveFile.export_links["application/pdf"]}
+                                          rel="noreferrer noopener"
+                                          target="_blank"
+                                        >
+                                          Export PDF
+                                        </a>
+                                      ) : null}
+                                    </div>
+                                  </div>
+                                </>
+                              ) : (
+                                <div className="dr-details-empty">
+                                  <Info aria-hidden="true" size={22} />
+                                  <p>Select an item to see the details</p>
+                                </div>
+                              )}
+                            </aside>
+                          ) : null}
+                        </div>
                       </section>
+
                     </>
                   ) : activeGenericPanelService ? (
                     <>

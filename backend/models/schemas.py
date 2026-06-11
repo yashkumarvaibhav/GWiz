@@ -81,9 +81,28 @@ class SessionDetailResponse(BaseModel):
     pending_confirmation: ConfirmationRecord | None = None
 
 
+class PanelSnapshot(BaseModel):
+    service: str
+    fetched_at: str
+    payload: dict[str, Any]
+
+
+class ViewContextAttachment(BaseModel):
+    upload_id: str
+    filename: str = "attachment"
+    mime_type: str = "application/octet-stream"
+    size_bytes: int | None = None
+
+
 class ViewContext(BaseModel):
     active_service: str
     selection: list[dict[str, Any]] = []
+    # Both fields must be declared: pydantic's default extra="ignore" was
+    # silently dropping panel_snapshot before it ever reached
+    # view_context_json (B4 grounding) — declared fields survive the
+    # model_dump_json round-trip.
+    panel_snapshot: PanelSnapshot | None = None
+    attachments: list[ViewContextAttachment] | None = None
 
 
 class PostMessageRequest(BaseModel):

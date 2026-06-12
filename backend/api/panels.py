@@ -1020,6 +1020,43 @@ def _safe_run_panel_gws(user_id: str, argv: list[str]) -> dict[str, Any]:
         return {}
 
 
+def _classroom_user_profile(user_id: str, payload: Mapping[str, Any]) -> dict[str, Any]:
+    """Shape a userProfiles.get response into {user_id, name, photo_url}."""
+    name = payload.get("name") if isinstance(payload.get("name"), Mapping) else {}
+    photo = _clean_text(str(payload.get("photoUrl") or ""))
+    if photo.startswith("//"):
+        photo = f"https:{photo}"
+    return {
+        "user_id": user_id,
+        "name": _clean_text(str(name.get("fullName") or "")) or None,
+        "photo_url": photo or None,
+    }
+
+
+def _enrich_courses_with_owner(user_id: str, rows: list[dict[str, Any]]) -> None:
+    """Resolve each course's ownerId to a teacher name + photo, in place.
+
+    Classroom's courses.list returns only ownerId; the real home cards show
+    the teacher's name and avatar on the banner. We resolve the unique owner
+    ids via userProfiles.get (1-2 calls at this scale) and tolerate failures
+    so a profile we can't read just leaves the card without a teacher line.
+    """
+    owner_ids = {str(row.get("owner_id")) for row in rows if row.get("owner_id")}
+    profiles: dict[str, dict[str, Any]] = {}
+    for owner_id in owner_ids:
+        profile_payload = _safe_run_panel_gws(
+            user_id,
+            ["classroom", "userProfiles", "get", "--params", json.dumps({"userId": owner_id})],
+        )
+        if profile_payload:
+            profiles[owner_id] = _classroom_user_profile(owner_id, profile_payload)
+    for row in rows:
+        profile = profiles.get(str(row.get("owner_id")))
+        if profile:
+            row["owner_name"] = profile["name"]
+            row["owner_photo_url"] = profile["photo_url"]
+
+
 def _classroom_person_row(person: Mapping[str, Any]) -> dict[str, Any]:
     profile = person.get("profile") if isinstance(person.get("profile"), Mapping) else {}
     name = profile.get("name") if isinstance(profile.get("name"), Mapping) else {}
@@ -2044,6 +2081,8 @@ def list_classroom_courses_generic(
             or lowered_query in str(row.get("section") or "").lower()
             or lowered_query in str(row.get("owner_id") or "").lower()
         ]
+
+    _enrich_courses_with_owner(current_user.id, rows)
 
     return GenericPanelListResponse(
         service="classroom",

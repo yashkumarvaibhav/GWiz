@@ -40,12 +40,16 @@ def _decode_raw(raw: str) -> str:
 def test_send_builds_rfc822_with_threading_headers(monkeypatch) -> None:
     captured: dict[str, object] = {}
 
-    def fake_mutation(user_id: str, argv: list[str]) -> dict[str, object]:
+    # Sends travel over REST (`raw` must live in the request body — the gws
+    # CLI's --params mapping can't express that), so stub _google_rest.
+    def fake_rest(user_id, method, url, **kwargs):
         captured["user_id"] = user_id
-        captured["argv"] = argv
+        captured["method"] = method
+        captured["url"] = url
+        captured["json_body"] = kwargs.get("json_body")
         return {"id": "msg-9", "threadId": "thread-7", "labelIds": ["SENT"]}
 
-    monkeypatch.setattr(panels, "_run_panel_gws_mutation", fake_mutation)
+    monkeypatch.setattr(panels, "_google_rest", fake_rest)
 
     response = panels.send_gmail_message(
         GmailSendRequest(
@@ -64,9 +68,9 @@ def test_send_builds_rfc822_with_threading_headers(monkeypatch) -> None:
     assert response.thread_id == "thread-7"
     assert response.label_ids == ["SENT"]
 
-    argv = captured["argv"]
-    assert argv[:5] == ["gmail", "users", "messages", "send", "--params"]
-    params = json.loads(argv[5])
+    assert captured["method"] == "POST"
+    assert str(captured["url"]).endswith("/users/me/messages/send")
+    params = captured["json_body"]
     assert params["threadId"] == "thread-7"
 
     decoded = _decode_raw(params["raw"])
@@ -107,7 +111,7 @@ def test_send_invalidates_cached_gmail_reads(monkeypatch) -> None:
     panels._panel_cache_put(("gmail_list", "user-2", "INBOX", "", "", 50), "other-user")
     panels._panel_cache_put(("gmail_attachment", "user-1", "m", "a"), b"bytes")
 
-    monkeypatch.setattr(panels, "_run_panel_gws_mutation", lambda *_: {"id": "msg-1"})
+    monkeypatch.setattr(panels, "_google_rest", lambda *a, **k: {"id": "msg-1"})
     panels.send_gmail_message(
         GmailSendRequest(to=["alice@example.com"], subject="Hi"),
         current_user=_user(),

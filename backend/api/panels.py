@@ -1583,15 +1583,21 @@ def modify_gmail_thread(
             detail="No supported label changes requested.",
         )
 
-    params: dict[str, Any] = {"userId": "me", "id": thread_id}
+    # REST, not the gws CLI: the CLI does not mark addLabelIds/removeLabelIds
+    # as repeated, so it stringifies the array (["UNREAD"]) into a single
+    # bogus label id and Gmail rejects it with `Invalid label: ["UNREAD"]`.
+    # The REST modify endpoint takes the JSON arrays directly.
+    body: dict[str, Any] = {}
     if add_labels:
-        params["addLabelIds"] = add_labels
+        body["addLabelIds"] = add_labels
     if remove_labels:
-        params["removeLabelIds"] = remove_labels
+        body["removeLabelIds"] = remove_labels
 
-    payload = _run_panel_gws_mutation(
+    payload = _google_rest(
         current_user.id,
-        ["gmail", "users", "threads", "modify", "--params", json.dumps(params)],
+        "POST",
+        f"https://gmail.googleapis.com/gmail/v1/users/me/threads/{thread_id}/modify",
+        json_body=body,
     )
     _invalidate_gmail_cache(current_user.id)
     return {"id": str(payload.get("id") or thread_id)}

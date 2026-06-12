@@ -126,11 +126,14 @@ def test_send_invalidates_cached_gmail_reads(monkeypatch) -> None:
 def test_modify_filters_labels_to_allowlist(monkeypatch) -> None:
     captured: dict[str, object] = {}
 
-    def fake_mutation(user_id: str, argv: list[str]) -> dict[str, object]:
-        captured["argv"] = argv
+    # Modify goes over REST (the gws CLI stringifies the label arrays into a
+    # bogus single label id — "Invalid label: [UNREAD]"), so stub _google_rest.
+    def fake_rest(user_id, method, url, **kwargs):
+        captured["url"] = url
+        captured["json_body"] = kwargs.get("json_body")
         return {"id": "thread-1"}
 
-    monkeypatch.setattr(panels, "_run_panel_gws_mutation", fake_mutation)
+    monkeypatch.setattr(panels, "_google_rest", fake_rest)
 
     result = panels.modify_gmail_thread(
         "thread-1",
@@ -139,9 +142,10 @@ def test_modify_filters_labels_to_allowlist(monkeypatch) -> None:
     )
 
     assert result == {"id": "thread-1"}
-    params = json.loads(captured["argv"][5])
-    assert params["addLabelIds"] == ["STARRED"]
-    assert params["removeLabelIds"] == ["UNREAD"]
+    assert str(captured["url"]).endswith("/threads/thread-1/modify")
+    body = captured["json_body"]
+    assert body["addLabelIds"] == ["STARRED"]
+    assert body["removeLabelIds"] == ["UNREAD"]
 
 
 def test_modify_rejects_unsupported_labels_only() -> None:

@@ -1,9 +1,12 @@
 """Staged uploads for agent-mediated file hand-off.
 
 Storage rules (user-set):
-- Only agent-mediated attachments are staged here, for at most 24 hours.
-- The staged bytes are deleted immediately after a successful hand-off
-  (``mark_consumed``); the row stays as an audit trail.
+- Only agent-mediated attachments are staged here, for at most 24 hours,
+  after which ``purge_expired_uploads`` deletes the bytes.
+- A successful Drive hand-off marks the row ``consumed`` (audit trail) but
+  keeps the bytes until the 24 h TTL, so the SAME file can still be read
+  after it was uploaded — needed for multi-action turns like "explain this
+  and send it". A consumed row is no longer offered for re-upload.
 - Direct panel uploads stream straight through to Google and never touch
   this store.
 """
@@ -83,6 +86,11 @@ def list_staged_uploads(user_id: str) -> list[dict[str, Any]]:
 
 
 def get_staged_upload(user_id: str, upload_id: str) -> dict[str, Any] | None:
+    """A still-stageable upload: only 'staged' rows (not yet handed off).
+
+    This gates the upload affordance and the [ATTACHMENTS] "uploadable"
+    announcement, so a file is never offered for upload twice.
+    """
     with connect() as connection:
         row = connection.execute(
             "SELECT * FROM uploads WHERE id = ? AND user_id = ? AND status = 'staged'"
@@ -92,8 +100,24 @@ def get_staged_upload(user_id: str, upload_id: str) -> dict[str, Any] | None:
     return _row_to_dict(row) if row else None
 
 
+def get_readable_upload(user_id: str, upload_id: str) -> dict[str, Any] | None:
+    """An upload whose bytes are still readable: 'staged' OR 'consumed'.
+
+    Reading does not consume; a file uploaded earlier this conversation is
+    still readable until the 24 h TTL purges it. Order-independence for
+    read+upload turns depends on this.
+    """
+    with connect() as connection:
+        row = connection.execute(
+            "SELECT * FROM uploads WHERE id = ? AND user_id = ?"
+            " AND status IN ('staged', 'consumed') AND expires_at > ?",
+            (upload_id, user_id, utc_now()),
+        ).fetchone()
+    return _row_to_dict(row) if row else None
+
+
 def read_staged_bytes(user_id: str, upload_id: str) -> tuple[dict[str, Any], bytes] | None:
-    record = get_staged_upload(user_id, upload_id)
+    record = get_readable_upload(user_id, upload_id)
     if record is None:
         return None
     with connect() as connection:
@@ -118,10 +142,15 @@ def delete_upload(user_id: str, upload_id: str) -> bool:
 
 
 def mark_consumed(user_id: str, upload_id: str, consumed_into: str) -> None:
-    """Record a successful hand-off and delete the staged bytes right away."""
+    """Record a successful Drive hand-off.
+
+    Keeps the bytes (until the 24 h TTL) so the same file stays readable
+    after upload; flips status to 'consumed' so it is not offered for
+    re-upload. purge_expired_uploads deletes the bytes at expiry.
+    """
     with connect() as connection:
         row = connection.execute(
-            "SELECT stored_path FROM uploads WHERE id = ? AND user_id = ?",
+            "SELECT id FROM uploads WHERE id = ? AND user_id = ?",
             (upload_id, user_id),
         ).fetchone()
         if row is None:
@@ -130,14 +159,14 @@ def mark_consumed(user_id: str, upload_id: str, consumed_into: str) -> None:
             "UPDATE uploads SET status = 'consumed', consumed_at = ?, consumed_into = ? WHERE id = ?",
             (utc_now(), consumed_into, upload_id),
         )
-    Path(row["stored_path"]).unlink(missing_ok=True)
 
 
 def purge_expired_uploads() -> int:
-    """Delete bytes for expired staged rows; keep the rows as 'expired'."""
+    """Delete bytes for any expired staged/consumed rows; mark them 'expired'."""
     with connect() as connection:
         rows = connection.execute(
-            "SELECT id, stored_path FROM uploads WHERE status = 'staged' AND expires_at <= ?",
+            "SELECT id, stored_path FROM uploads"
+            " WHERE status IN ('staged', 'consumed') AND expires_at <= ?",
             (utc_now(),),
         ).fetchall()
         for row in rows:

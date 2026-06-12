@@ -2420,21 +2420,29 @@ def list_people_generic(
         }
         if page_token:
             params["pageToken"] = page_token
-        if trimmed_query:
-            params["query"] = trimmed_query
-            payload = _google_rest(
-                current_user.id,
-                "GET",
-                f"{_PEOPLE_API_BASE}/people:searchDirectoryPeople",
-                params=params,
-            )
-        else:
-            payload = _google_rest(
-                current_user.id,
-                "GET",
-                f"{_PEOPLE_API_BASE}/people:listDirectoryPeople",
-                params=params,
-            )
+        try:
+            if trimmed_query:
+                params["query"] = trimmed_query
+                payload = _google_rest(
+                    current_user.id,
+                    "GET",
+                    f"{_PEOPLE_API_BASE}/people:searchDirectoryPeople",
+                    params=params,
+                )
+            else:
+                payload = _google_rest(
+                    current_user.id,
+                    "GET",
+                    f"{_PEOPLE_API_BASE}/people:listDirectoryPeople",
+                    params=params,
+                )
+        except HTTPException as error:
+            # Consumer accounts have no domain directory; contacts.google.com
+            # simply hides the section, so show it empty instead of erroring.
+            if "domain user" in str(error.detail).lower():
+                payload = {}
+            else:
+                raise
         people = payload.get("people", [])
 
     rows = [

@@ -34,7 +34,12 @@ from backend.persistence.db import (
 from backend.services.gws import ExecutionOutcome, execute_workspace_argv, resolve_gws_binary, run_gws
 from backend.services.gws_compose import execute_compose as _execute_compose, known_composer_keys
 from backend.services.google_oauth import refresh_google_access_token
-from backend.services.uploads_store import get_staged_upload, mark_consumed, read_staged_bytes
+from backend.services.uploads_store import (
+    get_readable_upload,
+    get_staged_upload,
+    mark_consumed,
+    read_staged_bytes,
+)
 
 # Verb sets + risk classification moved to backend.core.confirmation_flow in
 # phase 4b; re-imported here to keep the previously-public symbol names.
@@ -903,15 +908,21 @@ def _build_system_instruction(
         "- If something in USER CONTEXT becomes outdated and the user gives you a correction, call `remember` again with the same key to overwrite it.\n\n"
         "Rules:\n"
         "- You have access to gws_help, gws_schema, gws_exec, gws_compose, present_table, drive_upload_staged, read_staged_attachment, and remember.\n"
+        "- drive_upload_staged and read_staged_attachment are FIRST-CLASS tools, not gws CLI commands — call them directly. Never pass their names to gws_help or gws_schema (those are only for real gws methods like gmail.users.messages.send); doing so just wastes a step.\n"
         "- When the user turn carries an [ATTACHMENTS] block: to answer questions about an attachment's CONTENT (what's in it, summarize it, extract from it), call read_staged_attachment with its upload_id — never hunt for the file in Gmail or Drive. To put it into Drive, call drive_upload_staged. Upload ONLY when the user explicitly asked for an upload; reading or discussing a file is NOT permission to upload it.\n"
-        "- Staged attachments can currently ONLY be read or uploaded to Drive. Emailing an attachment and Classroom submissions are NOT supported yet. If asked, say so plainly in one short reply and offer the working alternatives: upload to Drive and email the file's link, or attach the file directly in the Gmail panel's compose window. Do NOT attempt workarounds with gws_exec.\n"
+        "- ORDER MATTERS: drive_upload_staged CONSUMES the staged copy (it is deleted right after a successful upload). If one turn needs BOTH the content AND an upload of the same file (e.g. 'explain this and send it'), call read_staged_attachment FIRST, then drive_upload_staged, then the email send. Reading after uploading fails because the staged copy is already gone.\n"
+        "- 'Email the link' / 'upload and send the link' IS supported and is the normal path: call drive_upload_staged (its result includes a webViewLink), then prepare a gmail send whose BODY contains that link (a mutation — it goes through the confirmation step). Do this in the same turn; the upload result is right there in your context. Only sending the file itself AS A RAW ATTACHMENT is unsupported — if the user explicitly wants the bytes attached to the email (not a link), say that one capability isn't available yet and offer the Drive-link email or the Gmail panel's own attach button.\n"
+        "- Classroom submissions/turn-in are NOT supported yet; say so plainly if asked. Do NOT attempt workarounds with gws_exec.\n"
         "- After a drive_upload_staged or read_staged_attachment call, confirm the outcome in plain prose (e.g. 'Uploaded `file.pdf` to My Drive — [open it](link)'). Do NOT call present_table for a single upload or read result — present_table is for multi-row tool-grounded data, and an upload/read confirmation is not tabular.\n"
+        "- When a tool you called this turn returned exit_code 0 with a real result (a Drive id, a webViewLink, extracted text), that action SUCCEEDED — report it as done. NEVER tell the user an upload or read failed when its tool result shows success; describe what actually happened.\n"
         "- When the user turn carries an [ATTACHMENTS] block and they ask to upload: state the destination folder before uploading; when the user names a folder, resolve its id with a gws_exec drive files list query first, and omit parent_id only for My Drive root.\n"
         "- If several folders match the named destination, ask the user which one in plain prose (one short line per candidate, e.g. name + created date) — NEVER use present_table for that disambiguation.\n"
         "- Read-only gws_exec calls run immediately. Mutating or destructive ones are held for user confirmation before execution.\n"
         "- User turns may include panel selection context. Treat references like this, these, selected thread, or selected message as referring to that context.\n"
         "- Never invent CLI flags, methods, or tool results.\n"
         "- When a user asks to compose, send, label, archive, or trash, you may prepare a gws_exec mutation argv for confirmation.\n"
+        "- To send a Gmail message, call gws_exec with STRUCTURED params and let the backend build the MIME: ['gmail','users','messages','send','--params','{\"to\":\"a@b.com\",\"subject\":\"...\",\"body\":\"...\"}']. Use the plain to/cc/bcc/subject/body fields — do NOT hand-build or base64-encode a `raw` field (that's what stalls you). cc/bcc are optional; threadId only for replies. This one call is the whole send; it is held for confirmation.\n"
+        "- When the user gives you a recipient address and asks to send a NEW message (e.g. 'send the link to a@b.com'), compose and send it directly with the structured call above. Do NOT search the mailbox (messages.list, thread_summary) first — there is no existing thread to find; searching just wastes the turn.\n"
         "- For Calendar meeting invites, resolve attendees and verify the attendee's free/busy calendar before preparing an event insert.\n"
         "- If a Calendar attendee is ambiguous, ask the user to choose or provide an email address.\n"
         "- Keep responses concise and grounded in the tool results.\n"
@@ -1302,12 +1313,28 @@ def _drive_upload_staged_tool(user_id: str, raw_args: Mapping[str, Any]) -> Tool
     if not upload_id:
         return _tool_error("drive_upload_staged", argv, "Missing required argument: upload_id.")
 
+    # Upload only a still-staged file: a 'consumed' row was already uploaded
+    # this conversation (its bytes linger only so it stays readable). Gating
+    # on staged-only here prevents a duplicate upload.
+    if get_staged_upload(user_id, upload_id) is None:
+        if get_readable_upload(user_id, upload_id) is not None:
+            return _tool_error(
+                "drive_upload_staged",
+                argv,
+                "This attachment was already uploaded to Drive earlier in this conversation. "
+                "Reuse that file instead of uploading it again.",
+            )
+        return _tool_error(
+            "drive_upload_staged",
+            argv,
+            "No staged attachment with that upload_id — it may have expired (24 h limit).",
+        )
     staged = read_staged_bytes(user_id, upload_id)
     if staged is None:
         return _tool_error(
             "drive_upload_staged",
             argv,
-            "No staged attachment with that upload_id — it may have expired (24 h limit) or already been uploaded.",
+            "No staged attachment with that upload_id — it may have expired (24 h limit).",
         )
     record, data = staged
 
@@ -1593,19 +1620,24 @@ def _handle_llm_turn(
             metadata={"service": snapshot.argv[0], "tool_call_id": snapshot.id},
         )
 
-    # Agent-mediated attachments: staged files from this conversation are
-    # announced so drive_upload_staged can hand them to Drive. Only ids the
-    # store still holds as 'staged' survive — consumed and expired uploads
-    # disappear from the announcement automatically.
+    # Agent-mediated attachments: files from this conversation whose bytes the
+    # store still holds (staged OR already-uploaded-but-readable). Expired
+    # uploads drop out. Each line notes whether the file is still uploadable
+    # or was already handed to Drive, so the model reads vs uploads correctly.
     turn_attachments = [
         item
         for item in _extract_turn_attachments(conversation_history)
-        if get_staged_upload(user_id, item["upload_id"]) is not None
+        if get_readable_upload(user_id, item["upload_id"]) is not None
     ]
     if turn_attachments:
         attachment_lines = "\n".join(
             f"- {item['filename']} ({item['mime_type']}, {item.get('size_bytes') or '?'} bytes) "
             f"upload_id={item['upload_id']}"
+            + (
+                "  [already uploaded to Drive — readable, do NOT re-upload]"
+                if get_staged_upload(user_id, item["upload_id"]) is None
+                else ""
+            )
             for item in turn_attachments
         )
         contents.append(
@@ -1616,8 +1648,10 @@ def _handle_llm_turn(
                     "conversation. Read one's content with read_staged_attachment; "
                     "put one into Google Drive with drive_upload_staged (only when "
                     "the user asked for an upload — state the destination folder "
-                    "first; omit parent_id for My Drive root). Emailing attachments "
-                    "is not supported yet:\n"
+                    "first; omit parent_id for My Drive root). To 'email the link', "
+                    "upload first, then send a gmail message whose body has the "
+                    "returned webViewLink (supported). Sending the file as a raw "
+                    "email attachment is not supported yet:\n"
                     + attachment_lines
                 ))],
             )
@@ -1647,6 +1681,11 @@ def _handle_llm_turn(
     # §5 R2 + §14 PR-2 #15).
     markdown_table_retries_used = 0
     present_table_failures = 0
+    # Multi-action attachment turns (read + upload + email) can hit the
+    # transient empty-response glitch more than once; allow a couple of
+    # nudged retries before giving up.
+    empty_response_recoveries = 0
+    MAX_EMPTY_RESPONSE_RECOVERIES = 2
 
     total_step_budget = MAX_LLM_TOOL_STEPS + VERIFICATION_RETRY_EXTRA
     for step_index in range(total_step_budget):
@@ -1671,6 +1710,30 @@ def _handle_llm_turn(
         )
 
         if not response.text and not response.function_calls:
+            # An empty response (no text, no function call) is usually a
+            # transient gemini-3.x glitch where the model returned only a
+            # "thought" part. It happens both on the first call and mid-loop
+            # right after a tool succeeds. Breaking immediately surfaces a
+            # misleading "couldn't reach the planner" / "tool-loop limit"
+            # message even though the providers are healthy. Retry once with
+            # a nudge to commit before giving up.
+            if empty_response_recoveries < MAX_EMPTY_RESPONSE_RECOVERIES:
+                empty_response_recoveries += 1
+                nudge = (
+                    "Continue: finish the user's request now. Report what the "
+                    "tools you already called accomplished (include any Drive "
+                    "links or extracted content), and if an action still remains "
+                    "(e.g. sending an email) issue that tool call. Do not reply "
+                    "with an empty message."
+                    if tool_calls
+                    else (
+                        "Please respond now: either call a tool to make progress "
+                        "on the user's request, or give your final answer. Do not "
+                        "reply with an empty message."
+                    )
+                )
+                contents.append(types.Content(role="user", parts=[types.Part(text=nudge)]))
+                continue
             break
 
         if not response.function_calls:

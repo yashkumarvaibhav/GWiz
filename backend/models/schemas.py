@@ -293,6 +293,7 @@ class CalendarListEntry(BaseModel):
     primary: bool = False
     access_role: str | None = None
     selected: bool = False
+    background_color: str | None = None
 
 
 class CalendarListResponse(BaseModel):

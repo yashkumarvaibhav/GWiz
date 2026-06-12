@@ -507,6 +507,7 @@ export type CalendarListEntry = {
   primary: boolean;
   access_role?: string | null;
   selected: boolean;
+  background_color?: string | null;
 };
 
 export type CalendarListResponse = {

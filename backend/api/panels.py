@@ -1711,6 +1711,7 @@ def list_calendars(current_user: CurrentUser = Depends(get_current_user)) -> Cal
                 primary=bool(item.get("primary")),
                 access_role=_clean_text(str(item.get("accessRole") or "")) or None,
                 selected=bool(item.get("selected")) or bool(item.get("primary")),
+                background_color=_clean_text(str(item.get("backgroundColor") or "")) or None,
             )
         )
     entries.sort(key=lambda entry: (not entry.primary, entry.summary.lower()))

@@ -26,7 +26,7 @@ def test_list_calendars_filters_hidden_and_sorts_primary_first(monkeypatch) -> N
         assert url.endswith("/users/me/calendarList")
         return {
             "items": [
-                {"id": "z@group.calendar.google.com", "summary": "Zeta team", "accessRole": "reader", "selected": True},
+                {"id": "z@group.calendar.google.com", "summary": "Zeta team", "accessRole": "reader", "selected": True, "backgroundColor": "#9fe1e7"},
                 {"id": "hidden@x", "summary": "Hidden", "hidden": True},
                 {"id": "user@example.com", "summary": "user@example.com", "primary": True, "accessRole": "owner"},
                 {"id": "a@group.calendar.google.com", "summary": "Alpha", "accessRole": "writer"},
@@ -45,6 +45,8 @@ def test_list_calendars_filters_hidden_and_sorts_primary_first(monkeypatch) -> N
     assert result.calendars[0].primary is True
     assert result.calendars[0].selected is True
     assert result.calendars[1].selected is False
+    assert result.calendars[2].background_color == "#9fe1e7"
+    assert result.calendars[1].background_color is None
 
 
 def test_create_event_builds_timed_body_with_guests_and_meet(monkeypatch) -> None:

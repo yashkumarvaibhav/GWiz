@@ -938,12 +938,23 @@ const CALENDAR_VIEW_OPTIONS: Array<{ id: CalendarViewMode; label: string; shortc
 
 const CALENDAR_WEEKDAY_INITIALS = ["S", "M", "T", "W", "T", "F", "S"];
 
-// Calendars keep the app palette, but with a hard mine-vs-theirs split:
-// the primary calendar is the bright accent teal, every other calendar
-// hashes into muted ink/dark tones so subscribed calendars read as "not
-// mine" at a glance (the Classroom tints were all teal-family and could
-// collide with the accent).
-const CALENDAR_OTHER_CALENDAR_COLORS = ["#4d4d4d", "#666666", "#2f7e7a", "#808080", "#5f7a78"];
+// Calendar identity colors are exempt from the app's graphic-identity
+// palette (it is too small to tell calendars apart): we show each
+// calendar in the color Google assigned it (calendarList backgroundColor),
+// so the panel matches what the user already sees on calendar.google.com.
+// This hash palette is only the fallback when the API returns no color —
+// distinct hues, all readable with computed text color.
+const CALENDAR_FALLBACK_COLORS = [
+  "#7986cb",
+  "#33b679",
+  "#8e24aa",
+  "#e67c73",
+  "#039be5",
+  "#f4511e",
+  "#0b8043",
+  "#3f51b5",
+  "#616161",
+];
 
 function calendarColor(calendarId: string, primary = false): string {
   if (primary || calendarId === "primary") {
@@ -953,7 +964,23 @@ function calendarColor(calendarId: string, primary = false): string {
   for (let index = 0; index < calendarId.length; index += 1) {
     hash = (hash * 31 + calendarId.charCodeAt(index)) | 0;
   }
-  return CALENDAR_OTHER_CALENDAR_COLORS[Math.abs(hash) % CALENDAR_OTHER_CALENDAR_COLORS.length];
+  return CALENDAR_FALLBACK_COLORS[Math.abs(hash) % CALENDAR_FALLBACK_COLORS.length];
+}
+
+// Google calendar colors include light pastels where white text is
+// unreadable; pick dark ink instead when the background is bright.
+function calendarChipTextColor(background: string): string {
+  const hex = background.replace("#", "");
+  if (hex.length !== 6) {
+    return "#ffffff";
+  }
+  const red = parseInt(hex.slice(0, 2), 16);
+  const green = parseInt(hex.slice(2, 4), 16);
+  const blue = parseInt(hex.slice(4, 6), 16);
+  if (Number.isNaN(red) || Number.isNaN(green) || Number.isNaN(blue)) {
+    return "#ffffff";
+  }
+  return 0.299 * red + 0.587 * green + 0.114 * blue > 170 ? "#333333" : "#ffffff";
 }
 
 const CALENDAR_HIDDEN_STORAGE_KEY = "gwiz.calendar.hiddenCalendars";
@@ -4477,8 +4504,12 @@ export default function App() {
   const calendarNow = new Date();
   const calendarRailVisible = calendarRailOpen ?? servicePaneWidth >= 700;
   const calendarPrimaryId = calendars.find((entry) => entry.primary)?.id ?? "primary";
-  const calendarEventColor = (event: CalendarEventSummary) =>
-    calendarColor(event.calendar_id, event.calendar_id === calendarPrimaryId);
+  // Each calendar shows in its real Google-assigned color so the panel
+  // matches calendar.google.com; the hash palette only covers gaps.
+  const calendarDisplayColor = (calendarId: string) =>
+    calendars.find((entry) => entry.id === calendarId)?.background_color ??
+    calendarColor(calendarId, calendarId === calendarPrimaryId);
+  const calendarEventColor = (event: CalendarEventSummary) => calendarDisplayColor(event.calendar_id);
 
   const calendarGridDays: Date[] = (() => {
     if (activeService !== "calendar" || (calendarView !== "day" && calendarView !== "week") || calendarSearchQuery) {
@@ -6590,7 +6621,7 @@ export default function App() {
                                   />
                                   <span
                                     className="cal-cal-dot"
-                                    style={{ background: calendarColor(entry.id, entry.primary) }}
+                                    style={{ background: calendarDisplayColor(entry.id) }}
                                   />
                                   <span className="cal-cal-name">
                                     {entry.primary ? (user?.name?.trim() || entry.summary) : entry.summary}
@@ -6659,7 +6690,10 @@ export default function App() {
                                                 y: clickEvent.clientY,
                                               })
                                             }
-                                            style={{ background: calendarEventColor(event) }}
+                                            style={{
+                                              background: calendarEventColor(event),
+                                              color: calendarChipTextColor(calendarEventColor(event)),
+                                            }}
                                             type="button"
                                           >
                                             {event.title}
@@ -6748,6 +6782,7 @@ export default function App() {
                                           }
                                           style={{
                                             background: calendarEventColor(placement.event),
+                                            color: calendarChipTextColor(calendarEventColor(placement.event)),
                                             gridColumn: `${placement.startColumn + 1} / span ${placement.span}`,
                                           }}
                                           type="button"
@@ -6800,6 +6835,7 @@ export default function App() {
                                           }}
                                           style={{
                                             background: calendarEventColor(placement.event),
+                                            color: calendarChipTextColor(calendarEventColor(placement.event)),
                                             height: placement.height,
                                             left: `${placement.leftPercent}%`,
                                             top: placement.top,
@@ -6898,12 +6934,7 @@ export default function App() {
                                 <div className="cal-popover-head">
                                   <span
                                     className="cal-popover-swatch"
-                                    style={{
-                                      background: calendarColor(
-                                        activeCalendarEvent.calendar_id,
-                                        activeCalendarEvent.calendar_id === calendarPrimaryId,
-                                      ),
-                                    }}
+                                    style={{ background: calendarDisplayColor(activeCalendarEvent.calendar_id) }}
                                   />
                                   <div>
                                     <h4 className="cal-popover-title">{activeCalendarEvent.title}</h4>

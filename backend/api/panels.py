@@ -28,12 +28,18 @@ from backend.models.schemas import (
     CalendarEventSummary,
     CalendarListEntry,
     CalendarListResponse,
+    ChatMessageItem,
+    ChatMessageSendRequest,
+    ChatSpaceMember,
+    ChatSpaceMessagesResponse,
+    ContactCreateRequest,
     DriveFileDetail,
     DriveAboutResponse,
     DriveFileListResponse,
     DriveFolderCreateRequest,
     DriveFileSummary,
     DriveOwner,
+    EditorFileCreateRequest,
     GenericPanelCollection,
     GenericPanelColumn,
     GenericPanelConfigResponse,
@@ -47,6 +53,9 @@ from backend.models.schemas import (
     GmailThreadMessage,
     GmailThreadModifyRequest,
     GmailThreadSummary,
+    TaskCreateRequest,
+    TaskListCreateRequest,
+    TaskStatusRequest,
 )
 
 
@@ -57,12 +66,20 @@ DRIVE_FOLDER_MIME = "application/vnd.google-apps.folder"
 GOOGLE_DOC_MIME = "application/vnd.google-apps.document"
 GOOGLE_SHEET_MIME = "application/vnd.google-apps.spreadsheet"
 GOOGLE_SLIDES_MIME = "application/vnd.google-apps.presentation"
-PEOPLE_LIST_FIELDS = "names,emailAddresses,organizations,phoneNumbers"
-PEOPLE_DETAIL_FIELDS = "names,emailAddresses,organizations,phoneNumbers,biographies,photos"
+PEOPLE_LIST_FIELDS = "names,emailAddresses,organizations,phoneNumbers,photos"
+PEOPLE_DETAIL_FIELDS = "names,emailAddresses,organizations,phoneNumbers,biographies,photos,addresses,urls"
+# otherContacts.list only accepts this restricted readMask.
+PEOPLE_OTHER_FIELDS = "names,emailAddresses,phoneNumbers,photos"
+_PEOPLE_API_BASE = "https://people.googleapis.com/v1"
+_PEOPLE_COLLECTIONS = (
+    GenericPanelCollection(id="contacts", label="Contacts"),
+    GenericPanelCollection(id="other", label="Other contacts"),
+    GenericPanelCollection(id="directory", label="Directory"),
+)
 GENERIC_DRIVE_PANEL_SPECS: dict[str, dict[str, str]] = {
-    "docs": {"mime": GOOGLE_DOC_MIME, "primary_label": "Document"},
-    "sheets": {"mime": GOOGLE_SHEET_MIME, "primary_label": "Sheet"},
-    "slides": {"mime": GOOGLE_SLIDES_MIME, "primary_label": "Presentation"},
+    "docs": {"mime": GOOGLE_DOC_MIME, "primary_label": "Document", "untitled": "Untitled document"},
+    "sheets": {"mime": GOOGLE_SHEET_MIME, "primary_label": "Sheet", "untitled": "Untitled spreadsheet"},
+    "slides": {"mime": GOOGLE_SLIDES_MIME, "primary_label": "Presentation", "untitled": "Untitled presentation"},
 }
 
 
@@ -878,11 +895,16 @@ def _list_generic_drive_files(
     page_size: int,
     page_token: str | None,
     query: str | None,
+    owner: str | None = None,
 ) -> GenericPanelListResponse:
     spec = GENERIC_DRIVE_PANEL_SPECS[service]
     query_parts = ["trashed = false", f"mimeType = '{spec['mime']}'"]
     if query:
         query_parts.append(f"name contains '{_drive_query_literal(query)}'")
+    if owner == "me":
+        query_parts.append("'me' in owners")
+    elif owner == "others":
+        query_parts.append("not 'me' in owners")
 
     params: dict[str, Any] = {
         "pageSize": page_size,
@@ -945,6 +967,21 @@ def _people_value(person: Mapping[str, Any], field: str, key: str) -> str | None
     return None
 
 
+def _people_values(person: Mapping[str, Any], field: str, key: str) -> list[str]:
+    payload = person.get(field) or []
+    if not isinstance(payload, list):
+        return []
+
+    values: list[str] = []
+    for item in payload:
+        if not isinstance(item, Mapping):
+            continue
+        cleaned = _clean_text(str(item.get(key) or ""))
+        if cleaned and cleaned not in values:
+            values.append(cleaned)
+    return values
+
+
 def _person_row(person: Mapping[str, Any]) -> dict[str, Any]:
     resource_name = _clean_text(str(person.get("resourceName") or ""))
     person_id = resource_name.split("/")[-1] if resource_name else ""
@@ -954,6 +991,7 @@ def _person_row(person: Mapping[str, Any]) -> dict[str, Any]:
         "name": _people_value(person, "names", "displayName") or "Unnamed contact",
         "email": _people_value(person, "emailAddresses", "value"),
         "organization": _people_value(person, "organizations", "name"),
+        "job_title": _people_value(person, "organizations", "title"),
         "phone": _people_value(person, "phoneNumbers", "value"),
         "photo_url": _people_value(person, "photos", "url"),
     }
@@ -974,6 +1012,10 @@ def _person_detail(person: Mapping[str, Any]) -> dict[str, Any]:
     row.update(
         {
             "biography": biography,
+            "emails": _people_values(person, "emailAddresses", "value"),
+            "phones": _people_values(person, "phoneNumbers", "value"),
+            "addresses": _people_values(person, "addresses", "formattedValue"),
+            "urls": _people_values(person, "urls", "value"),
             "etag": _clean_text(str(person.get("etag") or "")) or None,
         }
     )
@@ -1220,6 +1262,88 @@ def _classroom_coursework_row(item: Mapping[str, Any], submission: Mapping[str, 
         "submission": _classroom_submission_summary(submission) if submission else None,
         "attachments": _classroom_attachments(item.get("materials")),
     }
+
+
+_CHAT_API_BASE = "https://chat.googleapis.com/v1"
+
+
+def _chat_self_person_id(user_id: str) -> str:
+    """Chat user ids ("users/{id}") reuse the People person id, so people/me
+    tells us which space member / message sender is the signed-in user."""
+    payload = _google_rest(
+        user_id,
+        "GET",
+        f"{_PEOPLE_API_BASE}/people/me",
+        params={"personFields": "names"},
+    )
+    resource_name = _clean_text(str(payload.get("resourceName") or ""))
+    return resource_name.split("/")[-1] if resource_name else ""
+
+
+def _chat_member_rows(user_id: str, space_id: str, self_person_id: str) -> list[ChatSpaceMember]:
+    payload = _google_rest(
+        user_id,
+        "GET",
+        f"{_CHAT_API_BASE}/spaces/{quote(space_id, safe='')}/members",
+        params={"pageSize": 100},
+    )
+    members: list[ChatSpaceMember] = []
+    for item in payload.get("memberships", []):
+        if not isinstance(item, Mapping):
+            continue
+        member = item.get("member")
+        if not isinstance(member, Mapping):
+            continue
+        member_resource = _clean_text(str(member.get("name") or ""))
+        member_id = member_resource.split("/")[-1] if member_resource else ""
+        members.append(
+            ChatSpaceMember(
+                user_id=member_id,
+                display_name=_clean_text(str(member.get("displayName") or "")) or None,
+                role=_clean_text(str(item.get("role") or "")) or None,
+                member_type=_clean_text(str(member.get("type") or "")) or None,
+                is_self=bool(member_id) and member_id == self_person_id,
+            )
+        )
+    return members
+
+
+def _chat_other_member(members: list[ChatSpaceMember]) -> ChatSpaceMember | None:
+    return next(
+        (member for member in members if not member.is_self and (member.member_type or "").upper() == "HUMAN"),
+        None,
+    ) or next((member for member in members if not member.is_self), None)
+
+
+def _chat_message_row(
+    message: Mapping[str, Any],
+    name_by_user: Mapping[str, str],
+    self_person_id: str,
+) -> ChatMessageItem:
+    resource = _clean_text(str(message.get("name") or ""))
+    sender = message.get("sender") if isinstance(message.get("sender"), Mapping) else {}
+    sender_resource = _clean_text(str(sender.get("name") or ""))
+    sender_id = sender_resource.split("/")[-1] if sender_resource else ""
+
+    attachment_names: list[str] = []
+    for attachment in message.get("attachment") or []:
+        if not isinstance(attachment, Mapping):
+            continue
+        content_name = _clean_text(str(attachment.get("contentName") or ""))
+        if content_name:
+            attachment_names.append(content_name)
+
+    return ChatMessageItem(
+        id=resource.split("/")[-1] if resource else "",
+        text=_clean_multiline(str(message.get("text") or "")) or None,
+        sender_id=sender_id or None,
+        # Message senders carry no displayName; resolve via the member roster.
+        sender_name=name_by_user.get(sender_id),
+        sender_type=_clean_text(str(sender.get("type") or "")) or None,
+        is_self=bool(sender_id) and sender_id == self_person_id,
+        create_time=_clean_text(str(message.get("createTime") or "")) or None,
+        attachment_names=attachment_names,
+    )
 
 
 def _chat_space_row(space: Mapping[str, Any]) -> dict[str, Any]:
@@ -2129,6 +2253,7 @@ def get_docs_panel_config(
 @router.get("/generic/docs/list", response_model=GenericPanelListResponse)
 def list_docs_generic(
     query: str | None = Query(default=None),
+    owner: str | None = Query(default=None),
     page_size: int = Query(default=80, ge=1, le=100),
     page_token: str | None = Query(default=None),
     current_user: CurrentUser = Depends(get_current_user),
@@ -2139,6 +2264,7 @@ def list_docs_generic(
         page_size=page_size,
         page_token=page_token,
         query=query,
+        owner=owner,
     )
 
 
@@ -2160,6 +2286,7 @@ def get_sheets_panel_config(
 @router.get("/generic/sheets/list", response_model=GenericPanelListResponse)
 def list_sheets_generic(
     query: str | None = Query(default=None),
+    owner: str | None = Query(default=None),
     page_size: int = Query(default=80, ge=1, le=100),
     page_token: str | None = Query(default=None),
     current_user: CurrentUser = Depends(get_current_user),
@@ -2170,6 +2297,7 @@ def list_sheets_generic(
         page_size=page_size,
         page_token=page_token,
         query=query,
+        owner=owner,
     )
 
 
@@ -2191,6 +2319,7 @@ def get_slides_panel_config(
 @router.get("/generic/slides/list", response_model=GenericPanelListResponse)
 def list_slides_generic(
     query: str | None = Query(default=None),
+    owner: str | None = Query(default=None),
     page_size: int = Query(default=80, ge=1, le=100),
     page_token: str | None = Query(default=None),
     current_user: CurrentUser = Depends(get_current_user),
@@ -2201,6 +2330,7 @@ def list_slides_generic(
         page_size=page_size,
         page_token=page_token,
         query=query,
+        owner=owner,
     )
 
 
@@ -2212,6 +2342,27 @@ def get_slides_generic(
     return _get_generic_drive_file(current_user.id, service="slides", file_id=file_id)
 
 
+@router.post("/generic/{service}/files", response_model=GenericPanelDetailResponse)
+def create_editor_file(
+    service: str,
+    request: EditorFileCreateRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> GenericPanelDetailResponse:
+    """Create a blank Docs/Sheets/Slides file, like the editors' "Blank" tile."""
+    spec = GENERIC_DRIVE_PANEL_SPECS.get(service)
+    if not spec:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown editor service.")
+
+    payload = _google_rest(
+        current_user.id,
+        "POST",
+        "https://www.googleapis.com/drive/v3/files",
+        params={"supportsAllDrives": True, "fields": _DRIVE_FILE_FIELDS},
+        json_body={"name": _clean_text(request.title) or spec["untitled"], "mimeType": spec["mime"]},
+    )
+    return GenericPanelDetailResponse(service=service, item=_generic_drive_detail(payload))
+
+
 @router.get("/generic/people/config", response_model=GenericPanelConfigResponse)
 def get_people_panel_config(
     current_user: CurrentUser = Depends(get_current_user),
@@ -2219,59 +2370,138 @@ def get_people_panel_config(
     return _people_panel_config()
 
 
+def _people_query_match(row: Mapping[str, Any], lowered_query: str) -> bool:
+    return any(
+        lowered_query in str(row.get(key) or "").lower()
+        for key in ("name", "email", "phone", "organization", "job_title")
+    )
+
+
 @router.get("/generic/people/list", response_model=GenericPanelListResponse)
 def list_people_generic(
+    collection_id: str | None = Query(default=None),
     query: str | None = Query(default=None),
     page_size: int = Query(default=80, ge=1, le=100),
     page_token: str | None = Query(default=None),
     current_user: CurrentUser = Depends(get_current_user),
 ) -> GenericPanelListResponse:
     trimmed_query = (query or "").strip()
+    collection = collection_id if collection_id in {"contacts", "other", "directory"} else "contacts"
 
-    if trimmed_query:
+    if collection == "contacts":
         params: dict[str, Any] = {
-            "query": trimmed_query,
-            "readMask": PEOPLE_LIST_FIELDS,
-            "sources": ["DIRECTORY_SOURCE_TYPE_DOMAIN_PROFILE", "DIRECTORY_SOURCE_TYPE_DOMAIN_CONTACT"],
-            "pageSize": page_size,
-        }
-        if page_token:
-            params["pageToken"] = page_token
-
-        payload = _run_panel_gws(
-            current_user.id,
-            ["people", "people", "searchDirectoryPeople", "--params", json.dumps(params)],
-        )
-        rows = [
-            _person_row(item)
-            for item in payload.get("people", [])
-            if isinstance(item, Mapping) and item.get("resourceName")
-        ]
-    else:
-        params = {
             "resourceName": "people/me",
             "personFields": PEOPLE_LIST_FIELDS,
             "pageSize": page_size,
         }
         if page_token:
             params["pageToken"] = page_token
-
         payload = _run_panel_gws(
             current_user.id,
             ["people", "people", "connections", "list", "--params", json.dumps(params)],
         )
-        rows = [
-            _person_row(item)
-            for item in payload.get("connections", [])
-            if isinstance(item, Mapping) and item.get("resourceName")
-        ]
+        people = payload.get("connections", [])
+    elif collection == "other":
+        params = {"readMask": PEOPLE_OTHER_FIELDS, "pageSize": page_size}
+        if page_token:
+            params["pageToken"] = page_token
+        payload = _google_rest(
+            current_user.id,
+            "GET",
+            f"{_PEOPLE_API_BASE}/otherContacts",
+            params=params,
+        )
+        people = payload.get("otherContacts", [])
+    else:
+        params = {
+            "readMask": PEOPLE_LIST_FIELDS,
+            "sources": ["DIRECTORY_SOURCE_TYPE_DOMAIN_PROFILE", "DIRECTORY_SOURCE_TYPE_DOMAIN_CONTACT"],
+            "pageSize": page_size,
+        }
+        if page_token:
+            params["pageToken"] = page_token
+        if trimmed_query:
+            params["query"] = trimmed_query
+            payload = _google_rest(
+                current_user.id,
+                "GET",
+                f"{_PEOPLE_API_BASE}/people:searchDirectoryPeople",
+                params=params,
+            )
+        else:
+            payload = _google_rest(
+                current_user.id,
+                "GET",
+                f"{_PEOPLE_API_BASE}/people:listDirectoryPeople",
+                params=params,
+            )
+        people = payload.get("people", [])
+
+    rows = [
+        _person_row(item)
+        for item in people
+        if isinstance(item, Mapping) and item.get("resourceName")
+    ]
+    # Directory search happens server-side; contacts/other are filtered here.
+    if trimmed_query and collection != "directory":
+        lowered_query = trimmed_query.lower()
+        rows = [row for row in rows if _people_query_match(row, lowered_query)]
+    rows.sort(key=lambda row: str(row.get("name") or "").lower())
 
     return GenericPanelListResponse(
         service="people",
         rows=rows,
         next_page_token=_clean_text(str(payload.get("nextPageToken") or "")) or None,
-        collections=[],
+        active_collection_id=collection,
+        collections=list(_PEOPLE_COLLECTIONS),
     )
+
+
+@router.post("/generic/people/contacts", response_model=GenericPanelDetailResponse)
+def create_person_contact(
+    request: ContactCreateRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> GenericPanelDetailResponse:
+    name = _clean_text(request.name)
+    if not name:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Contact name is required.")
+
+    email = _clean_text(request.email)
+    if email and not _EMAIL_ADDRESS_RE.match(email):
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=f"Invalid email address: {email}")
+
+    given_name, _, family_name = name.partition(" ")
+    body: dict[str, Any] = {"names": [{"givenName": given_name, "familyName": family_name.strip()}]}
+    if email:
+        body["emailAddresses"] = [{"value": email}]
+    phone = _clean_text(request.phone)
+    if phone:
+        body["phoneNumbers"] = [{"value": phone}]
+    organization = _clean_text(request.organization)
+    if organization:
+        body["organizations"] = [{"name": organization}]
+
+    payload = _google_rest(
+        current_user.id,
+        "POST",
+        f"{_PEOPLE_API_BASE}/people:createContact",
+        params={"personFields": PEOPLE_DETAIL_FIELDS},
+        json_body=body,
+    )
+    return GenericPanelDetailResponse(service="people", item=_person_detail(payload))
+
+
+@router.delete("/generic/people/contacts/{person_id}")
+def delete_person_contact(
+    person_id: str,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> dict[str, str]:
+    _google_rest(
+        current_user.id,
+        "DELETE",
+        f"{_PEOPLE_API_BASE}/people/{quote(person_id)}:deleteContact",
+    )
+    return {"id": person_id}
 
 
 @router.get("/generic/people/{person_id}", response_model=GenericPanelDetailResponse)
@@ -2468,6 +2698,30 @@ def list_chat_spaces_generic(
         for item in payload.get("spaces", [])
         if isinstance(item, Mapping) and item.get("name")
     ]
+
+    # Direct messages come back with no displayName; label them with the other
+    # member, like chat.google.com does. Best-effort with a lookup cap so one
+    # broken space (or a huge DM backlog) can't stall the whole rail.
+    unlabeled_dms = [
+        row
+        for row in rows
+        if row.get("space_type") == "DIRECT_MESSAGE" and row.get("display_name") == "Unnamed space"
+    ]
+    if unlabeled_dms:
+        try:
+            self_person_id = _chat_self_person_id(current_user.id)
+            for row in unlabeled_dms[:20]:
+                try:
+                    members = _chat_member_rows(current_user.id, str(row["id"]), self_person_id)
+                except HTTPException:
+                    continue
+                other = _chat_other_member(members)
+                if other and other.display_name:
+                    row["display_name"] = other.display_name
+                    row["dm_partner"] = other.display_name
+        except HTTPException:
+            pass
+
     if query:
         lowered_query = query.strip().lower()
         rows = [
@@ -2495,6 +2749,69 @@ def get_chat_space_generic(
         ["chat", "spaces", "get", "--params", json.dumps({"name": f"spaces/{space_id}"})],
     )
     return GenericPanelDetailResponse(service="chat", item=_chat_space_detail(payload))
+
+
+@router.get("/chat/spaces/{space_id}/messages", response_model=ChatSpaceMessagesResponse)
+def list_chat_space_messages(
+    space_id: str,
+    page_size: int = Query(default=60, ge=1, le=100),
+    current_user: CurrentUser = Depends(get_current_user),
+) -> ChatSpaceMessagesResponse:
+    self_person_id = _chat_self_person_id(current_user.id)
+    members = _chat_member_rows(current_user.id, space_id, self_person_id)
+
+    space_payload = _google_rest(
+        current_user.id,
+        "GET",
+        f"{_CHAT_API_BASE}/spaces/{quote(space_id, safe='')}",
+    )
+    display_name = _clean_text(str(space_payload.get("displayName") or "")) or None
+    space_type = _clean_text(str(space_payload.get("spaceType") or "")) or None
+    if not display_name and space_type == "DIRECT_MESSAGE":
+        other = _chat_other_member(members)
+        display_name = other.display_name if other else None
+
+    messages_payload = _google_rest(
+        current_user.id,
+        "GET",
+        f"{_CHAT_API_BASE}/spaces/{quote(space_id, safe='')}/messages",
+        params={"pageSize": page_size, "orderBy": "createTime desc"},
+    )
+    name_by_user = {member.user_id: member.display_name or "" for member in members if member.display_name}
+    messages = [
+        _chat_message_row(item, name_by_user, self_person_id)
+        for item in reversed(messages_payload.get("messages") or [])
+        if isinstance(item, Mapping) and item.get("name")
+    ]
+
+    return ChatSpaceMessagesResponse(
+        space_id=space_id,
+        display_name=display_name,
+        space_type=space_type,
+        members=members,
+        messages=messages,
+    )
+
+
+@router.post("/chat/spaces/{space_id}/messages", response_model=ChatMessageItem)
+def send_chat_space_message(
+    space_id: str,
+    request: ChatMessageSendRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> ChatMessageItem:
+    text = _clean_multiline(request.text)
+    if not text:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Message text is required.")
+
+    payload = _google_rest(
+        current_user.id,
+        "POST",
+        f"{_CHAT_API_BASE}/spaces/{quote(space_id, safe='')}/messages",
+        json_body={"text": text},
+    )
+    message = _chat_message_row(payload, {}, "")
+    message.is_self = True
+    return message
 
 
 @router.get("/generic/tasks/list", response_model=GenericPanelListResponse)
@@ -2605,3 +2922,85 @@ def get_task_generic(
         service="tasks",
         item=_task_detail(detail, resolved_tasklist_id, collections[resolved_tasklist_id]),
     )
+
+
+_TASKS_API_BASE = "https://tasks.googleapis.com/tasks/v1"
+_TASK_DUE_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+@router.post("/tasks/lists", response_model=GenericPanelCollection)
+def create_task_list(
+    request: TaskListCreateRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> GenericPanelCollection:
+    title = _clean_text(request.title)
+    if not title:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="List title is required.")
+
+    payload = _google_rest(
+        current_user.id,
+        "POST",
+        f"{_TASKS_API_BASE}/users/@me/lists",
+        json_body={"title": title},
+    )
+    return _task_collection(payload)
+
+
+@router.post("/tasks/lists/{tasklist_id}/tasks", response_model=GenericPanelDetailResponse)
+def create_task(
+    tasklist_id: str,
+    request: TaskCreateRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> GenericPanelDetailResponse:
+    title = _clean_text(request.title)
+    if not title:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Task title is required.")
+
+    body: dict[str, Any] = {"title": title}
+    notes = _clean_multiline(request.notes)
+    if notes:
+        body["notes"] = notes
+    due = _clean_text(request.due)
+    if due:
+        # The Tasks API stores due as a date; the time portion is discarded.
+        if not _TASK_DUE_DATE_RE.match(due):
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Due date must be YYYY-MM-DD.")
+        body["due"] = f"{due}T00:00:00.000Z"
+
+    payload = _google_rest(
+        current_user.id,
+        "POST",
+        f"{_TASKS_API_BASE}/lists/{quote(tasklist_id, safe='')}/tasks",
+        json_body=body,
+    )
+    return GenericPanelDetailResponse(service="tasks", item=_task_row(payload, tasklist_id, ""))
+
+
+@router.post("/tasks/lists/{tasklist_id}/tasks/{task_id}/status", response_model=GenericPanelDetailResponse)
+def set_task_status(
+    tasklist_id: str,
+    task_id: str,
+    request: TaskStatusRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> GenericPanelDetailResponse:
+    payload = _google_rest(
+        current_user.id,
+        "PATCH",
+        f"{_TASKS_API_BASE}/lists/{quote(tasklist_id, safe='')}/tasks/{quote(task_id, safe='')}",
+        json_body={"status": "completed" if request.completed else "needsAction"},
+    )
+    return GenericPanelDetailResponse(service="tasks", item=_task_row(payload, tasklist_id, ""))
+
+
+@router.delete("/tasks/lists/{tasklist_id}/tasks/{task_id}")
+def delete_task(
+    tasklist_id: str,
+    task_id: str,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> dict[str, str]:
+    _google_rest(
+        current_user.id,
+        "DELETE",
+        f"{_TASKS_API_BASE}/lists/{quote(tasklist_id, safe='')}/tasks/{quote(task_id, safe='')}",
+    )
+    return {"id": task_id}

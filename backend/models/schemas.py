@@ -318,6 +318,62 @@ class CalendarEventRespondRequest(BaseModel):
     response: str
 
 
+class EditorFileCreateRequest(BaseModel):
+    title: str = ""
+
+
+class TaskListCreateRequest(BaseModel):
+    title: str
+
+
+class TaskCreateRequest(BaseModel):
+    title: str
+    notes: str = ""
+    due: str = ""
+
+
+class TaskStatusRequest(BaseModel):
+    completed: bool
+
+
+class ContactCreateRequest(BaseModel):
+    name: str
+    email: str = ""
+    phone: str = ""
+    organization: str = ""
+
+
+class ChatMessageSendRequest(BaseModel):
+    text: str
+
+
+class ChatSpaceMember(BaseModel):
+    user_id: str
+    display_name: str | None = None
+    role: str | None = None
+    member_type: str | None = None
+    is_self: bool = False
+
+
+class ChatMessageItem(BaseModel):
+    id: str
+    text: str | None = None
+    sender_id: str | None = None
+    sender_name: str | None = None
+    sender_type: str | None = None
+    is_self: bool = False
+    create_time: str | None = None
+    attachment_names: list[str] = []
+
+
+class ChatSpaceMessagesResponse(BaseModel):
+    space_id: str
+    display_name: str | None = None
+    space_type: str | None = None
+    members: list[ChatSpaceMember] = []
+    messages: list[ChatMessageItem] = []
+
+
 class DriveOwner(BaseModel):
     display_name: str | None = None
     email: str | None = None

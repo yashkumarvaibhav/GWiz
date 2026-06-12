@@ -432,6 +432,10 @@ the planner can't reliably parse.
 # normally drive completion before this fires. If hit, the planner forces
 # synthesize with partial results.
 MAX_PLANNER_STEPS = 8
+# Max times check_progress may route back to plan within one turn. Each
+# replan costs a full plan + execute cycle; past this the planner must
+# synthesize whatever it has.
+MAX_REPLANS = 2
 PROGRESS_RESULT_MAX_CHARS = 2000
 _EMAIL_RE = r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}"
 _CONTACT_CANDIDATE_RE = re.compile(
@@ -985,7 +989,7 @@ def plan(state: PlannerState) -> dict[str, Any]:
         return {
             "plan": [],
             "current_step_index": 0,
-            "step_results": [],
+            "step_results": list(state.get("step_results") or []),
             "scratchpad": dict(state.get("scratchpad") or {}),
         }
 
@@ -1005,11 +1009,26 @@ def plan(state: PlannerState) -> dict[str, Any]:
         f"{clarification_block}\n\n"
         if clarification_block else ""
     )
+    executed_steps: list[StepResult] = state.get("step_results") or []
+    executed_text = ""
+    if executed_steps:
+        executed_lines = "\n".join(
+            f"- {sr.step_id}: {_progress_result_excerpt(sr.final_text)[:300]}"
+            for sr in executed_steps
+        )
+        executed_text = (
+            "STEPS ALREADY EXECUTED THIS TURN (their effects are real — "
+            "NEVER plan a step that repeats one of these actions, e.g. "
+            "re-uploading a file that already uploaded; build on the "
+            "results instead):\n"
+            f"{executed_lines}\n\n"
+        )
     plan_user_text = (
         f"{history_block}"
         f"USER PROMPT:\n{prompt}\n\n"
         f"INFERRED INTENTS:\n{intent_summary}\n\n"
         f"{clarification_text}"
+        f"{executed_text}"
         "Produce the ordered plan."
     )
     contents = [types.Content(role="user", parts=[types.Part(text=plan_user_text)])]
@@ -1030,7 +1049,12 @@ def plan(state: PlannerState) -> dict[str, Any]:
     return {
         "plan": plan_steps,
         "current_step_index": 0,
-        "step_results": [],
+        # Replan must NOT erase what already ran: step_results carry the
+        # evidence of executed (possibly irreversible) actions, and the
+        # MAX_PLANNER_STEPS budget in check_progress counts them. Wiping
+        # them here let a replan loop re-run mutations and spin until the
+        # graph recursion limit.
+        "step_results": list(state.get("step_results") or []),
         "scratchpad": dict(state.get("scratchpad") or {}),
     }
 
@@ -1210,8 +1234,11 @@ def check_progress(state: PlannerState) -> dict[str, Any]:
     index = state.get("current_step_index", 0)
     step_results: list[StepResult] = state.get("step_results") or []
 
-    # Hard cap: prevent infinite re-plan loops or runaway step counts.
-    if index >= MAX_PLANNER_STEPS:
+    # Hard caps: prevent infinite re-plan loops or runaway step counts.
+    # len(step_results) is the TOTAL executed-step count for the turn —
+    # unlike current_step_index it survives replans (plan resets the index
+    # for its new step list; results are append-only).
+    if len(step_results) >= MAX_PLANNER_STEPS or index >= MAX_PLANNER_STEPS:
         return {"_progress_decision": "synthesize", "_progress_reason": "max steps reached"}
     # Trivial case: no more steps in the plan → synthesize.
     if index >= len(plan_steps):
@@ -1261,6 +1288,17 @@ def check_progress(state: PlannerState) -> dict[str, Any]:
         "_progress_decision": decision.next_action,
         "_progress_reason": decision.reason,
     }
+    if decision.next_action == "replan":
+        scratchpad = dict(state.get("scratchpad") or {})
+        replans_used = int(scratchpad.get("replan_count") or 0)
+        if replans_used >= MAX_REPLANS:
+            update["_progress_decision"] = "synthesize"
+            update["_progress_reason"] = (
+                f"replan budget exhausted ({replans_used}); synthesizing partial results"
+            )
+        else:
+            scratchpad["replan_count"] = replans_used + 1
+            update["scratchpad"] = scratchpad
     # When the LLM picks needs_clarification, splice the candidate options
     # into a fresh Ambiguity that the clarify node will surface as a typed
     # single_choice card (instead of asking the user the question in prose

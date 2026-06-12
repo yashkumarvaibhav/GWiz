@@ -1280,12 +1280,63 @@ def _chat_self_person_id(user_id: str) -> str:
     return resource_name.split("/")[-1] if resource_name else ""
 
 
-def _chat_member_rows(user_id: str, space_id: str, self_person_id: str) -> list[ChatSpaceMember]:
+def _people_names_by_id(
+    user_id: str, person_ids: list[str], access_token: str | None = None
+) -> dict[str, str]:
+    """User-auth Chat memberships and senders come back as bare users/{id}
+    with no displayName, so resolve them through People (chat user ids are
+    People person ids). Best-effort: unresolvable people stay unnamed."""
+    ids = [pid for pid in dict.fromkeys(person_ids) if pid]
+    names: dict[str, str] = {}
+    for start in range(0, len(ids), 50):
+        chunk = ids[start : start + 50]
+        try:
+            payload = _google_rest(
+                user_id,
+                "GET",
+                f"{_PEOPLE_API_BASE}/people:batchGet",
+                params={
+                    "resourceNames": [f"people/{pid}" for pid in chunk],
+                    "personFields": "names",
+                },
+                access_token=access_token,
+            )
+        except HTTPException:
+            continue
+        for response in payload.get("responses", []):
+            if not isinstance(response, Mapping):
+                continue
+            person = response.get("person")
+            if not isinstance(person, Mapping):
+                continue
+            resource = _clean_text(str(person.get("resourceName") or ""))
+            person_id = resource.split("/")[-1] if resource else ""
+            display = next(
+                (
+                    _clean_text(str(name.get("displayName") or ""))
+                    for name in person.get("names") or []
+                    if isinstance(name, Mapping) and _clean_text(str(name.get("displayName") or ""))
+                ),
+                "",
+            )
+            if person_id and display:
+                names[person_id] = display
+    return names
+
+
+def _chat_member_rows(
+    user_id: str,
+    space_id: str,
+    self_person_id: str,
+    resolve_names: bool = True,
+    access_token: str | None = None,
+) -> list[ChatSpaceMember]:
     payload = _google_rest(
         user_id,
         "GET",
         f"{_CHAT_API_BASE}/spaces/{quote(space_id, safe='')}/members",
         params={"pageSize": 100},
+        access_token=access_token,
     )
     members: list[ChatSpaceMember] = []
     for item in payload.get("memberships", []):
@@ -1305,6 +1356,13 @@ def _chat_member_rows(user_id: str, space_id: str, self_person_id: str) -> list[
                 is_self=bool(member_id) and member_id == self_person_id,
             )
         )
+    if resolve_names:
+        unnamed = [member.user_id for member in members if member.user_id and not member.display_name]
+        if unnamed:
+            resolved = _people_names_by_id(user_id, unnamed, access_token=access_token)
+            for member in members:
+                if not member.display_name:
+                    member.display_name = resolved.get(member.user_id) or None
     return members
 
 
@@ -2068,13 +2126,17 @@ def _google_rest(
     json_body: Mapping[str, Any] | None = None,
     content: bytes | None = None,
     content_type: str | None = None,
+    access_token: str | None = None,
 ) -> dict[str, Any]:
     """Call a Google REST API directly with the user's OAuth token.
 
     Used for writes: the gws CLI's --params JSON cannot split body vs
     query (Drive updates, Gmail send raw), and uploads need a media body.
+    Fan-out reads pass access_token so a page of parallel calls shares one
+    token read instead of re-reading (and potentially race-refreshing) it
+    per call.
     """
-    token = _current_access_token(user_id)
+    token = access_token or _current_access_token(user_id)
     headers = {"Authorization": f"Bearer {token}"}
     if content_type:
         headers["Content-Type"] = content_type
@@ -2718,15 +2780,38 @@ def list_chat_spaces_generic(
     if unlabeled_dms:
         try:
             self_person_id = _chat_self_person_id(current_user.id)
-            for row in unlabeled_dms[:20]:
+            # The spaces.list call above already refreshed the token if it
+            # was stale, so the fan-out below can share one read of it.
+            access_token = _current_access_token(current_user.id)
+
+            def fetch_partner(row: dict[str, Any]) -> tuple[dict[str, Any], ChatSpaceMember] | None:
                 try:
-                    members = _chat_member_rows(current_user.id, str(row["id"]), self_person_id)
+                    members = _chat_member_rows(
+                        current_user.id,
+                        str(row["id"]),
+                        self_person_id,
+                        resolve_names=False,
+                        access_token=access_token,
+                    )
                 except HTTPException:
-                    continue
+                    return None
                 other = _chat_other_member(members)
-                if other and other.display_name:
-                    row["display_name"] = other.display_name
-                    row["dm_partner"] = other.display_name
+                return (row, other) if other else None
+
+            lookups = unlabeled_dms[:20]
+            with ThreadPoolExecutor(max_workers=min(10, len(lookups))) as pool:
+                partners = [partner for partner in pool.map(fetch_partner, lookups) if partner]
+            # One People lookup for every DM partner instead of one per space.
+            resolved = _people_names_by_id(
+                current_user.id,
+                [other.user_id for _, other in partners if not other.display_name],
+                access_token=access_token,
+            )
+            for row, other in partners:
+                name = other.display_name or resolved.get(other.user_id)
+                if name:
+                    row["display_name"] = name
+                    row["dm_partner"] = name
         except HTTPException:
             pass
 

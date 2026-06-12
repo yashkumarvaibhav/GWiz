@@ -247,11 +247,19 @@ def _chat_rest_stub(calls: list[dict[str, object]]):
         url_text = str(url)
         if url_text.endswith("/people/me"):
             return {"resourceName": "people/111"}
+        if url_text.endswith("people:batchGet"):
+            return {
+                "responses": [
+                    {"person": {"resourceName": "people/111", "names": [{"displayName": "Me Myself"}]}},
+                    {"person": {"resourceName": "people/222", "names": [{"displayName": "Asha Rao"}]}},
+                ]
+            }
         if url_text.endswith("/members"):
+            # Like production: user-auth memberships carry no displayName.
             return {
                 "memberships": [
-                    {"role": "ROLE_MEMBER", "member": {"name": "users/111", "displayName": "Me Myself", "type": "HUMAN"}},
-                    {"role": "ROLE_MEMBER", "member": {"name": "users/222", "displayName": "Asha Rao", "type": "HUMAN"}},
+                    {"role": "ROLE_MEMBER", "member": {"name": "users/111", "type": "HUMAN"}},
+                    {"role": "ROLE_MEMBER", "member": {"name": "users/222", "type": "HUMAN"}},
                 ]
             }
         if url_text.endswith("/messages"):
@@ -317,6 +325,7 @@ def test_chat_spaces_list_labels_direct_messages(monkeypatch) -> None:
     calls: list[dict[str, object]] = []
     monkeypatch.setattr(panels, "_run_panel_gws", fake_gws)
     monkeypatch.setattr(panels, "_google_rest", _chat_rest_stub(calls))
+    monkeypatch.setattr(panels, "_current_access_token", lambda user_id: "tok")
 
     result = panels.list_chat_spaces_generic(query=None, page_size=80, page_token=None, current_user=_user())
 

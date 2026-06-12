@@ -3,7 +3,9 @@ import type {
   CalendarEventDetail,
   CalendarEventListResponse,
   CalendarListResponse,
+  ChatMessageItem,
   ChatSessionSummary,
+  ChatSpaceMessagesResponse,
   ClarificationAnswerPayload,
   ClarificationResumeResponse,
   DriveAbout,
@@ -12,6 +14,7 @@ import type {
   DriveFileSummary,
   StagedUpload,
   EditConfirmationRequest,
+  GenericPanelCollection,
   GenericPanelConfig,
   GenericPanelDetailResponse,
   GenericPanelListResponse,
@@ -402,6 +405,7 @@ export async function fetchGenericPanelRows(
   options?: {
     collectionId?: string | null;
     query?: string;
+    owner?: string | null;
   },
 ): Promise<GenericPanelListResponse> {
   const searchParams = new URLSearchParams();
@@ -414,10 +418,104 @@ export async function fetchGenericPanelRows(
     searchParams.set("query", options.query.trim());
   }
 
+  if (options?.owner) {
+    searchParams.set("owner", options.owner);
+  }
+
   const queryString = searchParams.toString();
   return requestJson<GenericPanelListResponse>(
     `/panels/generic/${encodeURIComponent(service)}/list${queryString ? `?${queryString}` : ""}`,
   );
+}
+
+export async function createEditorFile(service: string, title = ""): Promise<GenericPanelDetailResponse> {
+  return requestJson<GenericPanelDetailResponse>(`/panels/generic/${encodeURIComponent(service)}/files`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ title }),
+  });
+}
+
+export async function createTaskList(title: string): Promise<GenericPanelCollection> {
+  return requestJson<GenericPanelCollection>("/panels/tasks/lists", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ title }),
+  });
+}
+
+export type TaskCreatePayload = {
+  title: string;
+  notes?: string;
+  due?: string;
+};
+
+export async function createTask(tasklistId: string, payload: TaskCreatePayload): Promise<GenericPanelDetailResponse> {
+  return requestJson<GenericPanelDetailResponse>(`/panels/tasks/lists/${encodeURIComponent(tasklistId)}/tasks`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ title: payload.title, notes: payload.notes ?? "", due: payload.due ?? "" }),
+  });
+}
+
+export async function setTaskCompleted(
+  tasklistId: string,
+  taskId: string,
+  completed: boolean,
+): Promise<GenericPanelDetailResponse> {
+  return requestJson<GenericPanelDetailResponse>(
+    `/panels/tasks/lists/${encodeURIComponent(tasklistId)}/tasks/${encodeURIComponent(taskId)}/status`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ completed }),
+    },
+  );
+}
+
+export async function deleteTask(tasklistId: string, taskId: string): Promise<void> {
+  await requestJson<{ id: string }>(
+    `/panels/tasks/lists/${encodeURIComponent(tasklistId)}/tasks/${encodeURIComponent(taskId)}`,
+    { method: "DELETE" },
+  );
+}
+
+export type ContactCreatePayload = {
+  name: string;
+  email?: string;
+  phone?: string;
+  organization?: string;
+};
+
+export async function createContact(payload: ContactCreatePayload): Promise<GenericPanelDetailResponse> {
+  return requestJson<GenericPanelDetailResponse>("/panels/generic/people/contacts", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      name: payload.name,
+      email: payload.email ?? "",
+      phone: payload.phone ?? "",
+      organization: payload.organization ?? "",
+    }),
+  });
+}
+
+export async function deleteContact(personId: string): Promise<void> {
+  await requestJson<{ id: string }>(`/panels/generic/people/contacts/${encodeURIComponent(personId)}`, {
+    method: "DELETE",
+  });
+}
+
+export async function fetchChatSpaceMessages(spaceId: string): Promise<ChatSpaceMessagesResponse> {
+  return requestJson<ChatSpaceMessagesResponse>(`/panels/chat/spaces/${encodeURIComponent(spaceId)}/messages`);
+}
+
+export async function sendChatSpaceMessage(spaceId: string, text: string): Promise<ChatMessageItem> {
+  return requestJson<ChatMessageItem>(`/panels/chat/spaces/${encodeURIComponent(spaceId)}/messages`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text }),
+  });
 }
 
 export async function fetchGenericPanelDetail(

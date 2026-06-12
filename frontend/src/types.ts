@@ -55,6 +55,33 @@ export type GenericPanelDetailResponse = {
   item: GenericPanelRow;
 };
 
+export type ChatSpaceMember = {
+  user_id: string;
+  display_name?: string | null;
+  role?: string | null;
+  member_type?: string | null;
+  is_self: boolean;
+};
+
+export type ChatMessageItem = {
+  id: string;
+  text?: string | null;
+  sender_id?: string | null;
+  sender_name?: string | null;
+  sender_type?: string | null;
+  is_self: boolean;
+  create_time?: string | null;
+  attachment_names: string[];
+};
+
+export type ChatSpaceMessagesResponse = {
+  space_id: string;
+  display_name?: string | null;
+  space_type?: string | null;
+  members: ChatSpaceMember[];
+  messages: ChatMessageItem[];
+};
+
 export type ResolveConfirmationResponse = {
   session: ChatSessionSummary;
   assistant_message: StoredMessage;

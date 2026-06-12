@@ -6085,13 +6085,26 @@ a.gm-external-link {
   }
 }
 
-@container (max-width: 780px) {
+@container (max-width: 720px) {
+  .dr-table-head,
+  .dr-row {
+    grid-template-columns: 34px minmax(0, 1fr) 132px 84px 40px;
+  }
+
+  .dr-col-owner {
+    display: none;
+  }
+}
+
+/* Narrow pane: collapse the rail to icons at the same width as Gmail's. */
+@container (max-width: 600px) {
   .dr-rail {
     width: auto;
   }
 
   .dr-rail-item span,
-  .dr-new span {
+  .dr-new span,
+  .dr-rail-storage {
     display: none;
   }
 
@@ -6102,17 +6115,6 @@ a.gm-external-link {
 
   .dr-new {
     padding: 11px 13px;
-  }
-}
-
-@container (max-width: 720px) {
-  .dr-table-head,
-  .dr-row {
-    grid-template-columns: 34px minmax(0, 1fr) 132px 84px 40px;
-  }
-
-  .dr-col-owner {
-    display: none;
   }
 }
 
@@ -9859,6 +9861,21 @@ button.gm-star:focus-visible {
 }
 
 @container (max-width: 640px) {
+  .ct-table-head,
+  .ct-row {
+    grid-template-columns: 40px minmax(0, 1.4fr) minmax(0, 1.6fr);
+  }
+
+  .ct-table-head span:nth-child(4),
+  .ct-table-head span:nth-child(5),
+  .ct-row .ct-cell:nth-of-type(3),
+  .ct-row .ct-cell:nth-of-type(4) {
+    display: none;
+  }
+}
+
+/* Narrow pane: collapse the rail to icons at the same width as Gmail's. */
+@container (max-width: 600px) {
   .ct-rail {
     flex-basis: 52px;
     padding: 14px 6px;
@@ -9880,18 +9897,6 @@ button.gm-star:focus-visible {
   }
 
   .ct-nav-item span {
-    display: none;
-  }
-
-  .ct-table-head,
-  .ct-row {
-    grid-template-columns: 40px minmax(0, 1.4fr) minmax(0, 1.6fr);
-  }
-
-  .ct-table-head span:nth-child(4),
-  .ct-table-head span:nth-child(5),
-  .ct-row .ct-cell:nth-of-type(3),
-  .ct-row .ct-cell:nth-of-type(4) {
     display: none;
   }
 }

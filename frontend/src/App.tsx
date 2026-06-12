@@ -938,13 +938,34 @@ const CALENDAR_VIEW_OPTIONS: Array<{ id: CalendarViewMode; label: string; shortc
 
 const CALENDAR_WEEKDAY_INITIALS = ["S", "M", "T", "W", "T", "F", "S"];
 
-// Calendars keep the app palette: primary is the accent teal, secondary
-// calendars get a stable identity tint (same trick as Classroom banners).
+// Calendars keep the app palette, but with a hard mine-vs-theirs split:
+// the primary calendar is the bright accent teal, every other calendar
+// hashes into muted ink/dark tones so subscribed calendars read as "not
+// mine" at a glance (the Classroom tints were all teal-family and could
+// collide with the accent).
+const CALENDAR_OTHER_CALENDAR_COLORS = ["#4d4d4d", "#666666", "#2f7e7a", "#808080", "#5f7a78"];
+
 function calendarColor(calendarId: string, primary = false): string {
   if (primary || calendarId === "primary") {
     return "#3fada8";
   }
-  return classroomBannerColor(calendarId);
+  let hash = 0;
+  for (let index = 0; index < calendarId.length; index += 1) {
+    hash = (hash * 31 + calendarId.charCodeAt(index)) | 0;
+  }
+  return CALENDAR_OTHER_CALENDAR_COLORS[Math.abs(hash) % CALENDAR_OTHER_CALENDAR_COLORS.length];
+}
+
+const CALENDAR_HIDDEN_STORAGE_KEY = "gwiz.calendar.hiddenCalendars";
+
+function readHiddenCalendarIds(): string[] {
+  try {
+    const raw = localStorage.getItem(CALENDAR_HIDDEN_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.filter((value): value is string => typeof value === "string") : [];
+  } catch {
+    return [];
+  }
 }
 
 function localDayKey(value: Date): string {
@@ -2063,6 +2084,9 @@ export default function App() {
   const [calendarBusyText, setCalendarBusyText] = useState<string | null>(null);
   const [calendarCreatePrefill, setCalendarCreatePrefill] = useState<CalendarCreatePrefill | null>(null);
   const [calendarNowTick, setCalendarNowTick] = useState(0);
+  // null = auto (open on wide panes, closed on narrow); the topbar toggle
+  // sets it explicitly.
+  const [calendarRailOpen, setCalendarRailOpen] = useState<boolean | null>(null);
   const calendarGridScrollRef = useRef<HTMLDivElement | null>(null);
   const [chatBootstrapping, setChatBootstrapping] = useState(false);
   const [chatBusy, setChatBusy] = useState(false);
@@ -2698,7 +2722,14 @@ export default function App() {
         const payload = await fetchCalendarList();
         if (!isDisposed) {
           setCalendars(payload.calendars);
-          setVisibleCalendarIds(payload.calendars.filter((entry) => entry.selected).map((entry) => entry.id));
+          // Honor calendars the user unchecked here before (stored locally;
+          // we deliberately do not touch their calendar.google.com settings).
+          const hiddenIds = readHiddenCalendarIds();
+          setVisibleCalendarIds(
+            payload.calendars
+              .filter((entry) => entry.selected && !hiddenIds.includes(entry.id))
+              .map((entry) => entry.id),
+          );
         }
       } catch {
         // The rail just falls back to the primary calendar; the events
@@ -3438,11 +3469,18 @@ export default function App() {
   };
 
   const toggleCalendarVisibility = (calendarId: string) => {
-    setVisibleCalendarIds((currentIds) =>
-      currentIds.includes(calendarId)
+    setVisibleCalendarIds((currentIds) => {
+      const nextIds = currentIds.includes(calendarId)
         ? currentIds.filter((id) => id !== calendarId)
-        : [...currentIds, calendarId],
-    );
+        : [...currentIds, calendarId];
+      try {
+        const hiddenIds = calendars.map((entry) => entry.id).filter((id) => !nextIds.includes(id));
+        localStorage.setItem(CALENDAR_HIDDEN_STORAGE_KEY, JSON.stringify(hiddenIds));
+      } catch {
+        // Storage unavailable (private mode); the toggle still works for the session.
+      }
+      return nextIds;
+    });
   };
 
   const runCalendarDelete = async () => {
@@ -4437,6 +4475,7 @@ export default function App() {
   const calendarRangeLabel = formatCalendarRangeLabel(calendarAnchorDate, calendarView, calendarRange.start, calendarRange.end);
   const calendarScheduleGroups = buildCalendarScheduleGroups(calendarEvents);
   const calendarNow = new Date();
+  const calendarRailVisible = calendarRailOpen ?? servicePaneWidth >= 700;
   const calendarPrimaryId = calendars.find((entry) => entry.primary)?.id ?? "primary";
   const calendarEventColor = (event: CalendarEventSummary) =>
     calendarColor(event.calendar_id, event.calendar_id === calendarPrimaryId);
@@ -6412,6 +6451,15 @@ export default function App() {
                   ) : activeService === "calendar" ? (
                     <section className="service-subpanel cal-shell">
                       <div className="cal-topbar">
+                        <button
+                          aria-label={calendarRailVisible ? "Hide calendar list" : "Show calendar list"}
+                          className="gm-icon-button"
+                          onClick={() => setCalendarRailOpen(!calendarRailVisible)}
+                          title={calendarRailVisible ? "Hide calendar list" : "Show calendar list"}
+                          type="button"
+                        >
+                          <PanelLeft aria-hidden="true" size={16} />
+                        </button>
                         <button className="cal-today-button" onClick={goToCalendarToday} title="Jump to today" type="button">
                           Today
                         </button>
@@ -6509,7 +6557,8 @@ export default function App() {
                       {calendarError ? <div className="cal-error">{calendarError}</div> : null}
 
                       <div className="cal-body">
-                        <aside className="cal-rail">
+                        {calendarRailVisible ? (
+                        <aside className={`cal-rail ${servicePaneWidth < 620 ? "overlay" : ""}`}>
                           {hasCalendarFullAccess ? (
                             <button className="cal-create-button" onClick={() => openCalendarCreate()} type="button">
                               <Plus aria-hidden="true" size={18} />
@@ -6551,6 +6600,7 @@ export default function App() {
                             </div>
                           ) : null}
                         </aside>
+                        ) : null}
 
                         <div className="cal-main">
                           {calendarSearchQuery ? (

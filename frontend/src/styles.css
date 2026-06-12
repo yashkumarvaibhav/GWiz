@@ -7325,6 +7325,7 @@ button.gm-star:focus-visible {
 /* Body: rail + main --------------------------------------------------------- */
 
 .cal-body {
+  position: relative;
   display: flex;
   flex: 1;
   min-height: 0;
@@ -7339,6 +7340,18 @@ button.gm-star:focus-visible {
   padding: 14px 12px;
   border-right: 1px solid var(--border);
   overflow-y: auto;
+  background: var(--bg-page);
+}
+
+/* On narrow panes the rail opens as a drawer over the grid instead of
+   squeezing it; the topbar PanelLeft button toggles it at any width. */
+.cal-rail.overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  z-index: 50;
+  box-shadow: var(--shadow);
 }
 
 .cal-create-button {
@@ -8416,14 +8429,9 @@ button.gm-star:focus-visible {
   cursor: default;
 }
 
-/* Narrow-pane behavior: drop the rail first, then compact the topbar, driven
-   by the shell's own width via container queries like the other shells. */
-@container (max-width: 760px) {
-  .cal-rail {
-    display: none;
-  }
-}
-
+/* Narrow-pane behavior: compact the topbar. The rail is handled by the
+   PanelLeft toggle + drawer overlay instead of being hidden outright, so
+   the calendar visibility checkboxes always stay reachable. */
 @container (max-width: 560px) {
   .cal-search {
     display: none;

@@ -698,6 +698,16 @@ def _function_declarations() -> list[dict[str, Any]]:
                         "type": "string",
                         "description": "Optional new file name; defaults to the attachment's original name.",
                     },
+                    "share_with": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": (
+                            "Optional list of email addresses to grant VIEW access to the "
+                            "uploaded file. ALWAYS set this to the recipient address(es) when "
+                            "the user wants to email or share the file's link — otherwise the "
+                            "link shows 'Request access' and the recipient cannot open it."
+                        ),
+                    },
                 },
                 "required": ["upload_id"],
             },
@@ -911,7 +921,7 @@ def _build_system_instruction(
         "- drive_upload_staged and read_staged_attachment are FIRST-CLASS tools, not gws CLI commands — call them directly. Never pass their names to gws_help or gws_schema (those are only for real gws methods like gmail.users.messages.send); doing so just wastes a step.\n"
         "- When the user turn carries an [ATTACHMENTS] block: to answer questions about an attachment's CONTENT (what's in it, summarize it, extract from it), call read_staged_attachment with its upload_id — never hunt for the file in Gmail or Drive. To put it into Drive, call drive_upload_staged. Upload ONLY when the user explicitly asked for an upload; reading or discussing a file is NOT permission to upload it.\n"
         "- ORDER MATTERS: drive_upload_staged CONSUMES the staged copy (it is deleted right after a successful upload). If one turn needs BOTH the content AND an upload of the same file (e.g. 'explain this and send it'), call read_staged_attachment FIRST, then drive_upload_staged, then the email send. Reading after uploading fails because the staged copy is already gone.\n"
-        "- 'Email the link' / 'upload and send the link' IS supported and is the normal path: call drive_upload_staged (its result includes a webViewLink), then prepare a gmail send whose BODY contains that link (a mutation — it goes through the confirmation step). Do this in the same turn; the upload result is right there in your context. Only sending the file itself AS A RAW ATTACHMENT is unsupported — if the user explicitly wants the bytes attached to the email (not a link), say that one capability isn't available yet and offer the Drive-link email or the Gmail panel's own attach button.\n"
+        "- 'Email the link' / 'upload and send the link' IS supported and is the normal path: call drive_upload_staged WITH share_with set to the recipient address(es) (its result includes a webViewLink), then prepare a gmail send whose BODY contains that link (a mutation — it goes through the confirmation step). The share_with grant is REQUIRED — without it the recipient sees 'Request access from file owner' and cannot open the link. Do this in the same turn; the upload result is right there in your context. Only sending the file itself AS A RAW ATTACHMENT is unsupported — if the user explicitly wants the bytes attached to the email (not a link), say that one capability isn't available yet and offer the Drive-link email or the Gmail panel's own attach button.\n"
         "- Classroom submissions/turn-in are NOT supported yet; say so plainly if asked. Do NOT attempt workarounds with gws_exec.\n"
         "- After a drive_upload_staged or read_staged_attachment call, confirm the outcome in plain prose (e.g. 'Uploaded `file.pdf` to My Drive — [open it](link)'). Do NOT call present_table for a single upload or read result — present_table is for multi-row tool-grounded data, and an upload/read confirmation is not tabular.\n"
         "- When a tool you called this turn returned exit_code 0 with a real result (a Drive id, a webViewLink, extracted text), that action SUCCEEDED — report it as done. NEVER tell the user an upload or read failed when its tool result shows success; describe what actually happened.\n"
@@ -1305,10 +1315,39 @@ def _extract_turn_attachments(conversation_history: Sequence[Mapping[str, Any]])
     return list(collected.values())
 
 
+_EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def _grant_drive_reader(access_token: str, file_id: str, email: str) -> tuple[bool, str]:
+    """Grant one email reader access to a Drive file. Returns (ok, detail)."""
+    try:
+        response = httpx.post(
+            f"https://www.googleapis.com/drive/v3/files/{file_id}/permissions",
+            params={"supportsAllDrives": True, "sendNotificationEmail": False},
+            json={"role": "reader", "type": "user", "emailAddress": email},
+            headers={"Authorization": f"Bearer {access_token}"},
+            timeout=30,
+        )
+    except httpx.HTTPError as exc:
+        return False, f"{type(exc).__name__}"
+    if response.status_code >= 400:
+        try:
+            return False, str(response.json().get("error", {}).get("message") or "rejected")
+        except ValueError:
+            return False, "rejected"
+    return True, "ok"
+
+
 def _drive_upload_staged_tool(user_id: str, raw_args: Mapping[str, Any]) -> ToolExecution:
     upload_id = _clean_text(str(raw_args.get("upload_id", "")))
     parent_id = _clean_text(str(raw_args.get("parent_id", ""))) or None
     rename = _clean_text(str(raw_args.get("name", ""))) or None
+    raw_share = raw_args.get("share_with")
+    share_with = [
+        _clean_text(str(email))
+        for email in (raw_share if isinstance(raw_share, list) else [])
+        if _EMAIL_PATTERN.match(_clean_text(str(email)))
+    ]
     argv = ["drive", "upload_staged", upload_id or "?"]
     if not upload_id:
         return _tool_error("drive_upload_staged", argv, "Missing required argument: upload_id.")
@@ -1381,10 +1420,30 @@ def _drive_upload_staged_tool(user_id: str, raw_args: Mapping[str, Any]) -> Tool
         return _tool_error("drive_upload_staged", argv, detail)
     payload = response.json()
     mark_consumed(user_id, upload_id, f"drive:{payload.get('id', '')}")
+
+    # Grant the named recipients view access so an emailed link actually
+    # opens for them instead of showing "Request access from file owner".
+    shared_with: list[str] = []
+    share_failures: list[dict[str, str]] = []
+    if share_with:
+        token = _current_access_token(user_id)
+        file_id = str(payload.get("id") or "")
+        for email in share_with:
+            ok, detail = _grant_drive_reader(token, file_id, email)
+            if ok:
+                shared_with.append(email)
+            else:
+                share_failures.append({"email": email, "error": detail})
+
+    result_json: dict[str, Any] = {"uploaded": payload, "staged_copy_deleted": True}
+    if share_with:
+        result_json["shared_with"] = shared_with
+        if share_failures:
+            result_json["share_failures"] = share_failures
     return ToolExecution(
         tool="drive_upload_staged",
         argv=argv,
-        result_json={"uploaded": payload, "staged_copy_deleted": True},
+        result_json=result_json,
         exit_code=0,
         duration_ms=duration_ms,
     )
@@ -1649,9 +1708,10 @@ def _handle_llm_turn(
                     "put one into Google Drive with drive_upload_staged (only when "
                     "the user asked for an upload — state the destination folder "
                     "first; omit parent_id for My Drive root). To 'email the link', "
-                    "upload first, then send a gmail message whose body has the "
-                    "returned webViewLink (supported). Sending the file as a raw "
-                    "email attachment is not supported yet:\n"
+                    "upload with share_with=[recipient email] (so the link opens for "
+                    "them), then send a gmail message whose body has the returned "
+                    "webViewLink. Sending the file as a raw email attachment is not "
+                    "supported yet:\n"
                     + attachment_lines
                 ))],
             )

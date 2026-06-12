@@ -501,6 +501,18 @@ export type CalendarEventListResponse = {
   next_page_token?: string | null;
 };
 
+export type CalendarListEntry = {
+  id: string;
+  summary: string;
+  primary: boolean;
+  access_role?: string | null;
+  selected: boolean;
+};
+
+export type CalendarListResponse = {
+  calendars: CalendarListEntry[];
+};
+
 export type DriveOwner = {
   display_name?: string | null;
   email?: string | null;

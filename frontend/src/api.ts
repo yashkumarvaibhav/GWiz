@@ -2,6 +2,7 @@ import type {
   AuthMeResponse,
   CalendarEventDetail,
   CalendarEventListResponse,
+  CalendarListResponse,
   ChatSessionSummary,
   ClarificationAnswerPayload,
   ClarificationResumeResponse,
@@ -250,6 +251,56 @@ export async function fetchCalendarEvent(eventId: string, calendarId = "primary"
     calendar_id: calendarId,
   });
   return requestJson<CalendarEventDetail>(`/panels/calendar/events/${eventId}?${searchParams.toString()}`);
+}
+
+export async function fetchCalendarList(): Promise<CalendarListResponse> {
+  return requestJson<CalendarListResponse>("/panels/calendar/calendars");
+}
+
+export type CalendarEventCreatePayload = {
+  calendar_id: string;
+  title: string;
+  description: string;
+  location: string;
+  start: string;
+  end: string;
+  is_all_day: boolean;
+  time_zone?: string;
+  attendees: string[];
+  add_meet: boolean;
+  notify_guests: boolean;
+};
+
+export async function createCalendarEvent(payload: CalendarEventCreatePayload): Promise<CalendarEventDetail> {
+  return requestJson<CalendarEventDetail>("/panels/calendar/events", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteCalendarEvent(eventId: string, calendarId = "primary"): Promise<void> {
+  const searchParams = new URLSearchParams({ calendar_id: calendarId });
+  await requestJson<{ id: string }>(
+    `/panels/calendar/events/${encodeURIComponent(eventId)}?${searchParams.toString()}`,
+    { method: "DELETE" },
+  );
+}
+
+export async function respondCalendarEvent(
+  eventId: string,
+  calendarId: string,
+  response: "accepted" | "tentative" | "declined",
+): Promise<CalendarEventDetail> {
+  const searchParams = new URLSearchParams({ calendar_id: calendarId });
+  return requestJson<CalendarEventDetail>(
+    `/panels/calendar/events/${encodeURIComponent(eventId)}/respond?${searchParams.toString()}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ response }),
+    },
+  );
 }
 
 // "home" is composed client-side (root folders + recent files) and is never

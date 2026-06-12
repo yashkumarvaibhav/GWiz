@@ -71,6 +71,26 @@ def _clean_text(value: str | None) -> str:
     return cleaned.strip()
 
 
+def _clean_multiline(value: str | None) -> str:
+    """Like _clean_text but preserves line breaks.
+
+    Classroom post bodies and assignment descriptions carry their structure
+    (numbered lists, paragraphs) in newlines; collapsing all whitespace as
+    _clean_text does flattens them into one run-on line \u2014 the "no formatting"
+    the user saw. Here we collapse only spaces/tabs within a line and cap
+    blank-line runs, keeping the author's line structure intact.
+    """
+    if not value:
+        return ""
+    cleaned = html.unescape(value)
+    cleaned = re.sub(r"[\u200b-\u200f\ufeff\u034f]+", " ", cleaned)
+    cleaned = cleaned.replace("\r\n", "\n").replace("\r", "\n")
+    lines = [re.sub(r"[ \t]+", " ", line).strip() for line in cleaned.split("\n")]
+    text = "\n".join(lines)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()
+
+
 def _header_map(message: Mapping[str, Any]) -> dict[str, str]:
     payload = message.get("payload") or {}
     headers = payload.get("headers") or []
@@ -1071,15 +1091,72 @@ def _classroom_person_row(person: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _classroom_attachment(material: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Normalize one Classroom material into {kind, title, link, thumbnail}.
+
+    Classroom posts/coursework attach materials in four shapes (driveFile,
+    form, youtubeVideo, link); the web UI renders each as a card. We flatten
+    them to a single shape so the panel can render attachment chips.
+    """
+    if not isinstance(material, Mapping):
+        return None
+    if isinstance(material.get("driveFile"), Mapping):
+        drive = material["driveFile"].get("driveFile") if isinstance(material["driveFile"].get("driveFile"), Mapping) else material["driveFile"]
+        drive = drive if isinstance(drive, Mapping) else {}
+        return {
+            "kind": "drive",
+            "title": _clean_text(str(drive.get("title") or "")) or "Drive file",
+            "link": _clean_text(str(drive.get("alternateLink") or "")) or None,
+            "thumbnail": _clean_text(str(drive.get("thumbnailUrl") or "")) or None,
+        }
+    if isinstance(material.get("form"), Mapping):
+        form = material["form"]
+        return {
+            "kind": "form",
+            "title": _clean_text(str(form.get("title") or "")) or "Google Form",
+            "link": _clean_text(str(form.get("formUrl") or "")) or None,
+            "thumbnail": _clean_text(str(form.get("thumbnailUrl") or "")) or None,
+        }
+    if isinstance(material.get("youtubeVideo"), Mapping):
+        video = material["youtubeVideo"]
+        return {
+            "kind": "youtube",
+            "title": _clean_text(str(video.get("title") or "")) or "YouTube video",
+            "link": _clean_text(str(video.get("alternateLink") or "")) or None,
+            "thumbnail": _clean_text(str(video.get("thumbnailUrl") or "")) or None,
+        }
+    if isinstance(material.get("link"), Mapping):
+        link = material["link"]
+        return {
+            "kind": "link",
+            "title": _clean_text(str(link.get("title") or "")) or _clean_text(str(link.get("url") or "")) or "Link",
+            "link": _clean_text(str(link.get("url") or "")) or None,
+            "thumbnail": _clean_text(str(link.get("thumbnailUrl") or "")) or None,
+        }
+    return None
+
+
+def _classroom_attachments(materials: Any) -> list[dict[str, Any]]:
+    if not isinstance(materials, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for material in materials:
+        attachment = _classroom_attachment(material)
+        if attachment:
+            out.append(attachment)
+    return out
+
+
 def _classroom_announcement_row(item: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "id": _clean_text(str(item.get("id") or "")),
-        "text": _clean_text(str(item.get("text") or "")) or None,
+        "text": _clean_multiline(str(item.get("text") or "")) or None,
         "state": _clean_text(str(item.get("state") or "")) or None,
         "creation_time": _clean_text(str(item.get("creationTime") or "")) or None,
         "update_time": _clean_text(str(item.get("updateTime") or "")) or None,
         "alternate_link": _clean_text(str(item.get("alternateLink") or "")) or None,
         "creator_user_id": _clean_text(str(item.get("creatorUserId") or "")) or None,
+        "attachments": _classroom_attachments(item.get("materials")),
     }
 
 
@@ -1087,11 +1164,12 @@ def _classroom_material_row(item: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "id": _clean_text(str(item.get("id") or "")),
         "title": _clean_text(str(item.get("title") or "")) or "Untitled material",
-        "description": _clean_text(str(item.get("description") or "")) or None,
+        "description": _clean_multiline(str(item.get("description") or "")) or None,
         "state": _clean_text(str(item.get("state") or "")) or None,
         "creation_time": _clean_text(str(item.get("creationTime") or "")) or None,
         "update_time": _clean_text(str(item.get("updateTime") or "")) or None,
         "alternate_link": _clean_text(str(item.get("alternateLink") or "")) or None,
+        "attachments": _classroom_attachments(item.get("materials")),
     }
 
 
@@ -1126,7 +1204,7 @@ def _classroom_coursework_row(item: Mapping[str, Any], submission: Mapping[str, 
     return {
         "id": _clean_text(str(item.get("id") or "")),
         "title": _clean_text(str(item.get("title") or "")) or "Untitled assignment",
-        "description": _clean_text(str(item.get("description") or "")) or None,
+        "description": _clean_multiline(str(item.get("description") or "")) or None,
         "work_type": _clean_text(str(item.get("workType") or "")) or None,
         "state": _clean_text(str(item.get("state") or "")) or None,
         "max_points": item.get("maxPoints"),
@@ -1135,6 +1213,7 @@ def _classroom_coursework_row(item: Mapping[str, Any], submission: Mapping[str, 
         "creation_time": _clean_text(str(item.get("creationTime") or "")) or None,
         "update_time": _clean_text(str(item.get("updateTime") or "")) or None,
         "submission": _classroom_submission_summary(submission) if submission else None,
+        "attachments": _classroom_attachments(item.get("materials")),
     }
 
 

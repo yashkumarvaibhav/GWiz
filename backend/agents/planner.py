@@ -124,6 +124,37 @@ def process_turn(
         user_message_id=user_message_id,
     )
 
+    # Staged attachments → always run the simple loop, never the multi-step
+    # planner. Acting on an attachment (read it, upload it, upload-then-email
+    # the link) is a tightly-coupled sequence where each tool needs the prior
+    # tool's result in the SAME context. The planner's isolated sub-turns
+    # break that: a step sees the global intent, over-reaches into the next
+    # step's work, burns its tool budget, and its limit message masks the
+    # tool that actually succeeded — so synthesize fabricates a failure even
+    # though the upload went through. The simple loop does the whole thing in
+    # one grounded turn. See uploads_store + chat_engine attachment tools.
+    from backend.chat_engine import _extract_turn_attachments
+    from backend.services.uploads_store import get_readable_upload
+
+    history_dicts = [dict(m) for m in conversation_history]
+    has_staged_attachment = any(
+        get_readable_upload(user_id, item["upload_id"]) is not None
+        for item in _extract_turn_attachments(history_dicts)
+    )
+    if has_staged_attachment:
+        update_status(
+            run_id=planner_run["id"],
+            next_status="completed",
+            metadata={"completion_reason": "bypassed", "bypass_reason": "staged_attachment"},
+        )
+        return handle_chat_turn(
+            user_id=user_id,
+            user_email=user_email,
+            granted_scopes=granted_scopes,
+            user_message=prompt,
+            conversation_history=conversation_history,
+        )
+
     thread_id = planner_run["thread_id"]
     initial_state: PlannerState = {
         "state_schema_version": STATE_SCHEMA_VERSION,

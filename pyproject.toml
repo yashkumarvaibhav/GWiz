@@ -23,6 +23,7 @@ dependencies = [
   "langsmith>=0.8,<1",
   "pydantic>=2.12,<3",
   "pydantic-settings>=2.3,<3",
+  "pypdf>=6,<7",  # read_staged_attachment text extraction for PDF attachments
   "python-multipart>=0.0.20,<1",  # required by FastAPI for the /agent/transcribe file upload route
   "python-dotenv>=1,<2",
   "uvicorn[standard]>=0.30,<1",

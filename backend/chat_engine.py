@@ -698,6 +698,26 @@ def _function_declarations() -> list[dict[str, Any]]:
             },
         },
         {
+            "name": "read_staged_attachment",
+            "description": (
+                "Read the text content of a file the user attached to this conversation "
+                "(listed in the [ATTACHMENTS] block). Supports PDF and plain-text formats "
+                "(txt, md, csv, json, code). Reading does NOT consume the staged copy. Use "
+                "this whenever the user asks what an attachment contains or to summarize "
+                "it — never search Gmail or Drive for a file that is already attached."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "upload_id": {
+                        "type": "string",
+                        "description": "The staged attachment id exactly as shown in [ATTACHMENTS].",
+                    },
+                },
+                "required": ["upload_id"],
+            },
+        },
+        {
             "name": "present_table",
             "description": (
                 "Render a tool-grounded table. EVERY numeric cell MUST carry "
@@ -882,8 +902,10 @@ def _build_system_instruction(
         "- When the user shares a NEW durable fact (their name, a course name expansion, a recurring contact, a timezone, a long-term preference), call the `remember` tool to save it. Do NOT call `remember` for transient state ('they're busy today'), turn-local context, or anything the user did not explicitly share.\n"
         "- If something in USER CONTEXT becomes outdated and the user gives you a correction, call `remember` again with the same key to overwrite it.\n\n"
         "Rules:\n"
-        "- You have access to gws_help, gws_schema, gws_exec, gws_compose, present_table, drive_upload_staged, and remember.\n"
-        "- When the user turn carries an [ATTACHMENTS] block, those staged files can be uploaded to their Drive with drive_upload_staged. State the destination folder before uploading; when the user names a folder, resolve its id with a gws_exec drive files list query first, and omit parent_id only for My Drive root.\n"
+        "- You have access to gws_help, gws_schema, gws_exec, gws_compose, present_table, drive_upload_staged, read_staged_attachment, and remember.\n"
+        "- When the user turn carries an [ATTACHMENTS] block: to answer questions about an attachment's CONTENT (what's in it, summarize it, extract from it), call read_staged_attachment with its upload_id — never hunt for the file in Gmail or Drive. To put it into Drive, call drive_upload_staged. Upload ONLY when the user explicitly asked for an upload; reading or discussing a file is NOT permission to upload it.\n"
+        "- Staged attachments can currently ONLY be read or uploaded to Drive. Emailing an attachment and Classroom submissions are NOT supported yet. If asked, say so plainly in one short reply and offer the working alternatives: upload to Drive and email the file's link, or attach the file directly in the Gmail panel's compose window. Do NOT attempt workarounds with gws_exec.\n"
+        "- When the user turn carries an [ATTACHMENTS] block and they ask to upload: state the destination folder before uploading; when the user names a folder, resolve its id with a gws_exec drive files list query first, and omit parent_id only for My Drive root.\n"
         "- If several folders match the named destination, ask the user which one in plain prose (one short line per candidate, e.g. name + created date) — NEVER use present_table for that disambiguation.\n"
         "- Read-only gws_exec calls run immediately. Mutating or destructive ones are held for user confirmation before execution.\n"
         "- User turns may include panel selection context. Treat references like this, these, selected thread, or selected message as referring to that context.\n"
@@ -1340,6 +1362,85 @@ def _drive_upload_staged_tool(user_id: str, raw_args: Mapping[str, Any]) -> Tool
     )
 
 
+_ATTACHMENT_TEXT_MAX_CHARS = 18000
+_ATTACHMENT_TEXT_MIMES = (
+    "application/json",
+    "application/xml",
+    "application/x-yaml",
+    "application/csv",
+    "application/x-sh",
+)
+_ATTACHMENT_TEXT_SUFFIXES = (
+    ".txt", ".md", ".csv", ".tsv", ".json", ".xml", ".yaml", ".yml",
+    ".log", ".py", ".js", ".ts", ".tsx", ".html", ".css", ".sh", ".tex",
+)
+
+
+def _extract_attachment_text(filename: str, mime_type: str, data: bytes) -> str | None:
+    """Best-effort text extraction; None means unsupported binary format."""
+    mime = (mime_type or "").lower()
+    name = (filename or "").lower()
+    if mime == "application/pdf" or name.endswith(".pdf"):
+        import io
+
+        from pypdf import PdfReader
+
+        reader = PdfReader(io.BytesIO(data))
+        pages = [page.extract_text() or "" for page in reader.pages[:40]]
+        return "\n\n".join(pages).strip()
+    if mime.startswith("text/") or mime in _ATTACHMENT_TEXT_MIMES or name.endswith(_ATTACHMENT_TEXT_SUFFIXES):
+        return data.decode("utf-8", errors="replace")
+    return None
+
+
+def _read_staged_attachment_tool(user_id: str, raw_args: Mapping[str, Any]) -> ToolExecution:
+    upload_id = _clean_text(str(raw_args.get("upload_id", "")))
+    argv = ["attachments", "read", upload_id or "?"]
+    if not upload_id:
+        return _tool_error("read_staged_attachment", argv, "Missing required argument: upload_id.")
+    started = time.perf_counter()
+    staged = read_staged_bytes(user_id, upload_id)
+    if staged is None:
+        return _tool_error(
+            "read_staged_attachment",
+            argv,
+            "No staged attachment with that upload_id — it may have expired (24 h limit) or already been uploaded.",
+        )
+    record, data = staged
+    try:
+        text = _extract_attachment_text(record["filename"], record["mime_type"], data)
+    except Exception as exc:  # malformed PDFs raise from deep inside pypdf
+        return _tool_error(
+            "read_staged_attachment",
+            argv,
+            f"Could not extract text from {record['filename']}: {type(exc).__name__}.",
+        )
+    if text is None:
+        return _tool_error(
+            "read_staged_attachment",
+            argv,
+            f"{record['filename']} ({record['mime_type']}) is not a text-extractable format. "
+            "Only PDF and plain-text files can be read.",
+        )
+    truncated = len(text) > _ATTACHMENT_TEXT_MAX_CHARS
+    if truncated:
+        text = text[:_ATTACHMENT_TEXT_MAX_CHARS] + "\n...[truncated]"
+    duration_ms = int((time.perf_counter() - started) * 1000)
+    return ToolExecution(
+        tool="read_staged_attachment",
+        argv=argv,
+        result_json={
+            "filename": record["filename"],
+            "mime_type": record["mime_type"],
+            "size_bytes": record["size_bytes"],
+            "truncated": truncated,
+            "text": text,
+        },
+        exit_code=0,
+        duration_ms=duration_ms,
+    )
+
+
 def _tool_error(tool: str, argv: list[str], message: str) -> ToolExecution:
     return ToolExecution(
         tool=tool,
@@ -1397,6 +1498,9 @@ def _dispatch_tool(
 
         if tool_name == "drive_upload_staged":
             return _drive_upload_staged_tool(user_id, raw_args)
+
+        if tool_name == "read_staged_attachment":
+            return _read_staged_attachment_tool(user_id, raw_args)
 
         if tool_name == "present_table":
             # Review fix Med #7: only source-data ToolExecutions (those in
@@ -1508,9 +1612,11 @@ def _handle_llm_turn(
                 role="user",
                 parts=[types.Part(text=(
                     "[ATTACHMENTS] The user attached these staged files to this "
-                    "conversation. To put one into Google Drive, call "
-                    "drive_upload_staged with its upload_id. State the destination "
-                    "folder before uploading; omit parent_id for My Drive root:\n"
+                    "conversation. Read one's content with read_staged_attachment; "
+                    "put one into Google Drive with drive_upload_staged (only when "
+                    "the user asked for an upload — state the destination folder "
+                    "first; omit parent_id for My Drive root). Emailing attachments "
+                    "is not supported yet:\n"
                     + attachment_lines
                 ))],
             )

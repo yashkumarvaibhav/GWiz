@@ -3318,6 +3318,14 @@ export default function App() {
   const clStudents = (clActiveCourse?.students as ClassroomPerson[] | undefined) ?? [];
   const clGrade = (clActiveCourse?.grade_summary as ClassroomGradeSummary | undefined) ?? {};
   const clTeacherById = new Map(clTeachers.map((person) => [person.user_id ?? "", person]));
+  const clUpcoming = clCoursework
+    .filter((work) => {
+      if (!work.due) return false;
+      const due = new Date(work.due).getTime();
+      return !Number.isNaN(due) && due >= Date.now();
+    })
+    .sort((a, b) => new Date(a.due ?? 0).getTime() - new Date(b.due ?? 0).getTime())
+    .slice(0, 4);
 
   const renderDriveItemMenu = (file: DriveFileSummary) =>
     driveRowMenuId === file.id ? (
@@ -6355,16 +6363,6 @@ export default function App() {
                             ) : null}
                           </div>
 
-                          <div className="cl-banner" style={{ background: classroomBannerColor(clActiveCourse.id) }}>
-                            <h3 className="cl-banner-name">{String(clActiveCourse.name ?? "Course")}</h3>
-                            {typeof clActiveCourse.section === "string" && clActiveCourse.section ? (
-                              <p className="cl-banner-sub">{clActiveCourse.section}</p>
-                            ) : null}
-                            {typeof clActiveCourse.room === "string" && clActiveCourse.room ? (
-                              <p className="cl-banner-meta">Room {clActiveCourse.room}</p>
-                            ) : null}
-                          </div>
-
                           <div className="cl-tabs" role="tablist">
                             {(["stream", "classwork", "people"] as const).map((tab) => (
                               <button
@@ -6380,6 +6378,18 @@ export default function App() {
                             ))}
                           </div>
 
+                          <div className="cl-banner" style={{ background: classroomBannerColor(clActiveCourse.id) }}>
+                            <div className="cl-banner-text">
+                              <h3 className="cl-banner-name">{String(clActiveCourse.name ?? "Course")}</h3>
+                              {typeof clActiveCourse.section === "string" && clActiveCourse.section ? (
+                                <p className="cl-banner-sub">{clActiveCourse.section}</p>
+                              ) : null}
+                              {typeof clActiveCourse.room === "string" && clActiveCourse.room ? (
+                                <p className="cl-banner-meta">Room {clActiveCourse.room}</p>
+                              ) : null}
+                            </div>
+                          </div>
+
                           {clDetailLoading ? (
                             <div className="loading-state">
                               <div className="loading-line" />
@@ -6389,46 +6399,81 @@ export default function App() {
                           ) : (
                             <div className="cl-tab-body">
                               {clTab === "stream" ? (
-                                clStream.length ? (
-                                  clStream.map((post) => {
-                                    const author = post.creator_user_id ? clTeacherById.get(post.creator_user_id) : undefined;
-                                    return (
-                                      <article className="cl-post" key={post.id}>
-                                        {author?.photo_url ? (
-                                          <img alt="" className="cl-avatar" src={author.photo_url} />
-                                        ) : (
-                                          <span
-                                            className="cl-avatar cl-avatar-fallback"
-                                            style={{ background: gmailAvatarColor(author?.email ?? author?.name ?? "teacher") }}
-                                          >
-                                            {(author?.name ?? "T").charAt(0).toUpperCase()}
-                                          </span>
-                                        )}
-                                        <div className="cl-post-main">
-                                          <div className="cl-post-head">
-                                            <strong>{author?.name ?? "Teacher"}</strong>
-                                            <span className="cl-post-date">{formatClassroomTimestamp(post.creation_time)}</span>
-                                          </div>
-                                          {post.text ? <p className="cl-post-text">{post.text}</p> : null}
-                                        </div>
-                                        {post.alternate_link ? (
-                                          <a
-                                            aria-label="Open announcement in Classroom"
-                                            className="dr-icon-button cl-post-link"
-                                            href={post.alternate_link}
-                                            rel="noreferrer noopener"
-                                            target="_blank"
-                                            title="Open in Classroom"
-                                          >
-                                            <ExternalLink aria-hidden="true" size={14} />
-                                          </a>
-                                        ) : null}
-                                      </article>
-                                    );
-                                  })
-                                ) : (
-                                  <p className="cl-empty">No announcements yet.</p>
-                                )
+                                <div className="cl-stream-layout">
+                                  <aside className="cl-upcoming">
+                                    <h4 className="cl-upcoming-title">Upcoming</h4>
+                                    {clUpcoming.length ? (
+                                      <ul className="cl-upcoming-list">
+                                        {clUpcoming.map((work) => (
+                                          <li key={work.id}>
+                                            <span className="cl-upcoming-name">{work.title}</span>
+                                            <span className="cl-upcoming-due">
+                                              Due {formatClassroomTimestamp(work.due)}
+                                            </span>
+                                          </li>
+                                        ))}
+                                      </ul>
+                                    ) : (
+                                      <p className="cl-upcoming-empty">Woohoo, no work due soon!</p>
+                                    )}
+                                    {clCoursework.length ? (
+                                      <button
+                                        className="cl-upcoming-viewall"
+                                        onClick={() => setClTab("classwork")}
+                                        type="button"
+                                      >
+                                        View all
+                                      </button>
+                                    ) : null}
+                                  </aside>
+
+                                  <div className="cl-stream-main">
+                                    {clStream.length ? (
+                                      clStream.map((post) => {
+                                        const author = post.creator_user_id
+                                          ? clTeacherById.get(post.creator_user_id)
+                                          : undefined;
+                                        return (
+                                          <article className="cl-post" key={post.id}>
+                                            <div className="cl-post-head">
+                                              {author?.photo_url ? (
+                                                <img alt="" className="cl-avatar" src={author.photo_url} />
+                                              ) : (
+                                                <span
+                                                  className="cl-avatar cl-avatar-fallback"
+                                                  style={{ background: gmailAvatarColor(author?.email ?? author?.name ?? "teacher") }}
+                                                >
+                                                  {(author?.name ?? "T").charAt(0).toUpperCase()}
+                                                </span>
+                                              )}
+                                              <div className="cl-post-byline">
+                                                <strong>{author?.name ?? "Teacher"}</strong>
+                                                <span className="cl-post-date">
+                                                  {formatClassroomTimestamp(post.creation_time)}
+                                                </span>
+                                              </div>
+                                              {post.alternate_link ? (
+                                                <a
+                                                  aria-label="Open announcement in Classroom"
+                                                  className="dr-icon-button cl-post-link"
+                                                  href={post.alternate_link}
+                                                  rel="noreferrer noopener"
+                                                  target="_blank"
+                                                  title="Open in Classroom"
+                                                >
+                                                  <ExternalLink aria-hidden="true" size={14} />
+                                                </a>
+                                              ) : null}
+                                            </div>
+                                            {post.text ? <p className="cl-post-text">{post.text}</p> : null}
+                                          </article>
+                                        );
+                                      })
+                                    ) : (
+                                      <p className="cl-empty">No announcements yet.</p>
+                                    )}
+                                  </div>
+                                </div>
                               ) : clTab === "classwork" ? (
                                 <>
                                   {clGrade.max ? (
@@ -6569,33 +6614,76 @@ export default function App() {
                             </div>
                           ) : clCourses.length ? (
                             <div className="cl-cards">
-                              {clCourses.map((course) => (
-                                <div className="cl-card" key={course.id}>
-                                  <button className="cl-card-main" onClick={() => void openClassroomCourse(course)} type="button">
-                                    <span className="cl-card-banner" style={{ background: classroomBannerColor(course.id) }}>
-                                      <span className="cl-card-name">{String(course.name ?? "Course")}</span>
-                                      {typeof course.section === "string" && course.section ? (
-                                        <span className="cl-card-section">{course.section}</span>
+                              {clCourses.map((course) => {
+                                const ownerName =
+                                  typeof course.owner_name === "string" ? course.owner_name : null;
+                                const ownerPhoto =
+                                  typeof course.owner_photo_url === "string" ? course.owner_photo_url : null;
+                                const courseName = String(course.name ?? "Course");
+                                return (
+                                  <div className="cl-card" key={course.id}>
+                                    <button
+                                      className="cl-card-main"
+                                      onClick={() => void openClassroomCourse(course)}
+                                      type="button"
+                                    >
+                                      <span
+                                        className="cl-card-banner"
+                                        style={{ background: classroomBannerColor(course.id) }}
+                                      >
+                                        <span className="cl-card-heading">
+                                          <span className="cl-card-name" title={courseName}>
+                                            {courseName}
+                                          </span>
+                                          {typeof course.section === "string" && course.section ? (
+                                            <span className="cl-card-section">{course.section}</span>
+                                          ) : null}
+                                          {ownerName ? (
+                                            <span className="cl-card-teacher">{ownerName}</span>
+                                          ) : null}
+                                        </span>
+                                        {ownerPhoto ? (
+                                          <img alt="" className="cl-card-avatar" src={ownerPhoto} />
+                                        ) : ownerName ? (
+                                          <span
+                                            className="cl-card-avatar cl-avatar-fallback"
+                                            style={{ background: gmailAvatarColor(ownerName) }}
+                                          >
+                                            {ownerName.charAt(0).toUpperCase()}
+                                          </span>
+                                        ) : null}
+                                      </span>
+                                      <span className="cl-card-body" />
+                                    </button>
+                                    <span className="cl-card-footer">
+                                      <button
+                                        aria-label="Open classwork"
+                                        className="dr-icon-button"
+                                        onClick={() => {
+                                          setClTab("classwork");
+                                          void openClassroomCourse(course);
+                                        }}
+                                        title="Classwork"
+                                        type="button"
+                                      >
+                                        <ClipboardList aria-hidden="true" size={15} />
+                                      </button>
+                                      {typeof course.alternate_link === "string" ? (
+                                        <a
+                                          aria-label="Open in Classroom"
+                                          className="dr-icon-button"
+                                          href={course.alternate_link}
+                                          rel="noreferrer noopener"
+                                          target="_blank"
+                                          title="Open in Classroom"
+                                        >
+                                          <ExternalLink aria-hidden="true" size={15} />
+                                        </a>
                                       ) : null}
                                     </span>
-                                    <span className="cl-card-body" />
-                                  </button>
-                                  <span className="cl-card-footer">
-                                    {typeof course.alternate_link === "string" ? (
-                                      <a
-                                        aria-label="Open in Classroom"
-                                        className="dr-icon-button"
-                                        href={course.alternate_link}
-                                        rel="noreferrer noopener"
-                                        target="_blank"
-                                        title="Open in Classroom"
-                                      >
-                                        <ExternalLink aria-hidden="true" size={15} />
-                                      </a>
-                                    ) : null}
-                                  </span>
-                                </div>
-                              ))}
+                                  </div>
+                                );
+                              })}
                             </div>
                           ) : (
                             <div className="chat-empty workspace-empty-state compact-empty-state">

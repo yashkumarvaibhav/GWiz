@@ -195,6 +195,11 @@ PRINCIPLES:
 - bypass=True is for: single-step lookups, conversational filler, factoid \
   questions that don't touch Workspace, timezone/math. NOT for short \
   answers to a prior assistant question — those should produce a real plan.
+- bypass=True also for single-action requests about a staged attachment \
+  (see any [attachments] note in the conversation): "upload this to drive", \
+  "what's in the attached file", "summarize the attachment". The simple loop \
+  has read_staged_attachment + drive_upload_staged and handles these in one \
+  pass; planning adds minutes of overhead for no benefit.
 - bypass=False is for: multi-step plans, multi-service synthesis, \
   disambiguation needs, anything requiring user clarification, anything \
   destructive, and answers to prior assistant questions that resume an \
@@ -629,8 +634,14 @@ def _format_history_excerpt(history: list[dict], *, max_turns: int = 6, max_char
     if attachments:
         names = ", ".join(f"{item['filename']} ({item['mime_type']})" for item in attachments[:5])
         note = (
-            f"[attachments] The user has staged file(s) for hand-off: {names}. "
-            "Execute steps can upload them to Drive with the drive_upload_staged tool."
+            f"[attachments] The user has staged file(s): {names}. "
+            "Execute steps can READ their content with the read_staged_attachment "
+            "tool and UPLOAD them to Drive with drive_upload_staged — plan an "
+            "upload ONLY if the user asked for one; a question about a file's "
+            "content needs reading, not uploading. Emailing attachments and "
+            "Classroom submissions are NOT supported yet: if asked, plan a single "
+            "step that says so and offers the Drive-link or Gmail-panel-compose "
+            "alternative."
         )
         excerpt = f"{excerpt}\n{note}" if excerpt else note
     return excerpt

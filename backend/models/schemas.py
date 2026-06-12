@@ -287,6 +287,36 @@ class CalendarEventListResponse(BaseModel):
     next_page_token: str | None = None
 
 
+class CalendarListEntry(BaseModel):
+    id: str
+    summary: str
+    primary: bool = False
+    access_role: str | None = None
+    selected: bool = False
+
+
+class CalendarListResponse(BaseModel):
+    calendars: list[CalendarListEntry]
+
+
+class CalendarEventCreateRequest(BaseModel):
+    calendar_id: str = "primary"
+    title: str = ""
+    description: str = ""
+    location: str = ""
+    start: str
+    end: str
+    is_all_day: bool = False
+    time_zone: str | None = None
+    attendees: list[str] = []
+    add_meet: bool = False
+    notify_guests: bool = True
+
+
+class CalendarEventRespondRequest(BaseModel):
+    response: str
+
+
 class DriveOwner(BaseModel):
     display_name: str | None = None
     email: str | None = None

@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
 from typing import Any, Mapping
 from urllib.parse import quote
+from uuid import uuid4
 
 import httpx
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
@@ -20,9 +21,13 @@ from backend.dependencies import CurrentUser, get_current_user
 from backend.services.gws import execute_workspace_argv
 from backend.models.schemas import (
     CalendarEventAttendee,
+    CalendarEventCreateRequest,
     CalendarEventDetail,
     CalendarEventListResponse,
+    CalendarEventRespondRequest,
     CalendarEventSummary,
+    CalendarListEntry,
+    CalendarListResponse,
     DriveFileDetail,
     DriveAboutResponse,
     DriveFileListResponse,
@@ -1679,6 +1684,162 @@ def get_calendar_event(
             "--params",
             json.dumps({"calendarId": calendar_id, "eventId": event_id, "maxAttendees": 50}),
         ],
+    )
+    return _calendar_event_detail(calendar_id, payload)
+
+
+_CALENDAR_API_BASE = "https://www.googleapis.com/calendar/v3"
+_CALENDAR_RSVP_RESPONSES = {"accepted", "tentative", "declined"}
+
+
+@router.get("/calendar/calendars", response_model=CalendarListResponse)
+def list_calendars(current_user: CurrentUser = Depends(get_current_user)) -> CalendarListResponse:
+    payload = _google_rest(
+        current_user.id,
+        "GET",
+        f"{_CALENDAR_API_BASE}/users/me/calendarList",
+        params={"maxResults": 50, "minAccessRole": "reader"},
+    )
+    entries: list[CalendarListEntry] = []
+    for item in payload.get("items", []):
+        if not isinstance(item, Mapping) or not item.get("id") or item.get("hidden"):
+            continue
+        entries.append(
+            CalendarListEntry(
+                id=str(item["id"]),
+                summary=_clean_text(str(item.get("summaryOverride") or item.get("summary") or item["id"])),
+                primary=bool(item.get("primary")),
+                access_role=_clean_text(str(item.get("accessRole") or "")) or None,
+                selected=bool(item.get("selected")) or bool(item.get("primary")),
+            )
+        )
+    entries.sort(key=lambda entry: (not entry.primary, entry.summary.lower()))
+    return CalendarListResponse(calendars=entries)
+
+
+def _calendar_boundary_payload(value: str, is_all_day: bool, time_zone: str | None) -> dict[str, Any]:
+    raw = _clean_text(value)
+    if not raw:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Event start and end are required.",
+        )
+    if is_all_day:
+        return {"date": raw[:10]}
+    body: dict[str, Any] = {"dateTime": raw}
+    if time_zone:
+        body["timeZone"] = time_zone
+    return body
+
+
+@router.post("/calendar/events", response_model=CalendarEventDetail)
+def create_calendar_event(
+    request: CalendarEventCreateRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> CalendarEventDetail:
+    attendees: list[str] = []
+    for email in request.attendees:
+        cleaned = _clean_text(email)
+        if not cleaned:
+            continue
+        if not _EMAIL_ADDRESS_RE.match(cleaned):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Invalid guest email: {cleaned}",
+            )
+        if cleaned not in attendees:
+            attendees.append(cleaned)
+
+    body: dict[str, Any] = {
+        "summary": _clean_text(request.title) or "(No title)",
+        "start": _calendar_boundary_payload(request.start, request.is_all_day, request.time_zone),
+        "end": _calendar_boundary_payload(request.end, request.is_all_day, request.time_zone),
+    }
+    description = _clean_multiline(request.description)
+    if description:
+        body["description"] = description
+    location = _clean_text(request.location)
+    if location:
+        body["location"] = location
+    if attendees:
+        body["attendees"] = [{"email": email} for email in attendees]
+
+    params: dict[str, Any] = {
+        "sendUpdates": "all" if (attendees and request.notify_guests) else "none",
+    }
+    if request.add_meet:
+        params["conferenceDataVersion"] = 1
+        body["conferenceData"] = {
+            "createRequest": {
+                "requestId": uuid4().hex,
+                "conferenceSolutionKey": {"type": "hangoutsMeet"},
+            }
+        }
+
+    payload = _google_rest(
+        current_user.id,
+        "POST",
+        f"{_CALENDAR_API_BASE}/calendars/{quote(request.calendar_id)}/events",
+        params=params,
+        json_body=body,
+    )
+    return _calendar_event_detail(request.calendar_id, payload)
+
+
+@router.delete("/calendar/events/{event_id}", response_model=None)
+def delete_calendar_event(
+    event_id: str,
+    calendar_id: str = Query(default="primary"),
+    notify_guests: bool = Query(default=False),
+    current_user: CurrentUser = Depends(get_current_user),
+) -> dict[str, Any]:
+    _google_rest(
+        current_user.id,
+        "DELETE",
+        f"{_CALENDAR_API_BASE}/calendars/{quote(calendar_id)}/events/{quote(event_id)}",
+        params={"sendUpdates": "all" if notify_guests else "none"},
+    )
+    return {"id": event_id}
+
+
+@router.post("/calendar/events/{event_id}/respond", response_model=CalendarEventDetail)
+def respond_calendar_event(
+    event_id: str,
+    request: CalendarEventRespondRequest,
+    calendar_id: str = Query(default="primary"),
+    current_user: CurrentUser = Depends(get_current_user),
+) -> CalendarEventDetail:
+    response_value = request.response.strip().lower()
+    if response_value not in _CALENDAR_RSVP_RESPONSES:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="RSVP must be accepted, tentative, or declined.",
+        )
+
+    event_url = f"{_CALENDAR_API_BASE}/calendars/{quote(calendar_id)}/events/{quote(event_id)}"
+    event = _google_rest(current_user.id, "GET", event_url, params={"maxAttendees": 50})
+    updated_attendees: list[dict[str, Any]] = []
+    found_self = False
+    for attendee in event.get("attendees", []):
+        if not isinstance(attendee, Mapping):
+            continue
+        entry = dict(attendee)
+        if entry.get("self"):
+            entry["responseStatus"] = response_value
+            found_self = True
+        updated_attendees.append(entry)
+    if not found_self:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="You are not an attendee on this event.",
+        )
+
+    payload = _google_rest(
+        current_user.id,
+        "PATCH",
+        event_url,
+        params={"sendUpdates": "none"},
+        json_body={"attendees": updated_attendees},
     )
     return _calendar_event_detail(calendar_id, payload)
 

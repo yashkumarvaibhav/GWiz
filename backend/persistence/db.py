@@ -177,6 +177,62 @@ CREATE INDEX IF NOT EXISTS idx_planner_runs_session ON planner_runs(chat_session
 CREATE INDEX IF NOT EXISTS idx_planner_runs_pending
     ON planner_runs(chat_session_id, status)
     WHERE status IN ('interrupted_clarify', 'interrupted_confirm');
+
+-- Actions tab (feat/actions-tab): proactive "what needs you" obligations
+-- distilled from Gmail (later: Calendar/Classroom/…). One row per distinct
+-- ask, keyed by a kind-independent content fingerprint so two asks in one
+-- thread/message are tracked independently. CRUD lives in
+-- backend/persistence/action_items.py. See the actions plan §2-§5.
+CREATE TABLE IF NOT EXISTS action_items (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id),
+    source TEXT NOT NULL,                  -- 'gmail' (future: calendar, classroom, …)
+    source_key TEXT NOT NULL,              -- "thread_id:anchor_message_id:fingerprint" | "bulk_digest:YYYY-MM-DD"
+    thread_id TEXT,
+    anchor_message_id TEXT,
+    fingerprint TEXT,
+    kind TEXT NOT NULL,                    -- announcement|reply_needed|action_needed|bulk_digest (mutable)
+    status TEXT NOT NULL,                  -- pending|completed
+    completion_reason TEXT,                -- read|tackled|sent|dismissed
+    title TEXT NOT NULL,
+    summary TEXT,
+    urgency TEXT,                          -- high|normal|low
+    context_json TEXT,
+    ai_draft TEXT,
+    draft_json TEXT,                       -- editable structured draft (ActionDraft)
+    chat_json TEXT,                        -- per-item refine transcript [{role,content,ts}]
+    -- at-most-once execution (never double-send; reconcile to recover outcome)
+    exec_status TEXT NOT NULL DEFAULT 'idle',   -- idle|executing|sent|failed|unknown
+    idempotency_key TEXT,
+    exec_lease_expires_at TEXT,            -- set on idle→executing; past it while executing ⇒ unknown
+    outgoing_message_id TEXT,              -- deterministic RFC Message-ID stamped before send
+    sent_message_id TEXT,
+    exec_error TEXT,
+    executed_at TEXT,
+    source_last_ts TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    completed_at TEXT,
+    UNIQUE(user_id, source, source_key)
+);
+
+CREATE TABLE IF NOT EXISTS action_scans (
+    user_id TEXT NOT NULL REFERENCES users(id),
+    source TEXT NOT NULL,                  -- keyed per source for independent scans
+    processed_through TEXT,                -- watermark (internalDate); NULL → first run = now-5d
+    status TEXT NOT NULL DEFAULT 'idle',   -- idle|running|error
+    lease_expires_at TEXT,                 -- atomic lease; stale-recoverable
+    started_at TEXT,
+    finished_at TEXT,
+    last_error TEXT,
+    found_count INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (user_id, source)
+);
+
+CREATE INDEX IF NOT EXISTS idx_action_items_user_status
+    ON action_items(user_id, status, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_action_items_thread
+    ON action_items(user_id, thread_id);
 """
 
 

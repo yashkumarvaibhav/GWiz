@@ -661,6 +661,9 @@ def _thread_detail(user_id: str, thread: Mapping[str, Any]) -> GmailThreadDetail
                 attachments=attachments,
                 rfc_message_id=_clean_text(headers.get("message-id")) or None,
                 references=_clean_text(headers.get("references")) or None,
+                reply_to=_clean_text(headers.get("reply-to")) or None,
+                list_unsubscribe=_clean_text(headers.get("list-unsubscribe")) or None,
+                internal_date=_clean_text(str(message.get("internalDate") or "")) or None,
             )
         )
 

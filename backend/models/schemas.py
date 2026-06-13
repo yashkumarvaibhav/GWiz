@@ -198,6 +198,14 @@ class GmailThreadMessage(BaseModel):
     # References on the outgoing message).
     rfc_message_id: str | None = None
     references: str | None = None
+    # Reply-To header → preferred default reply recipient when present
+    # (Actions tab). Falls back to `sender` (the From header) otherwise.
+    reply_to: str | None = None
+    # List-Unsubscribe header → bulk/promotional signal for the Actions scan.
+    list_unsubscribe: str | None = None
+    # Gmail server receive time (epoch ms string) — the authoritative ordering
+    # key for the Actions scan (never the spoofable Date header).
+    internal_date: str | None = None
 
 
 class GmailThreadDetail(BaseModel):
@@ -519,3 +527,92 @@ class MemoryListResponse(BaseModel):
 class UpsertMemoryRequest(BaseModel):
     value: str = Field(min_length=1, max_length=4096)
     pinned: bool = False
+
+
+# ---------------------------------------------------------------------------
+# Actions tab (feat/actions-tab): proactive "what needs you" obligations
+# distilled from Gmail. One row per distinct ask (kind-independent
+# fingerprint). See the actions plan, §1-§5.
+# ---------------------------------------------------------------------------
+
+
+class ActionDraft(BaseModel):
+    """Editable, structured reply draft for a reply_needed obligation. Maps
+    onto GmailSendRequest at execute time; recipient defaults are computed at
+    scan time (reply_to header if present, else the sender)."""
+
+    to: list[str] = []
+    cc: list[str] = []
+    bcc: list[str] = []
+    subject: str = ""
+    body: str = ""
+    in_reply_to: str | None = None
+    references: str | None = None
+
+
+class ScanStatusResponse(BaseModel):
+    status: Literal["idle", "running", "error"] = "idle"
+    processed_through: str | None = None
+    last_error: str | None = None
+    found_count: int = 0
+    started_at: str | None = None
+    finished_at: str | None = None
+
+
+class ActionItemModel(BaseModel):
+    id: str
+    source: str
+    source_key: str
+    thread_id: str | None = None
+    anchor_message_id: str | None = None
+    fingerprint: str | None = None
+    kind: Literal["announcement", "reply_needed", "action_needed", "bulk_digest"]
+    status: Literal["pending", "completed"]
+    completion_reason: str | None = None
+    title: str
+    summary: str | None = None
+    urgency: str | None = None
+    context: dict[str, Any] | None = None
+    ai_draft: str | None = None
+    draft: ActionDraft | None = None
+    chat: list[dict[str, Any]] = []
+    exec_status: str = "idle"
+    sent_message_id: str | None = None
+    exec_error: str | None = None
+    source_last_ts: str | None = None
+    created_at: str
+    updated_at: str
+    completed_at: str | None = None
+
+
+class ActionListResponse(BaseModel):
+    pending: list[ActionItemModel]
+    completed: list[ActionItemModel]
+    scan: ScanStatusResponse
+
+
+class UpdateActionRequest(BaseModel):
+    """Partial update: status drives completion; draft persists user edits."""
+
+    status: Literal["pending", "completed"] | None = None
+    completion_reason: Literal["read", "tackled", "sent", "dismissed"] | None = None
+    draft: ActionDraft | None = None
+
+
+class RefineRequest(BaseModel):
+    instruction: str = Field(min_length=1, max_length=4000)
+
+
+class RefineResponse(BaseModel):
+    item: ActionItemModel
+
+
+class ExecuteActionRequest(BaseModel):
+    # Client-supplied key coalesces double-clicks / retries into one send.
+    idempotency_key: str = Field(min_length=1, max_length=128)
+
+
+class ExecuteActionResponse(BaseModel):
+    item: ActionItemModel
+    sent_message_id: str | None = None
+    already_executed: bool = False

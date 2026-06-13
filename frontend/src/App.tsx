@@ -64,7 +64,9 @@ import {
   UserPlus,
   Users,
   Video,
+  MessageSquare,
   X,
+  Zap,
 } from "lucide-react";
 import type { DriveCollection } from "./api";
 
@@ -113,6 +115,8 @@ import {
   startScopeUpgrade,
   startGoogleLogin,
   submitClarificationAnswer,
+  fetchActions,
+  updateAction,
 } from "./api";
 import { ClarificationCard } from "./components/ClarificationCard";
 import { GmailCompose, type GmailComposeDraft } from "./components/GmailCompose";
@@ -122,6 +126,8 @@ import { LandingPage } from "./components/landing/LandingPage";
 import { MarkdownMessage } from "./components/MarkdownMessage";
 import { NasaTlxModal } from "./components/NasaTlxModal";
 import { SettingsPanel } from "./components/SettingsPanel";
+import { ActionsListPane } from "./components/actions/ActionsListPane";
+import { ActionDetailPane } from "./components/actions/ActionDetailPane";
 import { ThinkingIndicator } from "./components/ThinkingIndicator";
 import { VoiceDictation } from "./components/VoiceDictation";
 import { useAuthStore } from "./stores/authStore";
@@ -151,6 +157,9 @@ import type {
   StoredMessage,
   ToolCallRecord,
   ViewContext,
+  ActionItem,
+  ActionScanStatus,
+  UpdateActionRequest,
 } from "./types";
 
 
@@ -2352,6 +2361,54 @@ function mergeSessionPages(
 export default function App() {
   const [activeSession, setActiveSession] = useState<SessionDetailResponse | null>(null);
   const [activeService, setActiveService] = useState<WorkspaceService>("gmail");
+
+  // --- Actions tab (feat/actions-tab) ---
+  const [sidebarMode, setSidebarMode] = useState<"chats" | "actions">("chats");
+  const [actionPending, setActionPending] = useState<ActionItem[]>([]);
+  const [actionCompleted, setActionCompleted] = useState<ActionItem[]>([]);
+  const [actionScan, setActionScan] = useState<ActionScanStatus>({ status: "idle", found_count: 0 });
+  const [actionsLoading, setActionsLoading] = useState(false);
+  const [activeActionId, setActiveActionId] = useState<string | null>(null);
+  const [actionBusy, setActionBusy] = useState(false);
+
+  const refreshActions = async () => {
+    setActionsLoading(true);
+    try {
+      const res = await fetchActions();
+      setActionPending(res.pending);
+      setActionCompleted(res.completed);
+      setActionScan(res.scan);
+    } catch (err) {
+      console.error("Failed to load actions", err);
+    } finally {
+      setActionsLoading(false);
+    }
+  };
+
+  const patchAction = async (actionId: string, payload: UpdateActionRequest) => {
+    setActionBusy(true);
+    try {
+      await updateAction(actionId, payload);
+      await refreshActions();
+    } catch (err) {
+      console.error("Failed to update action", err);
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const activeAction =
+    actionPending.find((item) => item.id === activeActionId) ??
+    actionCompleted.find((item) => item.id === activeActionId) ??
+    null;
+
+  useEffect(() => {
+    if (sidebarMode === "actions") {
+      void refreshActions();
+    }
+    // Load when entering Actions; refreshActions reads current state via setters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sidebarMode]);
   const [activeCalendarEvent, setActiveCalendarEvent] = useState<CalendarEventDetail | null>(null);
   const [activeDriveFile, setActiveDriveFile] = useState<DriveFileDetail | null>(null);
   const [activeThread, setActiveThread] = useState<GmailThreadDetail | null>(null);
@@ -6082,6 +6139,27 @@ export default function App() {
                     <span className="rail-wordmark-mark" title="GWiz — Google WorkSpace assistant" aria-label="GWiz">G</span>
                   </div>
                 )}
+                <div className={`act-mode-toggle ${conversationsCollapsed ? "collapsed" : ""}`}>
+                  <button
+                    className={`act-mode-tab ${sidebarMode === "actions" ? "active" : ""}`}
+                    onClick={() => setSidebarMode("actions")}
+                    title="Actions"
+                    type="button"
+                  >
+                    <Zap size={15} aria-hidden="true" />
+                    {!conversationsCollapsed ? <span>Actions</span> : null}
+                    {actionPending.length > 0 ? <span className="act-mode-badge">{actionPending.length}</span> : null}
+                  </button>
+                  <button
+                    className={`act-mode-tab ${sidebarMode === "chats" ? "active" : ""}`}
+                    onClick={() => setSidebarMode("chats")}
+                    title="Chats"
+                    type="button"
+                  >
+                    <MessageSquare size={15} aria-hidden="true" />
+                    {!conversationsCollapsed ? <span>Chats</span> : null}
+                  </button>
+                </div>
                 <div className={`conversation-rail-toolbar ${conversationsCollapsed ? "collapsed" : ""}`}>
                   <button
                     aria-label={conversationsCollapsed ? "Expand sidebar" : "Collapse sidebar"}
@@ -6092,24 +6170,28 @@ export default function App() {
                   >
                     <PanelLeft size={18} aria-hidden="true" />
                   </button>
-                  {!conversationsCollapsed ? (
-                    <button className="new-chat-button" onClick={() => void startNewSession()} type="button">
-                      <Plus size={16} aria-hidden="true" />
-                      <span>New chat</span>
-                    </button>
-                  ) : (
-                    <button
-                      aria-label="New chat"
-                      className="icon-button"
-                      onClick={() => void startNewSession()}
-                      title="New chat"
-                      type="button"
-                    >
-                      <Plus size={18} aria-hidden="true" />
-                    </button>
-                  )}
+                  {sidebarMode === "chats" ? (
+                    !conversationsCollapsed ? (
+                      <button className="new-chat-button" onClick={() => void startNewSession()} type="button">
+                        <Plus size={16} aria-hidden="true" />
+                        <span>New chat</span>
+                      </button>
+                    ) : (
+                      <button
+                        aria-label="New chat"
+                        className="icon-button"
+                        onClick={() => void startNewSession()}
+                        title="New chat"
+                        type="button"
+                      >
+                        <Plus size={18} aria-hidden="true" />
+                      </button>
+                    )
+                  ) : null}
                 </div>
 
+                {sidebarMode === "chats" ? (
+                  <>
                 {!conversationsCollapsed ? (
                   <div className="rail-search">
                     <Search size={15} aria-hidden="true" className="rail-search-icon" />
@@ -6267,6 +6349,8 @@ export default function App() {
                     ) : null}
                   </div>
                 ) : null}
+                  </>
+                ) : null}
 
                 {!conversationsCollapsed ? (
                   <div className="conversation-rail-footer">
@@ -6309,6 +6393,17 @@ export default function App() {
                 )}
               </aside>
 
+              {sidebarMode === "actions" ? (
+                <ActionsListPane
+                  pending={actionPending}
+                  completed={actionCompleted}
+                  scan={actionScan}
+                  loading={actionsLoading}
+                  activeId={activeActionId}
+                  onSelect={setActiveActionId}
+                  onRefresh={() => void refreshActions()}
+                />
+              ) : (
               <section className="workspace-chat-panel panel-surface">
                 <div className="chat-shell workspace-chat-shell">
                   {activeSession && activeSession.messages.length > 0 ? (
@@ -6629,6 +6724,7 @@ export default function App() {
                   </div>
                 </div>
               </section>
+              )}
 
               {!servicePaneCollapsed ? (
                 <div
@@ -6642,6 +6738,15 @@ export default function App() {
                 />
               ) : null}
 
+              {sidebarMode === "actions" ? (
+                <ActionDetailPane
+                  item={activeAction}
+                  busy={actionBusy}
+                  onUpdate={(payload) => {
+                    if (activeActionId) void patchAction(activeActionId, payload);
+                  }}
+                />
+              ) : (
               <section className={`workspace-service panel-surface ${servicePaneCollapsed ? "collapsed" : ""}`}>
                 <button
                   aria-label="Open workspace panel"
@@ -9916,6 +10021,7 @@ export default function App() {
                   ) : null}
                 </div>
               </section>
+              )}
             </div>
           </section>
         </main>

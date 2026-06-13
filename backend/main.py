@@ -25,6 +25,7 @@ from backend.api.agent import router as agent_router
 from backend.api.parse_plan import router as parse_plan_router
 from backend.api.inbox import router as inbox_router
 from backend.api.uploads import router as uploads_router
+from backend.api.actions import router as actions_router
 from backend.services.uploads_store import purge_expired_uploads
 
 
@@ -33,7 +34,7 @@ frontend_dist = Path(__file__).resolve().parent / "static"
 reserved_prefixes = {
     "auth", "confirmations", "health", "panels", "preferences", "memory",
     "sessions", "system", "telemetry", "evaluation", "agent",
-    "parse", "plan", "documents", "inbox", "uploads",
+    "parse", "plan", "documents", "inbox", "uploads", "actions",
 }
 
 
@@ -74,6 +75,7 @@ app.include_router(agent_router)
 app.include_router(parse_plan_router)
 app.include_router(inbox_router)
 app.include_router(uploads_router)
+app.include_router(actions_router)
 
 
 @app.get("/", response_model=None)

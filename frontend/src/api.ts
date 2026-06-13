@@ -36,6 +36,9 @@ import type {
   UpsertMemoryRequest,
   UserPreferences,
   ViewContext,
+  ActionItem,
+  ActionListResponse,
+  UpdateActionRequest,
 } from "./types";
 
 class RequestError extends Error {
@@ -647,6 +650,27 @@ export async function deleteMemory(key: string): Promise<void> {
   if (!response.ok && response.status !== 204) {
     throw new RequestError(`Request failed with status ${response.status}`, response.status);
   }
+}
+
+// --- Actions tab (feat/actions-tab) -----------------------------------------
+
+export async function fetchActions(): Promise<ActionListResponse> {
+  return requestJson<ActionListResponse>("/actions");
+}
+
+export async function fetchAction(actionId: string): Promise<ActionItem> {
+  return requestJson<ActionItem>(`/actions/${encodeURIComponent(actionId)}`);
+}
+
+export async function updateAction(
+  actionId: string,
+  payload: UpdateActionRequest,
+): Promise<ActionItem> {
+  return requestJson<ActionItem>(`/actions/${encodeURIComponent(actionId)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
 }
 
 export { RequestError };

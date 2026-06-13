@@ -591,3 +591,73 @@ export type DriveAbout = {
   user_name?: string | null;
   user_photo?: string | null;
 };
+
+// --- Actions tab (feat/actions-tab) -----------------------------------------
+
+export type ActionKind = "announcement" | "reply_needed" | "action_needed" | "bulk_digest";
+export type ActionStatus = "pending" | "completed";
+export type ActionExecStatus = "idle" | "executing" | "sent" | "failed" | "unknown";
+export type ActionCompletionReason = "read" | "tackled" | "sent" | "dismissed";
+
+export type ActionDraft = {
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  subject: string;
+  body: string;
+  in_reply_to?: string | null;
+  references?: string | null;
+};
+
+export type ActionChatTurn = {
+  role: string;
+  content: string;
+  ts?: string;
+};
+
+export type ActionItem = {
+  id: string;
+  source: string;
+  source_key: string;
+  thread_id?: string | null;
+  anchor_message_id?: string | null;
+  fingerprint?: string | null;
+  kind: ActionKind;
+  status: ActionStatus;
+  completion_reason?: string | null;
+  title: string;
+  summary?: string | null;
+  urgency?: string | null;
+  context?: Record<string, unknown> | null;
+  ai_draft?: string | null;
+  draft?: ActionDraft | null;
+  chat: ActionChatTurn[];
+  exec_status: ActionExecStatus;
+  sent_message_id?: string | null;
+  exec_error?: string | null;
+  source_last_ts?: string | null;
+  created_at: string;
+  updated_at: string;
+  completed_at?: string | null;
+};
+
+export type ActionScanStatus = {
+  status: "idle" | "running" | "error";
+  processed_through?: string | null;
+  last_error?: string | null;
+  found_count: number;
+  started_at?: string | null;
+  finished_at?: string | null;
+};
+
+export type ActionListResponse = {
+  pending: ActionItem[];
+  completed: ActionItem[];
+  scan: ActionScanStatus;
+};
+
+export type UpdateActionRequest = {
+  status?: ActionStatus;
+  completion_reason?: ActionCompletionReason;
+  draft?: ActionDraft;
+};

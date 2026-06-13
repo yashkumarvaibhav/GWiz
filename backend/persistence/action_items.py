@@ -562,3 +562,21 @@ def release_scan(
         )
         connection.commit()
     return get_scan(user_id, source)
+
+
+# ---------------------------------------------------------------------------
+# Retention
+# ---------------------------------------------------------------------------
+
+def purge_stale_action_items(retention_days: int = 30) -> int:
+    """Delete pills past the retention window. Completed items count from
+    completion, still-pending ('live') items from creation, so no pill lingers
+    beyond `retention_days`. Returns the number deleted."""
+    cutoff = (datetime.now(UTC) - timedelta(days=retention_days)).isoformat()
+    with connect() as connection:
+        cursor = connection.execute(
+            "DELETE FROM action_items WHERE COALESCE(completed_at, created_at) < ?",
+            (cutoff,),
+        )
+        connection.commit()
+        return cursor.rowcount

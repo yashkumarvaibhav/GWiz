@@ -44,6 +44,7 @@ LIST_PAGE_CEILING = 6          # cap candidate collection at ~300 threads/scan
 MAX_THREADS_PER_SCAN = 60      # bound LLM cost; oldest-first, remainder next scan
 CLASSIFY_BATCH_SIZE = 6
 BULK_LABELS = {"CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL"}
+RETENTION_DAYS = 30            # pills (pending or completed) are kept this long, then purged
 
 _EMAIL_RE = re.compile(r"<([^>]+)>")
 
@@ -77,12 +78,14 @@ def _is_unread(detail: GmailThreadDetail) -> bool:
 
 
 def _is_bulk(detail: GmailThreadDetail) -> bool:
-    for m in detail.messages:
-        if m.list_unsubscribe:
-            return True
-        if any(label in BULK_LABELS for label in (m.label_ids or [])):
-            return True
-    return False
+    # Gmail's own Promotions/Social categories are the reliable bulk signal. A
+    # List-Unsubscribe header is NOT: forums, updates and many transactional
+    # senders set it too, so keying on it swept real mail into the digest.
+    return any(
+        label in BULK_LABELS
+        for m in detail.messages
+        for label in (m.label_ids or [])
+    )
 
 
 def _user_addresses(user_id: str, primary_email: str) -> set[str]:
@@ -225,6 +228,7 @@ def run_scan_work(user_id: str, user_email: str) -> None:
     all_ok = True
     error: str | None = None
     try:
+        store.purge_stale_action_items(RETENTION_DAYS)
         scan = store.get_scan(user_id, SOURCE)
         prev = scan.get("processed_through") if scan else None
         since_ms = int(prev) if prev else _now_ms() - FIRST_RUN_DAYS * 86_400_000

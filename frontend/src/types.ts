@@ -667,3 +667,8 @@ export type ActionExecuteResponse = {
   sent_message_id?: string | null;
   already_executed: boolean;
 };
+
+export type GmailInsight = {
+  summary: string;
+  suggestion: string;
+};

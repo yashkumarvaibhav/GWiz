@@ -12,8 +12,8 @@ import json
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 
-from backend.api.panels import _run_panel_gws, _send_gmail_email
-from backend.core.action_classifier import ActionClassifierUnavailable, refine_reply
+from backend.api.panels import _run_panel_gws, _send_gmail_email, _thread_detail
+from backend.core.action_classifier import ActionClassifierUnavailable, refine_reply, summarize_thread
 from backend.dependencies import CurrentUser, get_current_user
 from backend.models.schemas import (
     ActionDraft,
@@ -21,6 +21,7 @@ from backend.models.schemas import (
     ActionListResponse,
     ExecuteActionRequest,
     ExecuteActionResponse,
+    GmailInsightResponse,
     GmailSendRequest,
     RefineRequest,
     RefineResponse,
@@ -39,6 +40,12 @@ DEFAULT_SOURCE = "gmail"
 # user "tackles" manually. (A reply that is sent is completed with 'sent' by the
 # execute path, not here.)
 _READ_KINDS = {"announcement", "bulk_digest"}
+
+# Small in-memory cache of Gmail thread insights, keyed by (user_id, thread_id),
+# invalidated when the thread's message count changes — avoids an LLM call every
+# time the reader re-opens the same thread.
+_INSIGHT_CACHE: dict[tuple[str, str], tuple[int, "GmailInsightResponse"]] = {}
+_INSIGHT_CACHE_MAX = 200
 
 
 def _to_model(item: ActionItem) -> ActionItemModel:
@@ -268,3 +275,35 @@ def execute_action(
     final = store.finish_execute(action_id, exec_status="sent", sent_message_id=response.id)
     assert final is not None
     return ExecuteActionResponse(item=_to_model(final), sent_message_id=response.id)
+
+
+@router.get("/gmail-insight/{thread_id}", response_model=GmailInsightResponse)
+def gmail_insight(
+    thread_id: str,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> GmailInsightResponse:
+    """AI summary + suggested next step for a Gmail thread — powers the bar in
+    the Gmail reader panel. Cached per (user, thread) until the message count
+    changes."""
+    raw = _run_panel_gws(
+        current_user.id,
+        ["gmail", "users", "threads", "get", "--params",
+         json.dumps({"userId": "me", "id": thread_id, "format": "full"})],
+    )
+    detail = _thread_detail(current_user.id, raw)
+    key = (current_user.id, thread_id)
+    cached = _INSIGHT_CACHE.get(key)
+    if cached is not None and cached[0] == len(detail.messages):
+        return cached[1]
+    excerpt = "\n\n".join(
+        f"{m.sender}: {(m.body or m.snippet or '')[:600]}" for m in detail.messages[-8:]
+    )
+    try:
+        insight = summarize_thread(subject=detail.subject, thread_excerpt=excerpt)
+    except ActionClassifierUnavailable:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="No language model is configured.")
+    response = GmailInsightResponse(summary=insight.summary, suggestion=insight.suggestion)
+    if len(_INSIGHT_CACHE) > _INSIGHT_CACHE_MAX:
+        _INSIGHT_CACHE.clear()
+    _INSIGHT_CACHE[key] = (len(detail.messages), response)
+    return response

@@ -616,3 +616,8 @@ class ExecuteActionResponse(BaseModel):
     item: ActionItemModel
     sent_message_id: str | None = None
     already_executed: bool = False
+
+
+class GmailInsightResponse(BaseModel):
+    summary: str
+    suggestion: str

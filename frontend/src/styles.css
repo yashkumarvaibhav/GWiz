@@ -10476,3 +10476,21 @@ button.gm-star:focus-visible {
 .act-input { flex: 1; min-width: 0; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); font: inherit; font-size: 13px; background: var(--bg-raised); color: var(--ink-900); }
 .act-textarea { width: 100%; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); font: inherit; font-size: 14px; resize: vertical; background: var(--bg-raised); color: var(--ink-900); }
 .act-refine { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
+
+/* Gmail reader: AI summary + suggested next-step bar */
+.gm-insight {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  background: var(--accent-soft);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+}
+.gm-insight--loading { flex-direction: row; align-items: center; gap: 8px; color: var(--text-muted); font-size: 13px; }
+.gm-insight-row { display: flex; gap: 8px; align-items: flex-start; }
+.gm-insight-icon { color: var(--accent); flex: none; margin-top: 2px; }
+.gm-insight-summary { margin: 0; font-size: 14px; color: var(--ink-900); }
+.gm-insight-suggestion { margin: 0 0 0 22px; font-size: 13px; color: var(--ink-700); }
+.gm-insight-suggestion span { font-weight: 700; color: var(--accent); }

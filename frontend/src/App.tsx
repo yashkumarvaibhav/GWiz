@@ -121,6 +121,7 @@ import {
   fetchScanStatus,
   refineAction,
   executeAction,
+  fetchGmailInsight,
 } from "./api";
 import { ClarificationCard } from "./components/ClarificationCard";
 import { GmailCompose, type GmailComposeDraft } from "./components/GmailCompose";
@@ -132,6 +133,7 @@ import { NasaTlxModal } from "./components/NasaTlxModal";
 import { SettingsPanel } from "./components/SettingsPanel";
 import { ActionsListPane } from "./components/actions/ActionsListPane";
 import { ActionDetailPane } from "./components/actions/ActionDetailPane";
+import { GmailInsightBar } from "./components/actions/GmailInsightBar";
 import { ThinkingIndicator } from "./components/ThinkingIndicator";
 import { VoiceDictation } from "./components/VoiceDictation";
 import { useAuthStore } from "./stores/authStore";
@@ -164,6 +166,7 @@ import type {
   ActionItem,
   ActionDraft,
   ActionScanStatus,
+  GmailInsight,
   UpdateActionRequest,
 } from "./types";
 
@@ -2375,6 +2378,8 @@ export default function App() {
   const [actionsLoading, setActionsLoading] = useState(false);
   const [activeActionId, setActiveActionId] = useState<string | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
+  const [gmailInsight, setGmailInsight] = useState<GmailInsight | null>(null);
+  const [gmailInsightLoading, setGmailInsightLoading] = useState(false);
 
   const loadActions = async () => {
     const res = await fetchActions();
@@ -2461,6 +2466,31 @@ export default function App() {
   const [activeCalendarEvent, setActiveCalendarEvent] = useState<CalendarEventDetail | null>(null);
   const [activeDriveFile, setActiveDriveFile] = useState<DriveFileDetail | null>(null);
   const [activeThread, setActiveThread] = useState<GmailThreadDetail | null>(null);
+
+  // Fetch an AI summary + suggested next step whenever a Gmail thread opens.
+  useEffect(() => {
+    if (!activeThread) {
+      setGmailInsight(null);
+      return;
+    }
+    let cancelled = false;
+    setGmailInsight(null);
+    setGmailInsightLoading(true);
+    fetchGmailInsight(activeThread.id)
+      .then((res) => {
+        if (!cancelled) setGmailInsight(res);
+      })
+      .catch(() => {
+        if (!cancelled) setGmailInsight(null);
+      })
+      .finally(() => {
+        if (!cancelled) setGmailInsightLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeThread?.id]);
   const [calendarAnchorDate, setCalendarAnchorDate] = useState<string>(() => startOfLocalDay(new Date()).toISOString());
   const [calendarDetailLoading, setCalendarDetailLoading] = useState(false);
   const [calendarError, setCalendarError] = useState<string | null>(null);
@@ -7008,6 +7038,8 @@ export default function App() {
                                       </div>
                                     ) : null}
                                   </div>
+
+                                  <GmailInsightBar insight={gmailInsight} loading={gmailInsightLoading} />
 
                                   <div className="gm-message-list">
                                     {activeThread.messages.map((message) => {

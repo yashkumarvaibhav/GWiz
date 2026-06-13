@@ -40,6 +40,7 @@ import type {
   ActionListResponse,
   ActionScanStatus,
   ActionExecuteResponse,
+  GmailInsight,
   UpdateActionRequest,
 } from "./types";
 
@@ -701,6 +702,10 @@ export async function executeAction(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ idempotency_key: idempotencyKey }),
   });
+}
+
+export async function fetchGmailInsight(threadId: string): Promise<GmailInsight> {
+  return requestJson<GmailInsight>(`/actions/gmail-insight/${encodeURIComponent(threadId)}`);
 }
 
 export { RequestError };

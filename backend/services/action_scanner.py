@@ -42,7 +42,7 @@ OVERLAP_SECONDS = 120
 LIST_PAGE_SIZE = 50
 LIST_PAGE_CEILING = 6          # cap candidate collection at ~300 threads/scan
 MAX_THREADS_PER_SCAN = 60      # bound LLM cost; oldest-first, remainder next scan
-CLASSIFY_BATCH_SIZE = 8
+CLASSIFY_BATCH_SIZE = 6
 BULK_LABELS = {"CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL"}
 
 _EMAIL_RE = re.compile(r"<([^>]+)>")
@@ -272,18 +272,22 @@ def run_scan_work(user_id: str, user_email: str) -> None:
         capped = len(nonbulk) > MAX_THREADS_PER_SCAN
         selected = nonbulk[:MAX_THREADS_PER_SCAN]
 
-        # 5) classify in ascending batches; advance only through the succeeded prefix
+        # 5) classify in ascending batches; advance the watermark only through the
+        #    unbroken classified prefix. A thread the model skips is retried next
+        #    scan (watermark held) rather than treated as a hard error.
         committed_through = since_ms
-        stop = False
+        prefix_intact = True
         for start in range(0, len(selected), CLASSIFY_BATCH_SIZE):
             batch = selected[start:start + CLASSIFY_BATCH_SIZE]
             cthreads: list[ClassifierThread] = []
-            for d in batch:
+            for index, d in enumerate(batch):
                 existing = [
                     {"fingerprint": o.get("fingerprint"), "kind": o.get("kind"), "summary": o.get("summary")}
                     for o in store.list_open_obligations_for_thread(user_id, SOURCE, d.id)
                 ]
                 ct = _to_classifier_thread(d, addresses)
+                # Batch-local id — robust against the model mangling long Gmail ids.
+                ct.thread_id = str(index)
                 ct.existing_obligations = existing
                 cthreads.append(ct)
             try:
@@ -292,22 +296,21 @@ def run_scan_work(user_id: str, user_email: str) -> None:
                 all_ok = False
                 error = f"classification failed: {type(exc).__name__}: {exc}"
                 logger.warning("action scan: %s", error)
-                break
-            by_id = {r.thread_id: r for r in results}
-            for d in batch:  # ascending order
-                r = by_id.get(d.id)
-                if r is None:
-                    all_ok = False
-                    error = "classifier omitted a thread"
-                    stop = True
-                    break
-                found += _apply_result(user_id, d, r, addresses)
-                committed_through = max(committed_through, _thread_internal_ms(d))
-            if stop:
-                break
+                break  # provider failure: stop; watermark stays at the prefix
+            by_index = {r.thread_id: r for r in results}
+            for index, d in enumerate(batch):  # ascending order
+                result = by_index.get(str(index))
+                if result is None:
+                    # The model skipped this thread. Hold the watermark so it's
+                    # retried next scan, but keep surfacing the rest (not an error).
+                    prefix_intact = False
+                    continue
+                found += _apply_result(user_id, d, result, addresses)
+                if prefix_intact:
+                    committed_through = max(committed_through, _thread_internal_ms(d))
 
         # 6) bulk digest (one stable, time-bucketed row)
-        if bulk_count > 0 and not stop and all_ok:
+        if bulk_count > 0 and all_ok:
             today = datetime.now(UTC).strftime("%Y-%m-%d")
             store.upsert_obligation(
                 user_id=user_id, source=SOURCE, source_key=f"bulk_digest:{today}", thread_id=None,
@@ -322,7 +325,7 @@ def run_scan_work(user_id: str, user_email: str) -> None:
         #    and we were not capped, jump to the newest fetched message so an
         #    all-read / all-bulk window still advances; otherwise only through
         #    the contiguous succeeded prefix.
-        if all_ok and not capped:
+        if all_ok and prefix_intact and not capped:
             committed_through = max([committed_through, *(_thread_internal_ms(d) for d in details)])
         store.advance_watermark(user_id, SOURCE, str(committed_through))
     except Exception as exc:  # noqa: BLE001 — scan must always release the lease

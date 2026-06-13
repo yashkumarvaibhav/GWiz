@@ -2383,12 +2383,15 @@ export default function App() {
   const refreshActions = async () => {
     setActionsLoading(true);
     try {
-      // Kick a background scan, poll until it settles, then load results.
+      // Kick a background scan; stream results in as threads are classified
+      // (one at a time, so a busy first scan fills the list progressively).
       let status = await startActionScan();
       setActionScan(status);
+      await loadActions();
       let tries = 0;
-      while (status.status === "running" && tries < 60) {
+      while (status.status === "running" && tries < 200) {
         await new Promise((resolve) => setTimeout(resolve, 1500));
+        await loadActions();
         status = await fetchScanStatus();
         setActionScan(status);
         tries += 1;

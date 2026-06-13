@@ -40,9 +40,9 @@ SOURCE = "gmail"
 FIRST_RUN_DAYS = 5
 OVERLAP_SECONDS = 120
 LIST_PAGE_SIZE = 50
-LIST_PAGE_CEILING = 6          # cap candidate collection at ~300 threads/scan
-MAX_THREADS_PER_SCAN = 60      # bound LLM cost; oldest-first, remainder next scan
-CLASSIFY_BATCH_SIZE = 6
+LIST_PAGE_CEILING = 8          # cap candidate collection at ~400 threads/scan
+MAX_THREADS_PER_SCAN = 120     # cover a full 5-day window in one pass; oldest-first
+CLASSIFY_BATCH_SIZE = 1        # one thread per LLM call: sequential, nothing dropped to batching
 BULK_LABELS = {"CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL"}
 RETENTION_DAYS = 30            # pills (pending or completed) are kept this long, then purged
 

@@ -1,6 +1,49 @@
+import { useState } from "react";
 import { CircleAlert, Inbox, Mail, Megaphone, RefreshCw, type LucideIcon } from "lucide-react";
 
 import type { ActionItem, ActionKind, ActionScanStatus } from "../../types";
+
+type ActionSortMode = "urgency" | "newest" | "oldest" | "kind";
+const URGENCY_RANK: Record<string, number> = { high: 0, normal: 1, low: 2 };
+const tsOf = (i: ActionItem): number => Number(i.source_last_ts || 0);
+
+function sortItems(items: ActionItem[], mode: ActionSortMode): ActionItem[] {
+  const arr = [...items];
+  if (mode === "newest") arr.sort((a, b) => tsOf(b) - tsOf(a));
+  else if (mode === "oldest") arr.sort((a, b) => tsOf(a) - tsOf(b));
+  else if (mode === "kind") arr.sort((a, b) => a.kind.localeCompare(b.kind));
+  else
+    arr.sort(
+      (a, b) =>
+        (URGENCY_RANK[a.urgency ?? "normal"] ?? 1) - (URGENCY_RANK[b.urgency ?? "normal"] ?? 1) ||
+        tsOf(b) - tsOf(a),
+    );
+  return arr;
+}
+
+const SORT_LABELS: { value: ActionSortMode; label: string }[] = [
+  { value: "urgency", label: "Urgency" },
+  { value: "newest", label: "Newest" },
+  { value: "oldest", label: "Oldest" },
+  { value: "kind", label: "Type" },
+];
+
+function SortSelect({ value, onChange }: { value: ActionSortMode; onChange: (v: ActionSortMode) => void }) {
+  return (
+    <select
+      aria-label="Sort"
+      className="act-sort"
+      onChange={(event) => onChange(event.target.value as ActionSortMode)}
+      value={value}
+    >
+      {SORT_LABELS.map((option) => (
+        <option key={option.value} value={option.value}>
+          {option.label}
+        </option>
+      ))}
+    </select>
+  );
+}
 
 const KIND_ICON: Record<ActionKind, LucideIcon> = {
   reply_needed: Mail,
@@ -67,6 +110,8 @@ export function ActionsListPane({
   onSelect,
   onRefresh,
 }: Props) {
+  const [pendingSort, setPendingSort] = useState<ActionSortMode>("urgency");
+  const [completedSort, setCompletedSort] = useState<ActionSortMode>("newest");
   const scanning = scan.status === "running";
   const empty = pending.length === 0 && completed.length === 0;
   return (
@@ -97,8 +142,11 @@ export function ActionsListPane({
 
         {pending.length > 0 ? (
           <div className="act-group">
-            <p className="eyebrow act-group-label">Pending ({pending.length})</p>
-            {pending.map((item) => (
+            <div className="act-group-head">
+              <p className="eyebrow act-group-label">Pending ({pending.length})</p>
+              <SortSelect value={pendingSort} onChange={setPendingSort} />
+            </div>
+            {sortItems(pending, pendingSort).map((item) => (
               <ActionPill key={item.id} item={item} active={item.id === activeId} onSelect={onSelect} />
             ))}
           </div>
@@ -106,8 +154,11 @@ export function ActionsListPane({
 
         {completed.length > 0 ? (
           <div className="act-group">
-            <p className="eyebrow act-group-label">Completed ({completed.length})</p>
-            {completed.map((item) => (
+            <div className="act-group-head">
+              <p className="eyebrow act-group-label">Completed ({completed.length})</p>
+              <SortSelect value={completedSort} onChange={setCompletedSort} />
+            </div>
+            {sortItems(completed, completedSort).map((item) => (
               <ActionPill key={item.id} item={item} active={item.id === activeId} onSelect={onSelect} />
             ))}
           </div>

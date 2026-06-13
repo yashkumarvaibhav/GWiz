@@ -136,8 +136,10 @@ export function ActionsListPane({
       ) : null}
 
       <div className="act-list-scroll">
-        {empty && !scanning ? (
-          <p className="act-empty">You’re all caught up — nothing needs you right now.</p>
+        {empty && !scanning && scan.status !== "error" ? (
+          <p className="act-empty">
+            {loading ? "Loading…" : "You’re all caught up — nothing needs you right now."}
+          </p>
         ) : null}
 
         {pending.length > 0 ? (

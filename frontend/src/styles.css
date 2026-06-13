@@ -10500,3 +10500,18 @@ button.gm-star:focus-visible {
 .gm-action-bar-label { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--accent); margin-bottom: 8px; }
 .gm-action-bar .act-detail-body { padding: 0; gap: 10px; }
 .gm-action-bar .act-detail-actions { padding: 10px 0 0; border-top: none; }
+
+/* Actions + Gmail action bar: degrade gracefully on narrow screens */
+@media (max-width: 640px) {
+  .act-field { flex-wrap: wrap; }
+  .act-field > span { width: 100%; }
+  .act-refine { flex-wrap: wrap; }
+  .act-refine .act-input { flex-basis: 100%; }
+  .act-detail-actions { flex-wrap: wrap; }
+  .act-detail-actions .primary-button,
+  .act-detail-actions .secondary-button { flex: 1; justify-content: center; }
+  .act-bar-row { flex-direction: column; gap: 2px; }
+  .act-bar-label { width: auto; }
+  .act-pill-kind { display: none; }
+  .gm-action-bar { padding: 10px; }
+}

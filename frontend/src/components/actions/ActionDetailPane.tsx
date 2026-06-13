@@ -9,6 +9,8 @@ type Props = {
   onUpdate: (payload: UpdateActionRequest) => void;
   onRefine: (instruction: string) => Promise<string | null>;
   onExecute: (draft: ActionDraft) => void;
+  // "pane" = full detail pane (Actions tab); "bar" = compact bar (Gmail reader).
+  variant?: "pane" | "bar";
 };
 
 const splitAddrs = (value: string): string[] => value.split(",").map((x) => x.trim()).filter(Boolean);
@@ -18,7 +20,7 @@ function contextString(item: ActionItem, key: string): string | null {
   return typeof value === "string" && value.trim() ? value : null;
 }
 
-export function ActionDetailPane({ item, busy, onUpdate, onRefine, onExecute }: Props) {
+export function ActionDetailPane({ item, busy, onUpdate, onRefine, onExecute, variant = "pane" }: Props) {
   // Seeded once per item (App keys this component by item.id, so it remounts on
   // selection). User edits persist locally; status reads from the item prop.
   const [to, setTo] = useState((item?.draft?.to ?? []).join(", "));
@@ -28,6 +30,7 @@ export function ActionDetailPane({ item, busy, onUpdate, onRefine, onExecute }: 
   const [refining, setRefining] = useState(false);
 
   if (!item) {
+    if (variant === "bar") return null;
     return (
       <section className="workspace-service panel-surface act-detail-shell">
         <div className="act-detail-empty">
@@ -67,132 +70,150 @@ export function ActionDetailPane({ item, busy, onUpdate, onRefine, onExecute }: 
     });
   };
 
+  const body_content = (
+    <div className="act-detail-body">
+      <div className="act-bar">
+        {item.summary ? (
+          <div className="act-bar-row">
+            <span className="act-bar-label">Summary</span>
+            <p>{item.summary}</p>
+          </div>
+        ) : null}
+        {isReply || steps ? (
+          <div className="act-bar-row">
+            <span className="act-bar-label">Suggestion</span>
+            <p>{isReply ? "Review and send the reply below." : steps}</p>
+          </div>
+        ) : null}
+      </div>
+
+      {variant === "pane" && snippet ? (
+        <div className="act-detail-snippet">
+          <p className="eyebrow">From the thread</p>
+          <p>{snippet}</p>
+        </div>
+      ) : null}
+
+      {isReply && !isCompleted ? (
+        <div className="act-reply">
+          <label className="act-field">
+            <span>To</span>
+            <input className="act-input" value={to} onChange={(e) => setTo(e.target.value)} placeholder="recipient@example.com" />
+          </label>
+          <label className="act-field">
+            <span>Cc</span>
+            <input className="act-input" value={cc} onChange={(e) => setCc(e.target.value)} placeholder="(optional)" />
+          </label>
+          <textarea className="act-textarea" rows={variant === "bar" ? 5 : 7} value={body} onChange={(e) => setBody(e.target.value)} />
+          <div className="act-refine">
+            <Sparkles size={14} aria-hidden="true" />
+            <input
+              className="act-input"
+              onChange={(e) => setRefineInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  void submitRefine();
+                }
+              }}
+              placeholder="Tell the assistant how to change this reply…"
+              value={refineInput}
+            />
+            <button
+              className="secondary-button compact-button"
+              disabled={refining || busy || !refineInput.trim()}
+              onClick={() => void submitRefine()}
+              type="button"
+            >
+              {refining ? "…" : "Refine"}
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {item.kind === "action_needed" && steps && !isCompleted ? (
+        <div className="act-detail-steps">
+          <p className="eyebrow">Suggested steps</p>
+          <p>{steps}</p>
+        </div>
+      ) : null}
+
+      {item.exec_status === "failed" && item.exec_error ? (
+        <p className="act-detail-status act-scan-error">Send failed: {item.exec_error}</p>
+      ) : null}
+      {item.exec_status === "unknown" ? (
+        <p className="act-detail-status act-scan-error">Couldn’t confirm the send — check your Sent folder before retrying.</p>
+      ) : null}
+      {isCompleted ? (
+        <p className="act-detail-status">
+          {item.completion_reason === "sent" ? "Reply sent." : `Marked ${item.completion_reason ?? "done"}.`}
+        </p>
+      ) : null}
+    </div>
+  );
+
+  const footer = (
+    <footer className="act-detail-actions">
+      {isCompleted ? (
+        <button className="secondary-button" disabled={busy} onClick={() => onUpdate({ status: "pending" })} type="button">
+          <RotateCcw size={15} aria-hidden="true" /> Reopen
+        </button>
+      ) : isReply ? (
+        <>
+          <button className="primary-button" disabled={busy || sending} onClick={proceed} type="button">
+            <Send size={15} aria-hidden="true" /> {sending ? "Sending…" : sent ? "Sent ✓" : "Proceed (send)"}
+          </button>
+          <button
+            className="secondary-button"
+            disabled={busy}
+            onClick={() => onUpdate({ status: "completed", completion_reason: "tackled" })}
+            type="button"
+          >
+            Mark tackled
+          </button>
+        </>
+      ) : isRead ? (
+        <button
+          className="primary-button"
+          disabled={busy}
+          onClick={() => onUpdate({ status: "completed", completion_reason: "read" })}
+          type="button"
+        >
+          <Check size={15} aria-hidden="true" /> {item.kind === "bulk_digest" ? "Clear all" : "Mark as read"}
+        </button>
+      ) : (
+        <button
+          className="primary-button"
+          disabled={busy}
+          onClick={() => onUpdate({ status: "completed", completion_reason: "tackled" })}
+          type="button"
+        >
+          <CornerUpLeft size={15} aria-hidden="true" /> Mark as tackled
+        </button>
+      )}
+    </footer>
+  );
+
+  if (variant === "bar") {
+    return (
+      <div className="gm-action-bar">
+        <div className="gm-action-bar-label">
+          <CornerUpLeft size={13} aria-hidden="true" /> Suggested action
+        </div>
+        {body_content}
+        {footer}
+      </div>
+    );
+  }
+
   return (
     <section className="workspace-service panel-surface act-detail-shell">
       <header className="act-detail-head">
         <span className={`act-detail-kind act-kind--${item.kind}`}>{item.kind.replace("_", " ")}</span>
         <h3>{item.title}</h3>
       </header>
-
-      <div className="act-detail-body">
-        <div className="act-bar">
-          {item.summary ? (
-            <div className="act-bar-row">
-              <span className="act-bar-label">Summary</span>
-              <p>{item.summary}</p>
-            </div>
-          ) : null}
-          {isReply || steps ? (
-            <div className="act-bar-row">
-              <span className="act-bar-label">Suggestion</span>
-              <p>{isReply ? "Review and send the reply below." : steps}</p>
-            </div>
-          ) : null}
-        </div>
-
-        {snippet ? (
-          <div className="act-detail-snippet">
-            <p className="eyebrow">From the thread</p>
-            <p>{snippet}</p>
-          </div>
-        ) : null}
-
-        {isReply && !isCompleted ? (
-          <div className="act-reply">
-            <label className="act-field">
-              <span>To</span>
-              <input className="act-input" value={to} onChange={(e) => setTo(e.target.value)} placeholder="recipient@example.com" />
-            </label>
-            <label className="act-field">
-              <span>Cc</span>
-              <input className="act-input" value={cc} onChange={(e) => setCc(e.target.value)} placeholder="(optional)" />
-            </label>
-            <textarea className="act-textarea" rows={7} value={body} onChange={(e) => setBody(e.target.value)} />
-            <div className="act-refine">
-              <Sparkles size={14} aria-hidden="true" />
-              <input
-                className="act-input"
-                onChange={(e) => setRefineInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    void submitRefine();
-                  }
-                }}
-                placeholder="Tell the assistant how to change this reply…"
-                value={refineInput}
-              />
-              <button
-                className="secondary-button compact-button"
-                disabled={refining || busy || !refineInput.trim()}
-                onClick={() => void submitRefine()}
-                type="button"
-              >
-                {refining ? "…" : "Refine"}
-              </button>
-            </div>
-          </div>
-        ) : null}
-
-        {item.kind === "action_needed" && steps && !isCompleted ? (
-          <div className="act-detail-steps">
-            <p className="eyebrow">Suggested steps</p>
-            <p>{steps}</p>
-          </div>
-        ) : null}
-
-        {item.exec_status === "failed" && item.exec_error ? (
-          <p className="act-detail-status act-scan-error">Send failed: {item.exec_error}</p>
-        ) : null}
-        {item.exec_status === "unknown" ? (
-          <p className="act-detail-status act-scan-error">Couldn’t confirm the send — check your Sent folder before retrying.</p>
-        ) : null}
-        {isCompleted ? (
-          <p className="act-detail-status">
-            {item.completion_reason === "sent" ? "Reply sent." : `Marked ${item.completion_reason ?? "done"}.`}
-          </p>
-        ) : null}
-      </div>
-
-      <footer className="act-detail-actions">
-        {isCompleted ? (
-          <button className="secondary-button" disabled={busy} onClick={() => onUpdate({ status: "pending" })} type="button">
-            <RotateCcw size={15} aria-hidden="true" /> Reopen
-          </button>
-        ) : isReply ? (
-          <>
-            <button className="primary-button" disabled={busy || sending} onClick={proceed} type="button">
-              <Send size={15} aria-hidden="true" /> {sending ? "Sending…" : sent ? "Sent ✓" : "Proceed (send)"}
-            </button>
-            <button
-              className="secondary-button"
-              disabled={busy}
-              onClick={() => onUpdate({ status: "completed", completion_reason: "tackled" })}
-              type="button"
-            >
-              Mark tackled
-            </button>
-          </>
-        ) : isRead ? (
-          <button
-            className="primary-button"
-            disabled={busy}
-            onClick={() => onUpdate({ status: "completed", completion_reason: "read" })}
-            type="button"
-          >
-            <Check size={15} aria-hidden="true" /> {item.kind === "bulk_digest" ? "Clear all" : "Mark as read"}
-          </button>
-        ) : (
-          <button
-            className="primary-button"
-            disabled={busy}
-            onClick={() => onUpdate({ status: "completed", completion_reason: "tackled" })}
-            type="button"
-          >
-            <CornerUpLeft size={15} aria-hidden="true" /> Mark as tackled
-          </button>
-        )}
-      </footer>
+      {body_content}
+      {footer}
     </section>
   );
 }

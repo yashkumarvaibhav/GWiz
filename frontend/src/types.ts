@@ -672,3 +672,7 @@ export type GmailInsight = {
   summary: string;
   suggestion: string;
 };
+
+export type ThreadActionsResponse = {
+  items: ActionItem[];
+};

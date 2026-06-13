@@ -343,3 +343,38 @@ def run_scan_work(user_id: str, user_email: str) -> None:
             error=None if all_ok else error,
             found_count=found,
         )
+
+
+def derive_thread_actions(user_id: str, user_email: str, thread_id: str) -> None:
+    """Classify a single thread on demand (the Gmail reader's 'derive on the
+    fly') and upsert its obligations — the same per-thread logic as a scan,
+    scoped to one thread. Best-effort: failures are swallowed (the caller just
+    finds no item)."""
+    try:
+        token = _current_access_token(user_id)
+        payload = _run_panel_gws_with_token(
+            ["gmail", "users", "threads", "get", "--params",
+             json.dumps({"userId": "me", "id": thread_id, "format": "full"})],
+            token,
+        )
+        detail = _thread_detail(user_id, payload)
+    except Exception:
+        logger.warning("derive_thread_actions: fetch failed for %s", thread_id, exc_info=True)
+        return
+    if _is_bulk(detail):
+        return  # don't turn promotions into actions
+    addresses = _user_addresses(user_id, user_email)
+    existing = [
+        {"fingerprint": o.get("fingerprint"), "kind": o.get("kind"), "summary": o.get("summary")}
+        for o in store.list_open_obligations_for_thread(user_id, SOURCE, detail.id)
+    ]
+    ct = _to_classifier_thread(detail, addresses)
+    ct.thread_id = "0"
+    ct.existing_obligations = existing
+    try:
+        results = classify_threads([ct])
+    except Exception:
+        logger.warning("derive_thread_actions: classify failed for %s", thread_id, exc_info=True)
+        return
+    if results:
+        _apply_result(user_id, detail, results[0], addresses)

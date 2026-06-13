@@ -198,6 +198,24 @@ def list_action_items(
     return [_row_to_item(r) for r in rows]
 
 
+def list_items_for_thread(user_id: str, source: str, thread_id: str) -> list[ActionItem]:
+    """All items (pending + completed) on a thread, most-actionable first — backs
+    the Gmail reader's action bar."""
+    with connect() as connection:
+        rows = connection.execute(
+            """
+            SELECT * FROM action_items
+             WHERE user_id = ? AND source = ? AND thread_id = ?
+          ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END,
+                   CASE kind WHEN 'reply_needed' THEN 0 WHEN 'action_needed' THEN 1
+                             WHEN 'announcement' THEN 2 ELSE 3 END,
+                   updated_at DESC
+            """,
+            (user_id, source, thread_id),
+        ).fetchall()
+    return [_row_to_item(r) for r in rows]
+
+
 def list_open_obligations_for_thread(
     user_id: str, source: str, thread_id: str
 ) -> list[ActionItem]:

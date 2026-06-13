@@ -26,11 +26,12 @@ from backend.models.schemas import (
     RefineRequest,
     RefineResponse,
     ScanStatusResponse,
+    ThreadActionsResponse,
     UpdateActionRequest,
 )
 from backend.persistence import action_items as store
 from backend.persistence.action_items import ActionItem, ActionScan, CompletionReason
-from backend.services.action_scanner import run_scan_work
+from backend.services.action_scanner import derive_thread_actions, run_scan_work
 
 router = APIRouter(prefix="/actions", tags=["actions"])
 
@@ -307,3 +308,19 @@ def gmail_insight(
         _INSIGHT_CACHE.clear()
     _INSIGHT_CACHE[key] = (len(detail.messages), response)
     return response
+
+
+@router.get("/for-thread/{thread_id}", response_model=ThreadActionsResponse)
+def actions_for_thread(
+    thread_id: str,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> ThreadActionsResponse:
+    """Action item(s) for a Gmail thread — backs the Gmail reader's action bar,
+    sharing the same rows as the Actions tab. If the thread has no item yet
+    (e.g. older than the scan window), one is derived on the fly so the bar
+    always has options."""
+    items = store.list_items_for_thread(current_user.id, DEFAULT_SOURCE, thread_id)
+    if not items:
+        derive_thread_actions(current_user.id, current_user.email, thread_id)
+        items = store.list_items_for_thread(current_user.id, DEFAULT_SOURCE, thread_id)
+    return ThreadActionsResponse(items=[_to_model(i) for i in items])

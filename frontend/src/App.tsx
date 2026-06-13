@@ -122,6 +122,7 @@ import {
   refineAction,
   executeAction,
   fetchGmailInsight,
+  fetchThreadActions,
 } from "./api";
 import { ClarificationCard } from "./components/ClarificationCard";
 import { GmailCompose, type GmailComposeDraft } from "./components/GmailCompose";
@@ -2380,6 +2381,7 @@ export default function App() {
   const [actionBusy, setActionBusy] = useState(false);
   const [gmailInsight, setGmailInsight] = useState<GmailInsight | null>(null);
   const [gmailInsightLoading, setGmailInsightLoading] = useState(false);
+  const [threadActions, setThreadActions] = useState<ActionItem[]>([]);
 
   const loadActions = async () => {
     const res = await fetchActions();
@@ -2467,16 +2469,21 @@ export default function App() {
   const [activeDriveFile, setActiveDriveFile] = useState<DriveFileDetail | null>(null);
   const [activeThread, setActiveThread] = useState<GmailThreadDetail | null>(null);
 
-  // Fetch an AI summary + suggested next step whenever a Gmail thread opens.
+  // On opening a Gmail thread: fetch its AI summary (top bar) and the action
+  // item(s) for the bottom action bar — deriving one on the fly if the scan
+  // never saw the thread.
   useEffect(() => {
     if (!activeThread) {
       setGmailInsight(null);
+      setThreadActions([]);
       return;
     }
     let cancelled = false;
+    const threadId = activeThread.id;
     setGmailInsight(null);
+    setThreadActions([]);
     setGmailInsightLoading(true);
-    fetchGmailInsight(activeThread.id)
+    fetchGmailInsight(threadId)
       .then((res) => {
         if (!cancelled) setGmailInsight(res);
       })
@@ -2486,11 +2493,70 @@ export default function App() {
       .finally(() => {
         if (!cancelled) setGmailInsightLoading(false);
       });
+    fetchThreadActions(threadId)
+      .then((items) => {
+        if (!cancelled) setThreadActions(items);
+      })
+      .catch(() => {
+        if (!cancelled) setThreadActions([]);
+      });
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeThread?.id]);
+
+  // Handlers for the in-Gmail action bar. They write the SAME action item as the
+  // Actions tab (shared state) and refresh both views after acting.
+  const refreshThreadActions = async () => {
+    if (!activeThread) return;
+    try {
+      setThreadActions(await fetchThreadActions(activeThread.id));
+    } catch (err) {
+      console.error("Failed to refresh thread actions", err);
+    }
+  };
+
+  const barUpdate = async (id: string, payload: UpdateActionRequest) => {
+    setActionBusy(true);
+    try {
+      await updateAction(id, payload);
+      await loadActions();
+      await refreshThreadActions();
+    } catch (err) {
+      console.error("Failed to update action", err);
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const barRefine = async (id: string, instruction: string): Promise<string | null> => {
+    setActionBusy(true);
+    try {
+      const updated = await refineAction(id, instruction);
+      await refreshThreadActions();
+      return updated.ai_draft ?? updated.draft?.body ?? null;
+    } catch (err) {
+      console.error("Failed to refine reply", err);
+      return null;
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const barExecute = async (id: string, draft: ActionDraft) => {
+    setActionBusy(true);
+    try {
+      await updateAction(id, { draft });
+      await executeAction(id, `${id}-${Date.now()}`);
+    } catch (err) {
+      console.error("Failed to send reply", err);
+    } finally {
+      await refreshThreadActions();
+      await loadActions();
+      setActionBusy(false);
+    }
+  };
   const [calendarAnchorDate, setCalendarAnchorDate] = useState<string>(() => startOfLocalDay(new Date()).toISOString());
   const [calendarDetailLoading, setCalendarDetailLoading] = useState(false);
   const [calendarError, setCalendarError] = useState<string | null>(null);
@@ -7145,6 +7211,26 @@ export default function App() {
                                       );
                                     })}
                                   </div>
+
+                                  {threadActions.length > 0 ? (
+                                    <ActionDetailPane
+                                      key={`bar-${threadActions[0].id}`}
+                                      variant="bar"
+                                      item={threadActions[0]}
+                                      busy={actionBusy}
+                                      onUpdate={(payload) => {
+                                        if (threadActions[0]) void barUpdate(threadActions[0].id, payload);
+                                      }}
+                                      onRefine={(instruction) =>
+                                        threadActions[0]
+                                          ? barRefine(threadActions[0].id, instruction)
+                                          : Promise.resolve(null)
+                                      }
+                                      onExecute={(draft) => {
+                                        if (threadActions[0]) void barExecute(threadActions[0].id, draft);
+                                      }}
+                                    />
+                                  ) : null}
 
                                   <div className="gm-reader-actions">
                                     <button className="gm-action-button" onClick={() => startReplyFromGmail("reply")} type="button">

@@ -10494,3 +10494,9 @@ button.gm-star:focus-visible {
 .gm-insight-summary { margin: 0; font-size: 14px; color: var(--ink-900); }
 .gm-insight-suggestion { margin: 0 0 0 22px; font-size: 13px; color: var(--ink-700); }
 .gm-insight-suggestion span { font-weight: 700; color: var(--accent); }
+
+/* Gmail reader: full action bar at the bottom of a thread (shares the Actions item) */
+.gm-action-bar { margin: 4px 0 14px; padding: 12px 14px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--bg-raised); }
+.gm-action-bar-label { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--accent); margin-bottom: 8px; }
+.gm-action-bar .act-detail-body { padding: 0; gap: 10px; }
+.gm-action-bar .act-detail-actions { padding: 10px 0 0; border-top: none; }

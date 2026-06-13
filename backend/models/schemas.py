@@ -621,3 +621,7 @@ class ExecuteActionResponse(BaseModel):
 class GmailInsightResponse(BaseModel):
     summary: str
     suggestion: str
+
+
+class ThreadActionsResponse(BaseModel):
+    items: list[ActionItemModel]

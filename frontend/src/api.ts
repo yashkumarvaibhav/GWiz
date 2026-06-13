@@ -708,4 +708,11 @@ export async function fetchGmailInsight(threadId: string): Promise<GmailInsight>
   return requestJson<GmailInsight>(`/actions/gmail-insight/${encodeURIComponent(threadId)}`);
 }
 
+export async function fetchThreadActions(threadId: string): Promise<ActionItem[]> {
+  const res = await requestJson<{ items: ActionItem[] }>(
+    `/actions/for-thread/${encodeURIComponent(threadId)}`,
+  );
+  return res.items;
+}
+
 export { RequestError };

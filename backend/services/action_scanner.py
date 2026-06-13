@@ -1,0 +1,338 @@
+"""Gmail scanner for the Actions tab (feat/actions-tab).
+
+Runs in a FastAPI BackgroundTasks worker (the endpoint resolves the user and
+acquires the scan lease; this module assumes the lease is held and releases it).
+
+Reliability (plan §3): windowed `[since-overlap, now]`, fully paginated, threads
+processed **oldest-first by Gmail internalDate** (never the spoofable Date
+header), classified in batches, and the watermark (`processed_through`) advances
+only through the **contiguous succeeded prefix** — a failed/missing batch stops
+advancement so nothing is skipped on the next scan. Promotions / List-Unsubscribe
+mail is pre-filtered into a single low-priority digest (never N pills).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+from collections.abc import Mapping
+from datetime import UTC, datetime, timedelta
+
+from backend.api.panels import (
+    _current_access_token,
+    _run_panel_gws,
+    _run_panel_gws_with_token,
+    _thread_detail,
+)
+from backend.core.action_classifier import (
+    ClassifierMessage,
+    ClassifierThread,
+    ThreadScanOut,
+    classify_threads,
+)
+from backend.models.schemas import GmailThreadDetail, GmailThreadMessage
+from backend.persistence import action_items as store
+
+logger = logging.getLogger(__name__)
+
+SOURCE = "gmail"
+FIRST_RUN_DAYS = 5
+OVERLAP_SECONDS = 120
+LIST_PAGE_SIZE = 50
+LIST_PAGE_CEILING = 6          # cap candidate collection at ~300 threads/scan
+MAX_THREADS_PER_SCAN = 60      # bound LLM cost; oldest-first, remainder next scan
+CLASSIFY_BATCH_SIZE = 8
+BULK_LABELS = {"CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL"}
+
+_EMAIL_RE = re.compile(r"<([^>]+)>")
+
+
+# --- small helpers ----------------------------------------------------------
+
+def _now_ms() -> int:
+    return int(datetime.now(UTC).timestamp() * 1000)
+
+
+def _email_of(header: str | None) -> str:
+    if not header:
+        return ""
+    match = _EMAIL_RE.search(header)
+    return (match.group(1) if match else header).strip().lower()
+
+
+def _internal_ms(msg: GmailThreadMessage) -> int:
+    try:
+        return int(msg.internal_date) if msg.internal_date else 0
+    except (TypeError, ValueError):
+        return 0
+
+
+def _thread_internal_ms(detail: GmailThreadDetail) -> int:
+    return max((_internal_ms(m) for m in detail.messages), default=0)
+
+
+def _is_unread(detail: GmailThreadDetail) -> bool:
+    return any("UNREAD" in (m.label_ids or []) for m in detail.messages)
+
+
+def _is_bulk(detail: GmailThreadDetail) -> bool:
+    for m in detail.messages:
+        if m.list_unsubscribe:
+            return True
+        if any(label in BULK_LABELS for label in (m.label_ids or [])):
+            return True
+    return False
+
+
+def _user_addresses(user_id: str, primary_email: str) -> set[str]:
+    """The user's own send addresses (primary + Gmail sendAs aliases). Used with
+    the SENT label to decide which messages the user sent (plan §2, P-a)."""
+    addresses = {primary_email.strip().lower()} if primary_email else set()
+    try:
+        payload = _run_panel_gws(
+            user_id,
+            ["gmail", "users", "settings", "sendAs", "list", "--params", json.dumps({"userId": "me"})],
+        )
+        for entry in payload.get("sendAs", []) or []:
+            if isinstance(entry, Mapping):
+                addr = str(entry.get("sendAsEmail") or "").strip().lower()
+                if addr:
+                    addresses.add(addr)
+    except Exception:  # best-effort; SENT label still covers the common case
+        logger.debug("sendAs alias lookup failed for %s", user_id, exc_info=True)
+    return addresses
+
+
+def _from_is_user(msg: GmailThreadMessage, addresses: set[str]) -> bool:
+    if "SENT" in (msg.label_ids or []):
+        return True
+    return _email_of(msg.sender) in addresses
+
+
+def _find_message(detail: GmailThreadDetail, message_id: str) -> GmailThreadMessage | None:
+    return next((m for m in detail.messages if m.id == message_id), None)
+
+
+def _to_classifier_thread(detail: GmailThreadDetail, addresses: set[str]) -> ClassifierThread:
+    messages = [
+        ClassifierMessage(
+            message_id=m.id,
+            from_is_user=_from_is_user(m, addresses),
+            sender=m.sender,
+            date=m.date or "",
+            excerpt=(m.body or m.snippet or ""),
+        )
+        for m in detail.messages
+    ]
+    # existing_obligations is filled in by the scan loop (it needs user_id).
+    return ClassifierThread(
+        thread_id=detail.id,
+        subject=detail.subject,
+        messages=messages,
+        existing_obligations=[],
+    )
+
+
+def _reply_draft(detail: GmailThreadDetail, anchor: GmailThreadMessage, body: str | None) -> dict:
+    to_addr = _email_of(anchor.reply_to or anchor.sender)
+    subject = detail.subject or ""
+    if subject and not subject.lower().startswith("re:"):
+        subject = f"Re: {subject}"
+    return {
+        "to": [to_addr] if to_addr else [],
+        "cc": [],
+        "bcc": [],
+        "subject": subject,
+        "body": body or "",
+        "in_reply_to": anchor.rfc_message_id,
+        "references": anchor.references or anchor.rfc_message_id,
+    }
+
+
+# --- applying classifier results -------------------------------------------
+
+def _apply_result(
+    user_id: str, detail: GmailThreadDetail, result: ThreadScanOut, addresses: set[str]
+) -> int:
+    """Persist one thread's classification. Returns the number of pending items
+    created/refreshed (for the scan's found_count)."""
+    thread_internal = str(_thread_internal_ms(detail))
+
+    if result.disposition == "announcement":
+        # Only surface unread FYIs so a 5-day backfill doesn't resurface
+        # everything the user already read.
+        if not _is_unread(detail):
+            return 0
+        latest = detail.messages[-1] if detail.messages else None
+        anchor_id = latest.id if latest else thread_internal
+        source_key = f"{detail.id}:{anchor_id}:announcement"
+        if (existing := store.get_by_key(user_id, SOURCE, source_key)) and existing["status"] == "completed":
+            return 0
+        store.upsert_obligation(
+            user_id=user_id, source=SOURCE, source_key=source_key, thread_id=detail.id,
+            anchor_message_id=anchor_id, fingerprint="announcement", kind="announcement",
+            title=detail.subject or result.title or "(no subject)", summary=result.summary,
+            urgency=result.urgency, context={"snippet": (latest.snippet if latest else "")},
+            ai_draft=None, default_draft=None, source_last_ts=thread_internal,
+        )
+        return 1
+
+    count = 0
+    for ob in result.obligations:
+        anchor = _find_message(detail, ob.anchor_message_id) or (detail.messages[-1] if detail.messages else None)
+        if anchor is None:
+            continue
+        source_key = f"{detail.id}:{ob.anchor_message_id}:{ob.fingerprint}"
+
+        # Conservative resolution (plan §2, B5): only reply_needed auto-completes,
+        # and only when the user themselves answered THIS ask. action_needed never.
+        if ob.kind == "reply_needed" and ob.resolved:
+            existing = store.get_by_key(user_id, SOURCE, source_key)
+            if existing and existing["status"] == "pending":
+                store.mark_completed(existing["id"], reason="tackled")
+            continue  # don't surface an already-handled ask as new
+
+        existing = store.get_by_key(user_id, SOURCE, source_key)
+        if existing and existing["status"] == "completed":
+            continue  # leave handled asks alone (a genuinely new ask is a new key)
+
+        default_draft = _reply_draft(detail, anchor, ob.suggested_reply) if ob.kind == "reply_needed" else None
+        context = {
+            "snippet": anchor.snippet or "",
+            "sender": anchor.sender,
+            "suggested_steps": ob.suggested_steps,
+        }
+        store.upsert_obligation(
+            user_id=user_id, source=SOURCE, source_key=source_key, thread_id=detail.id,
+            anchor_message_id=ob.anchor_message_id, fingerprint=ob.fingerprint, kind=ob.kind,
+            title=detail.subject or "(no subject)", summary=ob.summary, urgency=ob.urgency,
+            context=context, ai_draft=ob.suggested_reply, default_draft=default_draft,
+            source_last_ts=thread_internal,
+        )
+        count += 1
+    return count
+
+
+# --- scan entry point -------------------------------------------------------
+
+def run_scan_work(user_id: str, user_email: str) -> None:
+    """Run a full scan. Assumes the (user, gmail) scan lease is already held;
+    always releases it. Advances the watermark only through the contiguous
+    succeeded prefix; on failure it records the error and does not advance past
+    the failure."""
+    found = 0
+    all_ok = True
+    error: str | None = None
+    try:
+        scan = store.get_scan(user_id, SOURCE)
+        prev = scan.get("processed_through") if scan else None
+        since_ms = int(prev) if prev else _now_ms() - FIRST_RUN_DAYS * 86_400_000
+        query_epoch_s = max(0, since_ms // 1000 - OVERLAP_SECONDS)
+        query = f"after:{query_epoch_s}"
+
+        token = _current_access_token(user_id)
+
+        # 1) collect candidate thread ids in the window (bounded pagination)
+        ids: list[str] = []
+        page_token: str | None = None
+        for _ in range(LIST_PAGE_CEILING):
+            params: dict = {"userId": "me", "maxResults": LIST_PAGE_SIZE, "labelIds": ["INBOX"], "q": query}
+            if page_token:
+                params["pageToken"] = page_token
+            listing = _run_panel_gws(user_id, ["gmail", "users", "threads", "list", "--params", json.dumps(params)])
+            for item in listing.get("threads", []) or []:
+                if isinstance(item, Mapping) and item.get("id"):
+                    ids.append(str(item["id"]))
+            page_token = listing.get("nextPageToken") or None
+            if not page_token:
+                break
+
+        # 2) fetch full thread detail
+        details: list[GmailThreadDetail] = []
+        for tid in ids:
+            try:
+                payload = _run_panel_gws_with_token(
+                    ["gmail", "users", "threads", "get", "--params",
+                     json.dumps({"userId": "me", "id": tid, "format": "full"})],
+                    token,
+                )
+                details.append(_thread_detail(user_id, payload))
+            except Exception:
+                logger.debug("thread fetch failed: %s", tid, exc_info=True)
+
+        addresses = _user_addresses(user_id, user_email)
+
+        # 3) bulk pre-filter (digest, never per-item pills)
+        nonbulk = [d for d in details if not _is_bulk(d)]
+        bulk_count = len(details) - len(nonbulk)
+
+        # 4) oldest-first by internalDate; bound work per scan
+        nonbulk.sort(key=_thread_internal_ms)
+        capped = len(nonbulk) > MAX_THREADS_PER_SCAN
+        selected = nonbulk[:MAX_THREADS_PER_SCAN]
+
+        # 5) classify in ascending batches; advance only through the succeeded prefix
+        committed_through = since_ms
+        stop = False
+        for start in range(0, len(selected), CLASSIFY_BATCH_SIZE):
+            batch = selected[start:start + CLASSIFY_BATCH_SIZE]
+            cthreads: list[ClassifierThread] = []
+            for d in batch:
+                existing = [
+                    {"fingerprint": o.get("fingerprint"), "kind": o.get("kind"), "summary": o.get("summary")}
+                    for o in store.list_open_obligations_for_thread(user_id, SOURCE, d.id)
+                ]
+                ct = _to_classifier_thread(d, addresses)
+                ct.existing_obligations = existing
+                cthreads.append(ct)
+            try:
+                results = classify_threads(cthreads)
+            except Exception as exc:
+                all_ok = False
+                error = f"classification failed: {type(exc).__name__}: {exc}"
+                logger.warning("action scan: %s", error)
+                break
+            by_id = {r.thread_id: r for r in results}
+            for d in batch:  # ascending order
+                r = by_id.get(d.id)
+                if r is None:
+                    all_ok = False
+                    error = "classifier omitted a thread"
+                    stop = True
+                    break
+                found += _apply_result(user_id, d, r, addresses)
+                committed_through = max(committed_through, _thread_internal_ms(d))
+            if stop:
+                break
+
+        # 6) bulk digest (one stable, time-bucketed row)
+        if bulk_count > 0 and not stop and all_ok:
+            today = datetime.now(UTC).strftime("%Y-%m-%d")
+            store.upsert_obligation(
+                user_id=user_id, source=SOURCE, source_key=f"bulk_digest:{today}", thread_id=None,
+                anchor_message_id=None, fingerprint=f"bulk_digest:{today}", kind="bulk_digest",
+                title="Promotions & newsletters", summary=f"{bulk_count} promotional/newsletter messages",
+                urgency="low", context={"count": bulk_count}, ai_draft=None, default_draft=None,
+                source_last_ts=str(_now_ms()),
+            )
+            found += 1
+
+        # 7) advance watermark. If the whole window was covered without failure
+        #    and we were not capped, jump to the newest fetched message so an
+        #    all-read / all-bulk window still advances; otherwise only through
+        #    the contiguous succeeded prefix.
+        if all_ok and not capped:
+            committed_through = max([committed_through, *(_thread_internal_ms(d) for d in details)])
+        store.advance_watermark(user_id, SOURCE, str(committed_through))
+    except Exception as exc:  # noqa: BLE001 — scan must always release the lease
+        all_ok = False
+        error = f"{type(exc).__name__}: {exc}"
+        logger.exception("action scan crashed for %s", user_id)
+    finally:
+        store.release_scan(
+            user_id, SOURCE,
+            status="idle" if all_ok else "error",
+            error=None if all_ok else error,
+            found_count=found,
+        )

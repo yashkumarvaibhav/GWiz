@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 
 from backend.dependencies import CurrentUser, get_current_user
 from backend.models.schemas import (
@@ -22,6 +22,7 @@ from backend.models.schemas import (
 )
 from backend.persistence import action_items as store
 from backend.persistence.action_items import ActionItem, ActionScan, CompletionReason
+from backend.services.action_scanner import run_scan_work
 
 router = APIRouter(prefix="/actions", tags=["actions"])
 
@@ -91,6 +92,27 @@ def list_actions(
     completed = [_to_model(i) for i in items if i["status"] == "completed"]
     scan = store.get_scan(current_user.id, source or DEFAULT_SOURCE)
     return ActionListResponse(pending=pending, completed=completed, scan=_scan_to_model(scan))
+
+
+@router.post("/scan", response_model=ScanStatusResponse, status_code=status.HTTP_202_ACCEPTED)
+def start_scan(
+    background: BackgroundTasks,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> ScanStatusResponse:
+    """Kick a background Gmail scan. Idempotent: if a scan already holds the
+    lease, returns its status without starting another. The lease flips to
+    'running' synchronously here so the first status poll reflects it."""
+    scan = store.acquire_scan_lease(current_user.id, DEFAULT_SOURCE)
+    if scan is not None:
+        background.add_task(run_scan_work, current_user.id, current_user.email)
+    else:
+        scan = store.get_scan(current_user.id, DEFAULT_SOURCE)
+    return _scan_to_model(scan)
+
+
+@router.get("/scan/status", response_model=ScanStatusResponse)
+def scan_status(current_user: CurrentUser = Depends(get_current_user)) -> ScanStatusResponse:
+    return _scan_to_model(store.get_scan(current_user.id, DEFAULT_SOURCE))
 
 
 @router.get("/{action_id}", response_model=ActionItemModel)

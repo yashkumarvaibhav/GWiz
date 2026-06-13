@@ -117,6 +117,8 @@ import {
   submitClarificationAnswer,
   fetchActions,
   updateAction,
+  startActionScan,
+  fetchScanStatus,
 } from "./api";
 import { ClarificationCard } from "./components/ClarificationCard";
 import { GmailCompose, type GmailComposeDraft } from "./components/GmailCompose";
@@ -2371,15 +2373,29 @@ export default function App() {
   const [activeActionId, setActiveActionId] = useState<string | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
 
+  const loadActions = async () => {
+    const res = await fetchActions();
+    setActionPending(res.pending);
+    setActionCompleted(res.completed);
+    setActionScan(res.scan);
+  };
+
   const refreshActions = async () => {
     setActionsLoading(true);
     try {
-      const res = await fetchActions();
-      setActionPending(res.pending);
-      setActionCompleted(res.completed);
-      setActionScan(res.scan);
+      // Kick a background scan, poll until it settles, then load results.
+      let status = await startActionScan();
+      setActionScan(status);
+      let tries = 0;
+      while (status.status === "running" && tries < 60) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        status = await fetchScanStatus();
+        setActionScan(status);
+        tries += 1;
+      }
+      await loadActions();
     } catch (err) {
-      console.error("Failed to load actions", err);
+      console.error("Failed to refresh actions", err);
     } finally {
       setActionsLoading(false);
     }

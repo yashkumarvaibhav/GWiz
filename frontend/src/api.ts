@@ -38,6 +38,7 @@ import type {
   ViewContext,
   ActionItem,
   ActionListResponse,
+  ActionScanStatus,
   UpdateActionRequest,
 } from "./types";
 
@@ -671,6 +672,14 @@ export async function updateAction(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
+}
+
+export async function startActionScan(): Promise<ActionScanStatus> {
+  return requestJson<ActionScanStatus>("/actions/scan", { method: "POST" });
+}
+
+export async function fetchScanStatus(): Promise<ActionScanStatus> {
+  return requestJson<ActionScanStatus>("/actions/scan/status");
 }
 
 export { RequestError };

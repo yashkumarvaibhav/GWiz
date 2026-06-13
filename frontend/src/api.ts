@@ -39,6 +39,7 @@ import type {
   ActionItem,
   ActionListResponse,
   ActionScanStatus,
+  ActionExecuteResponse,
   UpdateActionRequest,
 } from "./types";
 
@@ -680,6 +681,26 @@ export async function startActionScan(): Promise<ActionScanStatus> {
 
 export async function fetchScanStatus(): Promise<ActionScanStatus> {
   return requestJson<ActionScanStatus>("/actions/scan/status");
+}
+
+export async function refineAction(actionId: string, instruction: string): Promise<ActionItem> {
+  const res = await requestJson<{ item: ActionItem }>(`/actions/${encodeURIComponent(actionId)}/refine`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ instruction }),
+  });
+  return res.item;
+}
+
+export async function executeAction(
+  actionId: string,
+  idempotencyKey: string,
+): Promise<ActionExecuteResponse> {
+  return requestJson<ActionExecuteResponse>(`/actions/${encodeURIComponent(actionId)}/execute`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ idempotency_key: idempotencyKey }),
+  });
 }
 
 export { RequestError };

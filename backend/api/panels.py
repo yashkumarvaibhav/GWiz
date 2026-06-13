@@ -1643,6 +1643,7 @@ def _send_gmail_email(
     user_id: str,
     request: GmailSendRequest,
     attachments: list[tuple[str, str, bytes]],
+    message_id: str | None = None,
 ) -> GmailSendResponse:
     """Build the MIME message and send it as the user.
 
@@ -1680,6 +1681,11 @@ def _send_gmail_email(
     if in_reply_to:
         message["In-Reply-To"] = in_reply_to
         message["References"] = _clean_text(request.references or "") or in_reply_to
+    # A caller-supplied, deterministic Message-ID lets the Actions execute path
+    # reconcile an ambiguous send (crash after Gmail accepted) by searching SENT
+    # for rfc822msgid:<id>, so a reply is sent at most once.
+    if message_id:
+        message["Message-ID"] = message_id
     message.set_content(body_text)
 
     for filename, mime_type, data in attachments:

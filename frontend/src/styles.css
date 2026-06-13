@@ -10462,3 +10462,17 @@ button.gm-star:focus-visible {
 .act-detail-actions { display: flex; gap: 8px; padding: 12px 18px; border-top: 1px solid var(--border); }
 .act-detail-actions .primary-button,
 .act-detail-actions .secondary-button { display: inline-flex; align-items: center; gap: 6px; }
+
+/* summary + suggestion bar */
+.act-bar { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; background: var(--accent-soft); border-radius: var(--radius-md); }
+.act-bar-row { display: flex; gap: 8px; align-items: baseline; }
+.act-bar-row p { margin: 0; font-size: 14px; color: var(--ink-900); }
+.act-bar-label { flex: none; width: 74px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--accent); font-weight: 700; }
+
+/* editable reply */
+.act-reply { display: flex; flex-direction: column; gap: 8px; }
+.act-field { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-muted); }
+.act-field > span { width: 28px; flex: none; }
+.act-input { flex: 1; min-width: 0; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); font: inherit; font-size: 13px; background: var(--bg-raised); color: var(--ink-900); }
+.act-textarea { width: 100%; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); font: inherit; font-size: 14px; resize: vertical; background: var(--bg-raised); color: var(--ink-900); }
+.act-refine { display: flex; align-items: center; gap: 6px; margin-top: 4px; }

@@ -661,3 +661,9 @@ export type UpdateActionRequest = {
   completion_reason?: ActionCompletionReason;
   draft?: ActionDraft;
 };
+
+export type ActionExecuteResponse = {
+  item: ActionItem;
+  sent_message_id?: string | null;
+  already_executed: boolean;
+};

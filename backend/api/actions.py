@@ -12,11 +12,18 @@ import json
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 
+from backend.api.panels import _run_panel_gws, _send_gmail_email
+from backend.core.action_classifier import ActionClassifierUnavailable, refine_reply
 from backend.dependencies import CurrentUser, get_current_user
 from backend.models.schemas import (
     ActionDraft,
     ActionItemModel,
     ActionListResponse,
+    ExecuteActionRequest,
+    ExecuteActionResponse,
+    GmailSendRequest,
+    RefineRequest,
+    RefineResponse,
     ScanStatusResponse,
     UpdateActionRequest,
 )
@@ -157,3 +164,107 @@ def update_action(
     updated = store.get_action_item_for_user(action_id, current_user.id)
     assert updated is not None  # we just updated it
     return _to_model(updated)
+
+
+def _find_sent_by_message_id(user_id: str, message_id: str) -> str | None:
+    """Look in SENT for a message we stamped with this Message-ID, so an
+    ambiguous send can be reconciled instead of resent."""
+    try:
+        payload = _run_panel_gws(
+            user_id,
+            ["gmail", "users", "messages", "list", "--params",
+             json.dumps({"userId": "me", "q": f"rfc822msgid:{message_id}"})],
+        )
+    except Exception:
+        return None
+    messages = payload.get("messages") or []
+    if messages and isinstance(messages[0], dict) and messages[0].get("id"):
+        return str(messages[0]["id"])
+    return None
+
+
+@router.post("/{action_id}/refine", response_model=RefineResponse)
+def refine_action(
+    action_id: str,
+    payload: RefineRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> RefineResponse:
+    """Rewrite a reply draft per the user's natural-language instruction and
+    record the exchange in the per-item transcript."""
+    item = store.get_action_item_for_user(action_id, current_user.id)
+    if item is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="action not found")
+    if item["kind"] != "reply_needed":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Only reply items can be refined.")
+    draft = json.loads(item["draft_json"]) if item.get("draft_json") else {}
+    context = json.loads(item["context_json"]) if item.get("context_json") else {}
+    current_body = draft.get("body") or item.get("ai_draft") or ""
+    try:
+        new_body = refine_reply(
+            thread_excerpt=str(context.get("snippet") or ""),
+            current_draft=current_body,
+            instruction=payload.instruction,
+        )
+    except ActionClassifierUnavailable:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="No language model is configured.")
+    store.append_chat(action_id, role="user", content=payload.instruction)
+    store.append_chat(action_id, role="assistant", content=new_body)
+    updated = store.set_refined_draft(action_id, ai_draft=new_body, draft={**draft, "body": new_body})
+    assert updated is not None
+    return RefineResponse(item=_to_model(updated))
+
+
+@router.post("/{action_id}/execute", response_model=ExecuteActionResponse)
+def execute_action(
+    action_id: str,
+    payload: ExecuteActionRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> ExecuteActionResponse:
+    """Send the reply for a reply_needed item, **at most once**: an atomic
+    idle/failed->executing claim, a deterministic Message-ID, and a SENT
+    reconciliation check guard against double sends on retries/timeouts."""
+    item = store.get_action_item_for_user(action_id, current_user.id)
+    if item is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="action not found")
+    if item["kind"] != "reply_needed":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Only reply items can be sent.")
+    if item["exec_status"] == "sent":
+        return ExecuteActionResponse(item=_to_model(item), sent_message_id=item.get("sent_message_id"), already_executed=True)
+
+    message_id = f"<gwiz-{item['id']}@actions.gwiz>"
+    claimed = store.begin_execute(action_id, idempotency_key=payload.idempotency_key, outgoing_message_id=message_id)
+    if claimed is None:
+        # Another in-flight send (or an already-sent row) owns it — never twice.
+        current = store.get_action_item_for_user(action_id, current_user.id) or item
+        return ExecuteActionResponse(
+            item=_to_model(current), sent_message_id=current.get("sent_message_id"), already_executed=True
+        )
+
+    draft = json.loads(claimed["draft_json"]) if claimed.get("draft_json") else {}
+    send_request = GmailSendRequest(
+        to=draft.get("to") or [],
+        cc=draft.get("cc") or [],
+        bcc=draft.get("bcc") or [],
+        subject=draft.get("subject") or "",
+        body_text=draft.get("body") or "",
+        thread_id=claimed.get("thread_id"),
+        in_reply_to=draft.get("in_reply_to"),
+        references=draft.get("references"),
+    )
+    try:
+        response = _send_gmail_email(current_user.id, send_request, [], message_id=message_id)
+    except Exception as exc:
+        # Reconcile before declaring failure: if it reached SENT, record it as
+        # sent (no resend); otherwise mark failed so a retry is allowed.
+        found = _find_sent_by_message_id(current_user.id, message_id)
+        if found:
+            final = store.finish_execute(action_id, exec_status="sent", sent_message_id=found)
+            return ExecuteActionResponse(item=_to_model(final), sent_message_id=found)
+        store.finish_execute(action_id, exec_status="failed", exec_error=str(getattr(exc, "detail", exc)))
+        if isinstance(exc, HTTPException):
+            raise
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Send failed: {exc}") from exc
+
+    final = store.finish_execute(action_id, exec_status="sent", sent_message_id=response.id)
+    assert final is not None
+    return ExecuteActionResponse(item=_to_model(final), sent_message_id=response.id)

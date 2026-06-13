@@ -119,6 +119,8 @@ import {
   updateAction,
   startActionScan,
   fetchScanStatus,
+  refineAction,
+  executeAction,
 } from "./api";
 import { ClarificationCard } from "./components/ClarificationCard";
 import { GmailCompose, type GmailComposeDraft } from "./components/GmailCompose";
@@ -160,6 +162,7 @@ import type {
   ToolCallRecord,
   ViewContext,
   ActionItem,
+  ActionDraft,
   ActionScanStatus,
   UpdateActionRequest,
 } from "./types";
@@ -2408,10 +2411,37 @@ export default function App() {
     setActionBusy(true);
     try {
       await updateAction(actionId, payload);
-      await refreshActions();
+      await loadActions(); // a mark/edit reloads the list — it must NOT trigger a re-scan
     } catch (err) {
       console.error("Failed to update action", err);
     } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const refineActionItem = async (actionId: string, instruction: string): Promise<string | null> => {
+    setActionBusy(true);
+    try {
+      const updated = await refineAction(actionId, instruction);
+      await loadActions();
+      return updated.ai_draft ?? updated.draft?.body ?? null;
+    } catch (err) {
+      console.error("Failed to refine reply", err);
+      return null;
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const executeActionItem = async (actionId: string, draft: ActionDraft) => {
+    setActionBusy(true);
+    try {
+      await updateAction(actionId, { draft }); // persist the edited draft, then send it
+      await executeAction(actionId, `${actionId}-${Date.now()}`);
+    } catch (err) {
+      console.error("Failed to send reply", err);
+    } finally {
+      await loadActions();
       setActionBusy(false);
     }
   };
@@ -6759,10 +6789,17 @@ export default function App() {
 
               {sidebarMode === "actions" ? (
                 <ActionDetailPane
+                  key={activeAction?.id ?? "none"}
                   item={activeAction}
                   busy={actionBusy}
                   onUpdate={(payload) => {
                     if (activeActionId) void patchAction(activeActionId, payload);
+                  }}
+                  onRefine={(instruction) =>
+                    activeActionId ? refineActionItem(activeActionId, instruction) : Promise.resolve(null)
+                  }
+                  onExecute={(draft) => {
+                    if (activeActionId) void executeActionItem(activeActionId, draft);
                   }}
                 />
               ) : (

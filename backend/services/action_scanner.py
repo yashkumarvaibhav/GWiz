@@ -7,7 +7,7 @@ Reliability (plan §3): windowed `[since-overlap, now]`, fully paginated, thread
 processed **oldest-first by Gmail internalDate** (never the spoofable Date
 header), classified in batches, and the watermark (`processed_through`) advances
 only through the **contiguous succeeded prefix** — a failed/missing batch stops
-advancement so nothing is skipped on the next scan. Promotions / List-Unsubscribe
+advancement so nothing is skipped on the next scan. Promotions/Social category
 mail is pre-filtered into a single low-priority digest (never N pills).
 """
 

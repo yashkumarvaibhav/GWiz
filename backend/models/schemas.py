@@ -201,7 +201,8 @@ class GmailThreadMessage(BaseModel):
     # Reply-To header → preferred default reply recipient when present
     # (Actions tab). Falls back to `sender` (the From header) otherwise.
     reply_to: str | None = None
-    # List-Unsubscribe header → bulk/promotional signal for the Actions scan.
+    # Captured for context/debugging. The Actions scan uses Gmail Promotions and
+    # Social category labels, rather than this header, to detect bulk mail.
     list_unsubscribe: str | None = None
     # Gmail server receive time (epoch ms string) — the authoritative ordering
     # key for the Actions scan (never the spoofable Date header).
@@ -568,7 +569,7 @@ class ActionItemModel(BaseModel):
     fingerprint: str | None = None
     kind: Literal["announcement", "reply_needed", "action_needed", "bulk_digest"]
     status: Literal["pending", "completed"]
-    completion_reason: str | None = None
+    completion_reason: Literal["read", "tackled", "sent", "dismissed"] | None = None
     title: str
     summary: str | None = None
     urgency: str | None = None

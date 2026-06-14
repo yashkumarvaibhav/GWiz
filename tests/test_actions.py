@@ -133,6 +133,36 @@ def test_purge_retention():
     assert {i["source_key"] for i in store.list_action_items(USER)} == {"t:m:fresh"}
 
 
+def test_completed_items_sort_by_completion_time_not_urgency():
+    older_high = store.upsert_obligation(
+        user_id=USER, source="gmail", source_key="old:high", thread_id="old",
+        anchor_message_id="1", fingerprint="high", kind="action_needed", title="Older high",
+        summary="s", urgency="high", context={}, ai_draft=None, default_draft=None,
+        source_last_ts="1",
+    )["id"]
+    newer_low = store.upsert_obligation(
+        user_id=USER, source="gmail", source_key="new:low", thread_id="new",
+        anchor_message_id="2", fingerprint="low", kind="action_needed", title="Newer low",
+        summary="s", urgency="low", context={}, ai_draft=None, default_draft=None,
+        source_last_ts="2",
+    )["id"]
+    store.mark_completed(older_high, reason="tackled")
+    store.mark_completed(newer_low, reason="tackled")
+    with connect() as c:
+        c.execute(
+            "UPDATE action_items SET completed_at = ?, updated_at = ? WHERE id = ?",
+            ("2026-06-13T10:00:00+00:00", "2026-06-13T10:00:00+00:00", older_high),
+        )
+        c.execute(
+            "UPDATE action_items SET completed_at = ?, updated_at = ? WHERE id = ?",
+            ("2026-06-13T11:00:00+00:00", "2026-06-13T11:00:00+00:00", newer_low),
+        )
+        c.commit()
+
+    completed = store.list_action_items(USER, status="completed")
+    assert [item["id"] for item in completed] == [newer_low, older_high]
+
+
 # --------------------------------------------------------------------------- #
 # scanner
 # --------------------------------------------------------------------------- #

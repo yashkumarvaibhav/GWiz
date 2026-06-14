@@ -53,7 +53,7 @@ class ActionItem(TypedDict, total=False):
     fingerprint: str | None
     kind: ActionKind
     status: ActionStatus
-    completion_reason: str | None
+    completion_reason: CompletionReason | None
     title: str
     summary: str | None
     urgency: str | None
@@ -188,7 +188,9 @@ def list_action_items(
     where = " AND ".join(clauses)
     order = (
         " ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END,"
-        " CASE urgency WHEN 'high' THEN 0 WHEN 'normal' THEN 1 WHEN 'low' THEN 2 ELSE 3 END,"
+        " CASE WHEN status = 'pending' THEN"
+        " CASE urgency WHEN 'high' THEN 0 WHEN 'normal' THEN 1 WHEN 'low' THEN 2 ELSE 3 END"
+        " ELSE 0 END,"
         " COALESCE(completed_at, updated_at) DESC"
     )
     with connect() as connection:

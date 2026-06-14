@@ -1,9 +1,9 @@
 """/actions — the proactive "what needs you" surface (feat/actions-tab).
 
-Phase 2 lands the read + mutate-status endpoints (GET list, GET one, PATCH).
-The background scan (POST /actions/scan), per-item refine and at-most-once
-execute land in later phases; GET already returns the scan status envelope so
-the frontend has a stable contract.
+Implements listing, status updates, background scans, reply refinement,
+at-most-once execution, Gmail thread insights, and per-thread actions. List
+responses include the scan status envelope so the frontend has a stable
+contract.
 """
 
 from __future__ import annotations

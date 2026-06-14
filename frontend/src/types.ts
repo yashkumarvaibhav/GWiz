@@ -624,7 +624,7 @@ export type ActionItem = {
   fingerprint?: string | null;
   kind: ActionKind;
   status: ActionStatus;
-  completion_reason?: string | null;
+  completion_reason?: ActionCompletionReason | null;
   title: string;
   summary?: string | null;
   urgency?: string | null;

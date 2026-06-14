@@ -278,7 +278,10 @@ def execute_action(
         store.finish_execute(action_id, exec_status="failed", exec_error=str(getattr(exc, "detail", exc)))
         if isinstance(exc, HTTPException):
             raise
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Send failed: {exc}") from exc
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Unable to send the reply email.",
+        ) from exc
 
     final = store.finish_execute(action_id, exec_status="sent", sent_message_id=response.id)
     assert final is not None
@@ -319,9 +322,10 @@ def gmail_insight(
     except ActionClassifierUnavailable:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="No language model is configured.")
     response = GmailInsightResponse(summary=insight.summary, suggestion=insight.suggestion)
+    _INSIGHT_CACHE[key] = (len(detail.messages), response)
     if len(_INSIGHT_CACHE) > _INSIGHT_CACHE_MAX:
         _INSIGHT_CACHE.clear()
-    _INSIGHT_CACHE[key] = (len(detail.messages), response)
+        _INSIGHT_CACHE[key] = (len(detail.messages), response)
     return response
 
 

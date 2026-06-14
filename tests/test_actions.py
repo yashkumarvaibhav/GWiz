@@ -531,8 +531,36 @@ def test_execute_reconciles_or_fails(monkeypatch):
     with pytest.raises(HTTPException) as ei:
         actions.execute_action(miss_id, ExecuteActionRequest(idempotency_key="k2"), current_user=_cu())
     assert ei.value.status_code == 502
+    assert ei.value.detail == "Unable to send the reply email."
     assert store.get_action_item(miss_id)["exec_status"] == "failed"
     assert store.get_action_item(miss_id)["status"] == "pending"
+    assert store.get_action_item(miss_id)["exec_error"] == "blip"
+
+
+def test_gmail_insight_cache_never_exceeds_limit(monkeypatch):
+    monkeypatch.setattr(actions, "_INSIGHT_CACHE", {})
+    monkeypatch.setattr(actions, "_INSIGHT_CACHE_MAX", 1)
+    monkeypatch.setattr(
+        actions,
+        "_run_panel_gws",
+        lambda uid, argv: {"id": json.loads(argv[5])["id"]},
+    )
+    monkeypatch.setattr(
+        actions,
+        "_thread_detail",
+        lambda uid, raw: _detail(raw["id"], raw["id"], [_msg(f'm-{raw["id"]}', 1)]),
+    )
+    monkeypatch.setattr(
+        actions,
+        "summarize_thread",
+        lambda **kwargs: ThreadInsight(summary="Summary", suggestion="No action needed"),
+    )
+
+    actions.gmail_insight("t1", current_user=_cu())
+    actions.gmail_insight("t2", current_user=_cu())
+
+    assert len(actions._INSIGHT_CACHE) == 1
+    assert (USER, "t2") in actions._INSIGHT_CACHE
 
 
 def test_for_thread_derives_on_the_fly(monkeypatch):

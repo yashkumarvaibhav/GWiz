@@ -542,9 +542,9 @@ class ActionDraft(BaseModel):
     onto GmailSendRequest at execute time; recipient defaults are computed at
     scan time (reply_to header if present, else the sender)."""
 
-    to: list[str] = []
-    cc: list[str] = []
-    bcc: list[str] = []
+    to: list[str] = Field(default_factory=list)
+    cc: list[str] = Field(default_factory=list)
+    bcc: list[str] = Field(default_factory=list)
     subject: str = ""
     body: str = ""
     in_reply_to: str | None = None
@@ -576,7 +576,7 @@ class ActionItemModel(BaseModel):
     context: dict[str, Any] | None = None
     ai_draft: str | None = None
     draft: ActionDraft | None = None
-    chat: list[dict[str, Any]] = []
+    chat: list[dict[str, Any]] = Field(default_factory=list)
     exec_status: str = "idle"
     sent_message_id: str | None = None
     exec_error: str | None = None

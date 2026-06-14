@@ -184,7 +184,11 @@ def _find_sent_by_message_id(user_id: str, message_id: str) -> str | None:
         payload = _run_panel_gws(
             user_id,
             ["gmail", "users", "messages", "list", "--params",
-             json.dumps({"userId": "me", "q": f"rfc822msgid:{search_id}"})],
+             json.dumps({
+                 "userId": "me",
+                 "labelIds": ["SENT"],
+                 "q": f"rfc822msgid:{search_id}",
+             })],
         )
     except Exception:
         return None
@@ -289,12 +293,20 @@ def gmail_insight(
     """AI summary + suggested next step for a Gmail thread — powers the bar in
     the Gmail reader panel. Cached per (user, thread) until the message count
     changes."""
-    raw = _run_panel_gws(
-        current_user.id,
-        ["gmail", "users", "threads", "get", "--params",
-         json.dumps({"userId": "me", "id": thread_id, "format": "full"})],
-    )
-    detail = _thread_detail(current_user.id, raw)
+    try:
+        raw = _run_panel_gws(
+            current_user.id,
+            ["gmail", "users", "threads", "get", "--params",
+             json.dumps({"userId": "me", "id": thread_id, "format": "full"})],
+        )
+        detail = _thread_detail(current_user.id, raw)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Unable to load the Gmail thread for insight.",
+        ) from exc
     key = (current_user.id, thread_id)
     cached = _INSIGHT_CACHE.get(key)
     if cached is not None and cached[0] == len(detail.messages):

@@ -2382,35 +2382,44 @@ export default function App() {
   const [gmailInsight, setGmailInsight] = useState<GmailInsight | null>(null);
   const [gmailInsightLoading, setGmailInsightLoading] = useState(false);
   const [threadActions, setThreadActions] = useState<ActionItem[]>([]);
+  const actionRefreshSeqRef = useRef(0);
 
-  const loadActions = async () => {
+  const loadActions = async (refreshSeq?: number): Promise<boolean> => {
     const res = await fetchActions();
+    if (refreshSeq !== undefined && refreshSeq !== actionRefreshSeqRef.current) return false;
     setActionPending(res.pending);
     setActionCompleted(res.completed);
     setActionScan(res.scan);
+    return true;
   };
 
   const refreshActions = async () => {
+    const refreshSeq = ++actionRefreshSeqRef.current;
     setActionsLoading(true);
     try {
       // Kick a background scan; stream results in as threads are classified
       // (one at a time, so a busy first scan fills the list progressively).
       let status = await startActionScan();
+      if (refreshSeq !== actionRefreshSeqRef.current) return;
       setActionScan(status);
-      await loadActions();
+      if (!(await loadActions(refreshSeq))) return;
       let tries = 0;
       while (status.status === "running" && tries < 200) {
         await new Promise((resolve) => setTimeout(resolve, 1500));
-        await loadActions();
+        if (refreshSeq !== actionRefreshSeqRef.current) return;
+        if (!(await loadActions(refreshSeq))) return;
         status = await fetchScanStatus();
+        if (refreshSeq !== actionRefreshSeqRef.current) return;
         setActionScan(status);
         tries += 1;
       }
-      await loadActions();
+      await loadActions(refreshSeq);
     } catch (err) {
-      console.error("Failed to refresh actions", err);
+      if (refreshSeq === actionRefreshSeqRef.current) {
+        console.error("Failed to refresh actions", err);
+      }
     } finally {
-      setActionsLoading(false);
+      if (refreshSeq === actionRefreshSeqRef.current) setActionsLoading(false);
     }
   };
 
@@ -2461,7 +2470,12 @@ export default function App() {
   useEffect(() => {
     if (sidebarMode === "actions") {
       void refreshActions();
+      return () => {
+        actionRefreshSeqRef.current += 1;
+      };
     }
+    actionRefreshSeqRef.current += 1;
+    setActionsLoading(false);
     // Load when entering Actions; refreshActions reads current state via setters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sidebarMode]);

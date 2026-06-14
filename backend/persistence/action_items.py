@@ -516,7 +516,8 @@ def acquire_scan_lease(
         cursor = connection.execute(
             """
             UPDATE action_scans
-               SET status = 'running', lease_expires_at = ?, started_at = ?, last_error = NULL
+               SET status = 'running', lease_expires_at = ?, started_at = ?,
+                   finished_at = NULL, found_count = 0, last_error = NULL
              WHERE user_id = ? AND source = ?
                AND (status != 'running' OR lease_expires_at IS NULL OR lease_expires_at < ?)
             """,
@@ -562,7 +563,8 @@ def advance_watermark(
             """
             UPDATE action_scans
                SET processed_through = CASE
-                       WHEN processed_through IS NULL OR processed_through < ? THEN ?
+                       WHEN processed_through IS NULL
+                         OR CAST(processed_through AS INTEGER) < CAST(? AS INTEGER) THEN ?
                        ELSE processed_through
                    END
              WHERE user_id = ? AND source = ?

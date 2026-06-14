@@ -142,6 +142,27 @@ def test_scan_lease_mutual_exclusion():
     assert store.acquire_scan_lease(USER, "gmail") is None  # live lease blocks a second
 
 
+def test_new_scan_resets_previous_run_envelope():
+    lease = store.acquire_scan_lease(USER, "gmail")
+    assert lease is not None
+    store.release_scan(
+        USER,
+        "gmail",
+        lease_started_at=lease["started_at"],
+        status="idle",
+        found_count=7,
+    )
+    finished = store.get_scan(USER, "gmail")
+    assert finished["finished_at"] is not None
+    assert finished["found_count"] == 7
+
+    next_lease = store.acquire_scan_lease(USER, "gmail")
+    assert next_lease is not None
+    assert next_lease["status"] == "running"
+    assert next_lease["finished_at"] is None
+    assert next_lease["found_count"] == 0
+
+
 def test_upsert_distinct_asks_and_draft_preservation():
     a = store.upsert_obligation(user_id=USER, source="gmail", source_key="t:m:reply", thread_id="t",
                                 anchor_message_id="m", fingerprint="reply", kind="reply_needed",
@@ -185,6 +206,19 @@ def test_watermark_is_monotonic():
         USER, "gmail", "1000", lease_started_at=lease_started_at
     ) is True  # older must not regress
     assert store.get_scan(USER, "gmail")["processed_through"] == "2000"
+
+
+def test_watermark_comparison_is_numeric():
+    lease = store.acquire_scan_lease(USER, "gmail")
+    assert lease is not None
+    lease_started_at = lease["started_at"]
+    assert store.advance_watermark(
+        USER, "gmail", "9", lease_started_at=lease_started_at
+    ) is True
+    assert store.advance_watermark(
+        USER, "gmail", "10", lease_started_at=lease_started_at
+    ) is True
+    assert store.get_scan(USER, "gmail")["processed_through"] == "10"
 
 
 def test_stale_scan_worker_cannot_mutate_replacement_lease():
@@ -448,6 +482,22 @@ def test_find_sent_message_uses_unbracketed_rfc822_message_id(monkeypatch):
     found = actions._find_sent_by_message_id(USER, " <gwiz-123@example.invalid> ")
     assert found == "gmail-sent-id"
     assert captured["q"] == "rfc822msgid:gwiz-123@example.invalid"
+    assert captured["labelIds"] == ["SENT"]
+
+
+def test_gmail_insight_preserves_http_errors_and_wraps_parse_failures(monkeypatch):
+    upstream = HTTPException(status_code=403, detail="Grant scope")
+    monkeypatch.setattr(actions, "_run_panel_gws", lambda uid, argv: (_ for _ in ()).throw(upstream))
+    with pytest.raises(HTTPException) as preserved:
+        actions.gmail_insight("t", current_user=_cu())
+    assert preserved.value is upstream
+
+    monkeypatch.setattr(actions, "_run_panel_gws", lambda uid, argv: {"id": "t"})
+    monkeypatch.setattr(actions, "_thread_detail", lambda uid, raw: (_ for _ in ()).throw(ValueError("bad payload")))
+    with pytest.raises(HTTPException) as wrapped:
+        actions.gmail_insight("t", current_user=_cu())
+    assert wrapped.value.status_code == 502
+    assert wrapped.value.detail == "Unable to load the Gmail thread for insight."
 
 
 def test_execute_sends_once_then_idempotent(monkeypatch):

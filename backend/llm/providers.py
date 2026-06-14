@@ -239,7 +239,15 @@ class GeminiProvider:
                 "system_instruction": attempt_instruction,
                 "response_mime_type": "application/json",
                 "response_schema": schema,
-                "max_output_tokens": 2048,
+                # gemini-3.x thinking tokens count against this ceiling. At 2048
+                # the thinking budget (~1000-1500 on a hard reasoning call) left
+                # too little for the JSON: a verbose synthesize `response_prose`
+                # truncated mid-object, failed schema validation, and after the
+                # one repair retry fell back to the simple loop. The planner's
+                # legitimate structured outputs (decompose/plan/synthesize) top
+                # out around 2.5-3k tokens incl. thinking, so 8192 gives ~2.7x
+                # headroom while staying a tight rail against runaway output.
+                "max_output_tokens": 8192,
             }
             if sampling is not None:
                 if sampling.temperature is not None:
@@ -456,7 +464,12 @@ class OpenAICompatibleProvider:
             payload: dict[str, Any] = {
                 "model": self._model,
                 "messages": _contents_to_openai_messages(attempt_instruction, contents),
-                "max_tokens": 2048,
+                # Match the Gemini structured ceiling (8192). max_tokens is a
+                # ceiling, not a reservation, so the larger value only matters
+                # when a fallback turn legitimately needs the room — without it
+                # a verbose structured answer truncates here the same way it did
+                # on the primary provider.
+                "max_tokens": 8192,
                 "response_format": {"type": "json_object"},
             }
             if sampling is not None:
@@ -514,7 +527,10 @@ class OpenAICompatibleProvider:
         payload: dict[str, Any] = {
             "model": self._model,
             "messages": _contents_to_openai_messages(system_instruction, contents),
-            "max_tokens": 1024,
+            # Match the Gemini content ceiling (16384) so a fallback turn can
+            # render a long listing (the composer caps at 200 files) without
+            # truncating mid-list. A ceiling is not billed until generated.
+            "max_tokens": 16384,
         }
         if function_declarations:
             payload["tools"] = [{"type": "function", "function": declaration} for declaration in function_declarations]

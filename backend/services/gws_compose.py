@@ -558,6 +558,12 @@ def _drive_files_list(
             "q": query,
             "pageSize": 100,
             "orderBy": "modifiedTime desc",
+            # Include shared-drive items so the listing matches what the user
+            # sees in their Drive (and what the Drive panel returns); without
+            # these, files.list silently omits shared drives. includeItems...
+            # requires supportsAllDrives=true.
+            "supportsAllDrives": True,
+            "includeItemsFromAllDrives": True,
             "fields": f"files({_DRIVE_LIST_FIELDS}),nextPageToken",
         },
         items_key="files",

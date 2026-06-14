@@ -280,8 +280,10 @@ def run_scan_work(user_id: str, user_email: str, lease_started_at: str) -> None:
                 details.append(_thread_detail(user_id, payload))
             except ScanLeaseLost:
                 raise
-            except Exception:
-                logger.debug("thread fetch failed: %s", tid, exc_info=True)
+            except Exception as exc:
+                raise RuntimeError(
+                    "one or more thread detail fetches failed; refusing to advance watermark"
+                ) from exc
 
         addresses = _user_addresses(user_id, user_email)
 

@@ -435,6 +435,41 @@ def test_scan_batch_failure_stops_at_contiguous_prefix(monkeypatch):
     assert scan["processed_through"] == str(now - 300000)  # watermark stops before the failed batch
 
 
+def test_scan_thread_fetch_failure_preserves_watermark(monkeypatch):
+    now = scanner._now_ms()
+    prior_watermark = str(now - 500000)
+    details = {
+        "t1": _detail("t1", "one", [_msg("m1", now - 300000)]),
+        "t2": _detail("t2", "two", [_msg("m2", now - 200000)]),
+    }
+    _install_gmail_stubs(monkeypatch, details, ["t1", "t2"])
+
+    def fetch_thread(argv, token):
+        thread_id = json.loads(argv[5])["id"]
+        if thread_id == "t2":
+            raise RuntimeError("transient Gmail failure")
+        return {"id": thread_id}
+
+    monkeypatch.setattr(scanner, "_run_panel_gws_with_token", fetch_thread)
+    monkeypatch.setattr(
+        scanner,
+        "classify_threads",
+        lambda cthreads: pytest.fail("classification must not run after a fetch failure"),
+    )
+    lease = store.acquire_scan_lease(USER, "gmail")
+    assert lease is not None
+    assert store.advance_watermark(
+        USER, "gmail", prior_watermark, lease_started_at=lease["started_at"]
+    ) is True
+
+    scanner.run_scan_work(USER, EMAIL, lease["started_at"])
+
+    scan = store.get_scan(USER, "gmail")
+    assert scan["status"] == "error"
+    assert scan["processed_through"] == prior_watermark
+    assert store.list_action_items(USER) == []
+
+
 # --------------------------------------------------------------------------- #
 # api
 # --------------------------------------------------------------------------- #

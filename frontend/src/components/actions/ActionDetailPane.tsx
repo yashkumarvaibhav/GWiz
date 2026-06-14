@@ -52,10 +52,15 @@ export function ActionDetailPane({ item, busy, onUpdate, onRefine, onExecute, va
     const instruction = refineInput.trim();
     if (!instruction || refining) return;
     setRefining(true);
-    const newBody = await onRefine(instruction);
-    if (newBody != null) setBody(newBody);
-    setRefineInput("");
-    setRefining(false);
+    try {
+      const newBody = await onRefine(instruction);
+      if (newBody != null) setBody(newBody);
+      setRefineInput("");
+    } catch (err) {
+      console.error("Failed to refine reply", err);
+    } finally {
+      setRefining(false);
+    }
   };
 
   const proceed = () => {

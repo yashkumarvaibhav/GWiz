@@ -14,7 +14,6 @@ from backend.api import actions
 from backend.core.action_classifier import ObligationOut, ThreadScanOut
 from backend.dependencies import CurrentUser
 from backend.models.schemas import (
-    ActionDraft,
     ExecuteActionRequest,
     GmailSendResponse,
     GmailThreadDetail,
@@ -114,10 +113,42 @@ def test_execute_cas_and_completion():
 
 
 def test_watermark_is_monotonic():
-    store.acquire_scan_lease(USER, "gmail")
-    store.advance_watermark(USER, "gmail", "2000")
-    store.advance_watermark(USER, "gmail", "1000")  # older must not regress
+    lease = store.acquire_scan_lease(USER, "gmail")
+    assert lease is not None
+    lease_started_at = lease["started_at"]
+    assert store.advance_watermark(
+        USER, "gmail", "2000", lease_started_at=lease_started_at
+    ) is True
+    assert store.advance_watermark(
+        USER, "gmail", "1000", lease_started_at=lease_started_at
+    ) is True  # older must not regress
     assert store.get_scan(USER, "gmail")["processed_through"] == "2000"
+
+
+def test_stale_scan_worker_cannot_mutate_replacement_lease():
+    lease = store.acquire_scan_lease(USER, "gmail")
+    assert lease is not None
+    stale_started_at = lease["started_at"]
+    replacement_started_at = "2026-06-14T01:00:00+00:00"
+    with connect() as c:
+        c.execute(
+            "UPDATE action_scans SET started_at = ?, lease_expires_at = ?"
+            " WHERE user_id = ? AND source = ?",
+            (replacement_started_at, "2099-01-01T00:00:00+00:00", USER, "gmail"),
+        )
+        c.commit()
+
+    assert store.renew_scan_lease(USER, "gmail", stale_started_at) is False
+    assert store.advance_watermark(
+        USER, "gmail", "2000", lease_started_at=stale_started_at
+    ) is False
+    assert store.release_scan(
+        USER, "gmail", lease_started_at=stale_started_at, found_count=99
+    ) is None
+    current = store.get_scan(USER, "gmail")
+    assert current["status"] == "running"
+    assert current["started_at"] == replacement_started_at
+    assert current["processed_through"] is None
 
 
 def test_purge_retention():
@@ -224,8 +255,9 @@ def test_scan_oldest_first_distinct_asks_bulk_and_resolution(monkeypatch):
                             summary="x", urgency="normal", context={}, ai_draft="hi",
                             default_draft={"to": ["x@y.com"], "body": "hi"}, source_last_ts=str(now - 4000))
 
-    assert store.acquire_scan_lease(USER, "gmail") is not None
-    scanner.run_scan_work(USER, EMAIL)
+    lease = store.acquire_scan_lease(USER, "gmail")
+    assert lease is not None
+    scanner.run_scan_work(USER, EMAIL, lease["started_at"])
 
     pending = store.list_action_items(USER, status="pending")
     completed = store.list_action_items(USER, status="completed")
@@ -271,8 +303,9 @@ def test_scan_graceful_omission_holds_watermark(monkeypatch):
         return out
 
     monkeypatch.setattr(scanner, "classify_threads", classify)
-    store.acquire_scan_lease(USER, "gmail")
-    scanner.run_scan_work(USER, EMAIL)
+    lease = store.acquire_scan_lease(USER, "gmail")
+    assert lease is not None
+    scanner.run_scan_work(USER, EMAIL, lease["started_at"])
     scan = store.get_scan(USER, "gmail")
     assert {i["thread_id"] for i in store.list_action_items(USER)} == {"t0", "t2"}  # classified ones surface
     assert scan["status"] == "idle"                       # an omission is not an error
@@ -297,8 +330,9 @@ def test_scan_batch_failure_stops_at_contiguous_prefix(monkeypatch):
                               obligations=[_ob(c.messages[0].message_id, "r", "reply_needed")])]
 
     monkeypatch.setattr(scanner, "classify_threads", classify)
-    store.acquire_scan_lease(USER, "gmail")
-    scanner.run_scan_work(USER, EMAIL)
+    lease = store.acquire_scan_lease(USER, "gmail")
+    assert lease is not None
+    scanner.run_scan_work(USER, EMAIL, lease["started_at"])
     scan = store.get_scan(USER, "gmail")
     assert {i["thread_id"] for i in store.list_action_items(USER)} == {"t1f"}  # only pre-failure thread
     assert scan["status"] == "error"

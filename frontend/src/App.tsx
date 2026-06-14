@@ -2448,7 +2448,7 @@ export default function App() {
     } catch (err) {
       console.error("Failed to send reply", err);
     } finally {
-      await loadActions();
+      await loadActions().catch((err) => console.error("Failed to reload actions", err));
       setActionBusy(false);
     }
   };
@@ -2553,7 +2553,7 @@ export default function App() {
       console.error("Failed to send reply", err);
     } finally {
       await refreshThreadActions();
-      await loadActions();
+      await loadActions().catch((err) => console.error("Failed to reload actions", err));
       setActionBusy(false);
     }
   };

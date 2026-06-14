@@ -529,39 +529,64 @@ def acquire_scan_lease(
 
 
 def renew_scan_lease(
-    user_id: str, source: str, *, lease_seconds: int = SCAN_LEASE_SECONDS
-) -> None:
-    """Extend the lease during a long-running scan so it isn't stolen mid-flight."""
-    expiry = (datetime.now(UTC) + timedelta(seconds=lease_seconds)).isoformat()
+    user_id: str,
+    source: str,
+    lease_started_at: str,
+    *,
+    lease_seconds: int = SCAN_LEASE_SECONDS,
+) -> bool:
+    """Extend a live lease only if it is still owned by this scan worker."""
+    now_dt = datetime.now(UTC)
+    now = now_dt.isoformat()
+    expiry = (now_dt + timedelta(seconds=lease_seconds)).isoformat()
     with connect() as connection:
-        connection.execute(
+        cursor = connection.execute(
             "UPDATE action_scans SET lease_expires_at = ?"
-            " WHERE user_id = ? AND source = ? AND status = 'running'",
-            (expiry, user_id, source),
+            " WHERE user_id = ? AND source = ? AND status = 'running'"
+            " AND started_at = ? AND lease_expires_at >= ?",
+            (expiry, user_id, source, lease_started_at, now),
         )
         connection.commit()
+    return cursor.rowcount == 1
 
 
-def advance_watermark(user_id: str, source: str, processed_through: str) -> None:
+def advance_watermark(
+    user_id: str, source: str, processed_through: str, *, lease_started_at: str
+) -> bool:
     """Move the watermark forward only (monotonic). Callers pass the max
-    internalDate of a *contiguous* fully-succeeded region."""
+    internalDate of a *contiguous* fully-succeeded region. Only the worker that
+    owns the active lease may advance it."""
+    now = utc_now()
     with connect() as connection:
-        connection.execute(
+        cursor = connection.execute(
             """
             UPDATE action_scans
-               SET processed_through = ?
+               SET processed_through = CASE
+                       WHEN processed_through IS NULL OR processed_through < ? THEN ?
+                       ELSE processed_through
+                   END
              WHERE user_id = ? AND source = ?
-               AND (processed_through IS NULL OR processed_through < ?)
+               AND status = 'running' AND started_at = ?
+               AND lease_expires_at >= ?
             """,
-            (processed_through, user_id, source, processed_through),
+            (
+                processed_through,
+                processed_through,
+                user_id,
+                source,
+                lease_started_at,
+                now,
+            ),
         )
         connection.commit()
+    return cursor.rowcount == 1
 
 
 def release_scan(
     user_id: str,
     source: str,
     *,
+    lease_started_at: str,
     status: ScanStatus = "idle",
     error: str | None = None,
     found_count: int | None = None,
@@ -574,13 +599,16 @@ def release_scan(
     if found_count is not None:
         sets.append("found_count = ?")
         params.append(found_count)
-    params.extend([user_id, source])
+    params.extend([user_id, source, lease_started_at])
     with connect() as connection:
-        connection.execute(
-            f"UPDATE action_scans SET {', '.join(sets)} WHERE user_id = ? AND source = ?",
+        cursor = connection.execute(
+            f"UPDATE action_scans SET {', '.join(sets)}"
+            " WHERE user_id = ? AND source = ? AND status = 'running' AND started_at = ?",
             params,
         )
         connection.commit()
+        if cursor.rowcount == 0:
+            return None
     return get_scan(user_id, source)
 
 

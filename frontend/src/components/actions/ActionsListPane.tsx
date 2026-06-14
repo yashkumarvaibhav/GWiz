@@ -5,7 +5,10 @@ import type { ActionItem, ActionKind, ActionScanStatus } from "../../types";
 
 type ActionSortMode = "urgency" | "newest" | "oldest" | "kind";
 const URGENCY_RANK: Record<string, number> = { high: 0, normal: 1, low: 2 };
-const tsOf = (i: ActionItem): number => Number(i.source_last_ts || 0);
+const tsOf = (i: ActionItem): number => {
+  if (i.status === "completed") return Date.parse(i.completed_at ?? i.updated_at) || 0;
+  return Number(i.source_last_ts || 0);
+};
 
 function sortItems(items: ActionItem[], mode: ActionSortMode): ActionItem[] {
   const arr = [...items];

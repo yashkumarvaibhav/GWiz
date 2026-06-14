@@ -119,7 +119,9 @@ def start_scan(
     'running' synchronously here so the first status poll reflects it."""
     scan = store.acquire_scan_lease(current_user.id, DEFAULT_SOURCE)
     if scan is not None:
-        background.add_task(run_scan_work, current_user.id, current_user.email)
+        background.add_task(
+            run_scan_work, current_user.id, current_user.email, scan["started_at"]
+        )
     else:
         scan = store.get_scan(current_user.id, DEFAULT_SOURCE)
     return _scan_to_model(scan)

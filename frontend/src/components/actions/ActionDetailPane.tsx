@@ -104,7 +104,7 @@ export function ActionDetailPane({ item, busy, onUpdate, onRefine, onExecute, va
             <span>Cc</span>
             <input className="act-input" value={cc} onChange={(e) => setCc(e.target.value)} placeholder="(optional)" />
           </label>
-          <textarea className="act-textarea" rows={variant === "bar" ? 5 : 7} value={body} onChange={(e) => setBody(e.target.value)} />
+          <textarea aria-label="Reply body" className="act-textarea" rows={variant === "bar" ? 5 : 7} value={body} onChange={(e) => setBody(e.target.value)} />
           <div className="act-refine">
             <Sparkles size={14} aria-hidden="true" />
             <input

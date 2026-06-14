@@ -17,7 +17,7 @@ import json
 import logging
 import re
 from collections.abc import Mapping
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 from backend.api.panels import (
     _current_access_token,
@@ -219,7 +219,17 @@ def _apply_result(
 
 # --- scan entry point -------------------------------------------------------
 
-def run_scan_work(user_id: str, user_email: str) -> None:
+
+class ScanLeaseLost(RuntimeError):
+    """Raised when a scan can no longer prove ownership of its lease."""
+
+
+def _renew_or_raise(user_id: str, lease_started_at: str) -> None:
+    if not store.renew_scan_lease(user_id, SOURCE, lease_started_at):
+        raise ScanLeaseLost("scan lease expired or was replaced")
+
+
+def run_scan_work(user_id: str, user_email: str, lease_started_at: str) -> None:
     """Run a full scan. Assumes the (user, gmail) scan lease is already held;
     always releases it. Advances the watermark only through the contiguous
     succeeded prefix; on failure it records the error and does not advance past
@@ -228,6 +238,7 @@ def run_scan_work(user_id: str, user_email: str) -> None:
     all_ok = True
     error: str | None = None
     try:
+        _renew_or_raise(user_id, lease_started_at)
         store.purge_stale_action_items(RETENTION_DAYS)
         scan = store.get_scan(user_id, SOURCE)
         prev = scan.get("processed_through") if scan else None
@@ -236,15 +247,18 @@ def run_scan_work(user_id: str, user_email: str) -> None:
         query = f"after:{query_epoch_s}"
 
         token = _current_access_token(user_id)
+        _renew_or_raise(user_id, lease_started_at)
 
         # 1) collect candidate thread ids in the window (bounded pagination)
         ids: list[str] = []
         page_token: str | None = None
         for _ in range(LIST_PAGE_CEILING):
+            _renew_or_raise(user_id, lease_started_at)
             params: dict = {"userId": "me", "maxResults": LIST_PAGE_SIZE, "labelIds": ["INBOX"], "q": query}
             if page_token:
                 params["pageToken"] = page_token
             listing = _run_panel_gws(user_id, ["gmail", "users", "threads", "list", "--params", json.dumps(params)])
+            _renew_or_raise(user_id, lease_started_at)
             for item in listing.get("threads", []) or []:
                 if isinstance(item, Mapping) and item.get("id"):
                     ids.append(str(item["id"]))
@@ -256,12 +270,16 @@ def run_scan_work(user_id: str, user_email: str) -> None:
         details: list[GmailThreadDetail] = []
         for tid in ids:
             try:
+                _renew_or_raise(user_id, lease_started_at)
                 payload = _run_panel_gws_with_token(
                     ["gmail", "users", "threads", "get", "--params",
                      json.dumps({"userId": "me", "id": tid, "format": "full"})],
                     token,
                 )
+                _renew_or_raise(user_id, lease_started_at)
                 details.append(_thread_detail(user_id, payload))
+            except ScanLeaseLost:
+                raise
             except Exception:
                 logger.debug("thread fetch failed: %s", tid, exc_info=True)
 
@@ -282,6 +300,7 @@ def run_scan_work(user_id: str, user_email: str) -> None:
         committed_through = since_ms
         prefix_intact = True
         for start in range(0, len(selected), CLASSIFY_BATCH_SIZE):
+            _renew_or_raise(user_id, lease_started_at)
             batch = selected[start:start + CLASSIFY_BATCH_SIZE]
             cthreads: list[ClassifierThread] = []
             for index, d in enumerate(batch):
@@ -296,6 +315,9 @@ def run_scan_work(user_id: str, user_email: str) -> None:
                 cthreads.append(ct)
             try:
                 results = classify_threads(cthreads)
+                _renew_or_raise(user_id, lease_started_at)
+            except ScanLeaseLost:
+                raise
             except Exception as exc:
                 all_ok = False
                 error = f"classification failed: {type(exc).__name__}: {exc}"
@@ -331,7 +353,11 @@ def run_scan_work(user_id: str, user_email: str) -> None:
         #    the contiguous succeeded prefix.
         if all_ok and prefix_intact and not capped:
             committed_through = max([committed_through, *(_thread_internal_ms(d) for d in details)])
-        store.advance_watermark(user_id, SOURCE, str(committed_through))
+        _renew_or_raise(user_id, lease_started_at)
+        if not store.advance_watermark(
+            user_id, SOURCE, str(committed_through), lease_started_at=lease_started_at
+        ):
+            raise ScanLeaseLost("scan lease was replaced before watermark advancement")
     except Exception as exc:  # noqa: BLE001 — scan must always release the lease
         all_ok = False
         error = f"{type(exc).__name__}: {exc}"
@@ -339,6 +365,7 @@ def run_scan_work(user_id: str, user_email: str) -> None:
     finally:
         store.release_scan(
             user_id, SOURCE,
+            lease_started_at=lease_started_at,
             status="idle" if all_ok else "error",
             error=None if all_ok else error,
             found_count=found,

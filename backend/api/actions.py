@@ -179,11 +179,12 @@ def update_action(
 def _find_sent_by_message_id(user_id: str, message_id: str) -> str | None:
     """Look in SENT for a message we stamped with this Message-ID, so an
     ambiguous send can be reconciled instead of resent."""
+    search_id = message_id.strip().strip("<>")
     try:
         payload = _run_panel_gws(
             user_id,
             ["gmail", "users", "messages", "list", "--params",
-             json.dumps({"userId": "me", "q": f"rfc822msgid:{message_id}"})],
+             json.dumps({"userId": "me", "q": f"rfc822msgid:{search_id}"})],
         )
     except Exception:
         return None

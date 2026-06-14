@@ -6286,6 +6286,7 @@ export default function App() {
                 )}
                 <div className={`act-mode-toggle ${conversationsCollapsed ? "collapsed" : ""}`}>
                   <button
+                    aria-label={actionPending.length ? `Actions (${actionPending.length} pending)` : "Actions"}
                     className={`act-mode-tab ${sidebarMode === "actions" ? "active" : ""}`}
                     onClick={() => setSidebarMode("actions")}
                     title="Actions"
@@ -6293,9 +6294,12 @@ export default function App() {
                   >
                     <Zap size={15} aria-hidden="true" />
                     {!conversationsCollapsed ? <span>Actions</span> : null}
-                    {actionPending.length > 0 ? <span className="act-mode-badge">{actionPending.length}</span> : null}
+                    {actionPending.length > 0 ? (
+                      <span aria-hidden="true" className="act-mode-badge">{actionPending.length}</span>
+                    ) : null}
                   </button>
                   <button
+                    aria-label="Chats"
                     className={`act-mode-tab ${sidebarMode === "chats" ? "active" : ""}`}
                     onClick={() => setSidebarMode("chats")}
                     title="Chats"

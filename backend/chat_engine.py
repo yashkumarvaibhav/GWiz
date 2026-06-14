@@ -908,6 +908,7 @@ def _build_system_instruction(
         "- List coursework for one course: ['classroom','courses','courseWork','list','--params','{\"courseId\":\"<id>\",\"pageSize\":100}']\n"
         "- Read MY submissions (with grades) across all coursework in a course: ['classroom','courses','courseWork','studentSubmissions','list','--params','{\"courseId\":\"<id>\",\"courseWorkId\":\"-\",\"userId\":\"me\",\"pageSize\":200}']\n"
         "- Search org directory for a person: ['people','people','searchDirectoryPeople','--params','{\"query\":\"<name>\",\"readMask\":\"names,emailAddresses,organizations\",\"sources\":[\"DIRECTORY_SOURCE_TYPE_DOMAIN_PROFILE\",\"DIRECTORY_SOURCE_TYPE_DOMAIN_CONTACT\"]}']\n"
+        "- List my docs / files (e.g. 'list all my docs'): use gws_compose ['drive','files_list','--mime','application/vnd.google-apps.document'] for Google Docs, or omit --mime to list all files (add --query '<raw Drive q>' for anything more specific). It paginates server-side and returns the WHOLE list (up to 200) in ONE call. Do NOT call gws_help/gws_schema for this or hand-paginate drive.files.list page by page — that is what exhausts the tool-step budget.\n"
         "- For known JOIN-heavy shapes, PREFER `gws_compose` over chaining gws_exec calls + joining the results in prose. Available composers: "
         + ", ".join(known_composer_keys())
         + ". Example: ['classroom','grade_summary','--course','<id>'] returns one joined payload with all coursework + my submissions. Only chain gws_exec when no composer covers the shape — joining arrays in prose is the H3 hallucination pattern the backend rejects.\n\n"
@@ -1754,7 +1755,7 @@ def _handle_llm_turn(
     # transient empty-response glitch more than once; allow a couple of
     # nudged retries before giving up.
     empty_response_recoveries = 0
-    MAX_EMPTY_RESPONSE_RECOVERIES = 2
+    MAX_EMPTY_RESPONSE_RECOVERIES = 3
 
     total_step_budget = MAX_LLM_TOOL_STEPS + VERIFICATION_RETRY_EXTRA
     for step_index in range(total_step_budget):
@@ -1789,11 +1790,14 @@ def _handle_llm_turn(
             if empty_response_recoveries < MAX_EMPTY_RESPONSE_RECOVERIES:
                 empty_response_recoveries += 1
                 nudge = (
-                    "Continue: finish the user's request now. Report what the "
-                    "tools you already called accomplished (include any Drive "
-                    "links or extracted content), and if an action still remains "
-                    "(e.g. sending an email) issue that tool call. Do not reply "
-                    "with an empty message."
+                    "Continue: finish the user's request now. If a tool you "
+                    "already called returned rows to show the user (a file "
+                    "list, grades, a schedule), render them THIS turn — call "
+                    "present_table citing that tool_call_id, or write a short "
+                    "prose/bulleted list. Report what the tools accomplished "
+                    "(include any Drive links or extracted content), and if an "
+                    "action still remains (e.g. sending an email) issue that "
+                    "tool call. Do not reply with an empty message."
                     if tool_calls
                     else (
                         "Please respond now: either call a tool to make progress "

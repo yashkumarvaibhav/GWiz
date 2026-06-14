@@ -211,6 +211,11 @@ def refine_action(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="action not found")
     if item["kind"] != "reply_needed":
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Only reply items can be refined.")
+    if item["status"] == "completed":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Completed actions cannot be refined.",
+        )
     draft = json.loads(item["draft_json"]) if item.get("draft_json") else {}
     context = json.loads(item["context_json"]) if item.get("context_json") else {}
     current_body = draft.get("body") or item.get("ai_draft") or ""
@@ -245,12 +250,22 @@ def execute_action(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Only reply items can be sent.")
     if item["exec_status"] == "sent":
         return ExecuteActionResponse(item=_to_model(item), sent_message_id=item.get("sent_message_id"), already_executed=True)
+    if item["status"] == "completed":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Completed actions cannot be sent.",
+        )
 
     message_id = f"<gwiz-{item['id']}@actions.gwiz>"
     claimed = store.begin_execute(action_id, idempotency_key=payload.idempotency_key, outgoing_message_id=message_id)
     if claimed is None:
         # Another in-flight send (or an already-sent row) owns it — never twice.
         current = store.get_action_item_for_user(action_id, current_user.id) or item
+        if current["status"] == "completed" and current["exec_status"] != "sent":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Completed actions cannot be sent.",
+            )
         return ExecuteActionResponse(
             item=_to_model(current), sent_message_id=current.get("sent_message_id"), already_executed=True
         )
@@ -270,17 +285,21 @@ def execute_action(
         response = _send_gmail_email(current_user.id, send_request, [], message_id=message_id)
     except Exception as exc:
         # Reconcile before declaring failure: if it reached SENT, record it as
-        # sent (no resend); otherwise mark failed so a retry is allowed.
+        # sent (no resend). Only explicit 4xx responses are safe to retry;
+        # transport and 5xx failures are ambiguous and must never auto-resend.
         found = _find_sent_by_message_id(current_user.id, message_id)
         if found:
             final = store.finish_execute(action_id, exec_status="sent", sent_message_id=found)
+            assert final is not None
             return ExecuteActionResponse(item=_to_model(final), sent_message_id=found)
-        store.finish_execute(action_id, exec_status="failed", exec_error=str(getattr(exc, "detail", exc)))
-        if isinstance(exc, HTTPException):
+        exec_error = str(getattr(exc, "detail", exc))
+        if isinstance(exc, HTTPException) and 400 <= exc.status_code < 500:
+            store.finish_execute(action_id, exec_status="failed", exec_error=exec_error)
             raise
+        store.finish_execute(action_id, exec_status="unknown", exec_error=exec_error)
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Unable to send the reply email.",
+            detail="Couldn't confirm whether the reply was sent. Check your Sent folder before retrying.",
         ) from exc
 
     final = store.finish_execute(action_id, exec_status="sent", sent_message_id=response.id)

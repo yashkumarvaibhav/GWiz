@@ -423,7 +423,7 @@ def begin_execute(
             UPDATE action_items
                SET exec_status = 'executing', idempotency_key = ?, outgoing_message_id = ?,
                    exec_lease_expires_at = ?, exec_error = NULL, updated_at = ?
-             WHERE id = ? AND exec_status IN ('idle', 'failed')
+             WHERE id = ? AND status = 'pending' AND exec_status IN ('idle', 'failed')
             """,
             (idempotency_key, outgoing_message_id, expiry, now, item_id),
         )

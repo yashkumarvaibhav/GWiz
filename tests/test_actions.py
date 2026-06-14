@@ -506,6 +506,29 @@ def test_get_action_cross_user_404():
     assert ei.value.status_code == 404
 
 
+def test_completed_reply_cannot_be_refined_or_sent(monkeypatch):
+    item_id = _seed_reply("t:m:completed")
+    store.mark_completed(item_id, reason="tackled")
+    monkeypatch.setattr(
+        actions,
+        "refine_reply",
+        lambda **kwargs: pytest.fail("completed action must not call the model"),
+    )
+    monkeypatch.setattr(
+        actions,
+        "_send_gmail_email",
+        lambda *args, **kwargs: pytest.fail("completed action must not send"),
+    )
+
+    with pytest.raises(HTTPException) as refine_error:
+        actions.refine_action(item_id, actions.RefineRequest(instruction="shorter"), current_user=_cu())
+    assert refine_error.value.status_code == 409
+
+    with pytest.raises(HTTPException) as execute_error:
+        actions.execute_action(item_id, ExecuteActionRequest(idempotency_key="k"), current_user=_cu())
+    assert execute_error.value.status_code == 409
+
+
 def test_find_sent_message_uses_unbracketed_rfc822_message_id(monkeypatch):
     captured: dict = {}
 
@@ -552,7 +575,7 @@ def test_execute_sends_once_then_idempotent(monkeypatch):
     assert sends["n"] == 1  # exactly one send
 
 
-def test_execute_reconciles_or_fails(monkeypatch):
+def test_execute_reconciles_or_marks_ambiguous_unknown(monkeypatch):
     monkeypatch.setattr(actions, "_send_gmail_email",
                         lambda uid, req, atts, message_id=None: (_ for _ in ()).throw(RuntimeError("blip")))
     # reconcile finds it in SENT -> sent (no resend)
@@ -560,16 +583,37 @@ def test_execute_reconciles_or_fails(monkeypatch):
     found_id = _seed_reply("t:m:found")
     r = actions.execute_action(found_id, ExecuteActionRequest(idempotency_key="k1"), current_user=_cu())
     assert r.sent_message_id == "FOUND" and r.item.exec_status == "sent"
-    # reconcile finds nothing -> failed + 502, still pending (retryable)
+    # reconcile finds nothing -> unknown + 502, still pending but not retryable
     monkeypatch.setattr(actions, "_find_sent_by_message_id", lambda uid, mid: None)
     miss_id = _seed_reply("t:m:miss")
     with pytest.raises(HTTPException) as ei:
         actions.execute_action(miss_id, ExecuteActionRequest(idempotency_key="k2"), current_user=_cu())
     assert ei.value.status_code == 502
-    assert ei.value.detail == "Unable to send the reply email."
-    assert store.get_action_item(miss_id)["exec_status"] == "failed"
+    assert ei.value.detail == "Couldn't confirm whether the reply was sent. Check your Sent folder before retrying."
+    assert store.get_action_item(miss_id)["exec_status"] == "unknown"
     assert store.get_action_item(miss_id)["status"] == "pending"
     assert store.get_action_item(miss_id)["exec_error"] == "blip"
+    second = actions.execute_action(miss_id, ExecuteActionRequest(idempotency_key="k3"), current_user=_cu())
+    assert second.already_executed is True
+    assert second.item.exec_status == "unknown"
+
+
+def test_execute_definitive_4xx_remains_retryable(monkeypatch):
+    monkeypatch.setattr(
+        actions,
+        "_send_gmail_email",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            HTTPException(status_code=422, detail="Add at least one recipient.")
+        ),
+    )
+    monkeypatch.setattr(actions, "_find_sent_by_message_id", lambda uid, mid: None)
+    item_id = _seed_reply("t:m:invalid")
+
+    with pytest.raises(HTTPException) as error:
+        actions.execute_action(item_id, ExecuteActionRequest(idempotency_key="k"), current_user=_cu())
+
+    assert error.value.status_code == 422
+    assert store.get_action_item(item_id)["exec_status"] == "failed"
 
 
 def test_gmail_insight_cache_never_exceeds_limit(monkeypatch):

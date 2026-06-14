@@ -87,6 +87,13 @@ MAX_LLM_TOOL_STEPS = 8
 # gate explicitly arms it; the regular tool loop sees no change to its cap.
 VERIFICATION_RETRY_EXTRA = 1
 MAX_TOOL_RESULT_CHARS = 12000
+# gws_compose payloads are bounded by their own per-resource R5 caps, so they
+# get a far higher backstop than the standard per-call cap — the 12 KB cap
+# would nuke a complete 50-200 row listing (the 'list all my docs' bug). The
+# backstop still exists so a pathological/oversized composer payload (a future
+# higher-capped composer, or an accidental large field) can't blow up context
+# and latency unchecked. The largest legitimate composer payload today is ~75 KB.
+MAX_COMPOSER_RESULT_CHARS = 200_000
 
 # HALLUCINATION_MITIGATION_PLAN.md §5 R1: closed, lexical phrase set.
 # Whole-word/phrase, case-insensitive. Fuzzy matching is an explicit
@@ -912,7 +919,7 @@ def _build_system_instruction(
         "    - Google Docs: --mime application/vnd.google-apps.document\n"
         "    - Google Sheets: --mime application/vnd.google-apps.spreadsheet\n"
         "    - Google Slides: --mime application/vnd.google-apps.presentation\n"
-        "    - All editor documents together (docs + sheets + slides): --query \"(mimeType='application/vnd.google-apps.document' or mimeType='application/vnd.google-apps.spreadsheet' or mimeType='application/vnd.google-apps.presentation') and trashed=false\"\n"
+        "    - All editor documents together (docs + sheets + slides): --query \"(mimeType = 'application/vnd.google-apps.document' or mimeType = 'application/vnd.google-apps.spreadsheet' or mimeType = 'application/vnd.google-apps.presentation') and trashed = false\"\n"
         "    - Everything in Drive (any file type): omit both --mime and --query.\n"
         "  Bare 'my docs' / 'my documents' means Google Docs; name the type ('my sheets', 'my slides') to filter to it, or 'all my files' for everything.\n"
         "- For known JOIN-heavy shapes, PREFER `gws_compose` over chaining gws_exec calls + joining the results in prose. Available composers: "
@@ -948,7 +955,7 @@ def _build_system_instruction(
         "- NO FABRICATION: if a field value is not literally present in a tool result this turn, the cell must read 'unknown' or be omitted. Do not infer, do not interpolate, do not carry over from prior turns. A truncated tool result is forbidden as a source — re-call with narrower params instead.\n\n"
         "Output formatting (your responses render as rich markdown in the chat UI — format them like a polished answer, not a plain-text note):\n"
         "- Use markdown structure liberally wherever it aids scanning. **Bold** the key facts the user asked for (names, dates, deadlines, counts, grades, decisions); use *italics* for soft emphasis.\n"
-        "- For tool-grounded data with EXACT NUMERIC values at stake (grades, scores, counts, amounts, point totals) you MUST call `present_table` — NEVER a Markdown table in your prose. The backend validates every cell against the cited tool_call_id + json_path and rejects fabricated or mismatched cells; a Markdown table in prose is detected and re-prompted, then refused. Illustrative tables (example schemas, hypothetical layouts in explanations) may still use Markdown.\n"
+        "- For tool-grounded data with EXACT NUMERIC values at stake (grades, scores, amounts, point totals, or any table with numeric columns) you MUST call `present_table` — NEVER a Markdown table in your prose. The backend validates every cell against the cited tool_call_id + json_path and rejects fabricated or mismatched cells; a Markdown table in prose is detected and re-prompted, then refused. A single aggregate count or total stated in prose (e.g. 'you have 36 docs') is fine and needs no table. Illustrative tables (example schemas, hypothetical layouts in explanations) may still use Markdown.\n"
         "- For plain LISTINGS with no exact-numeric stakes — file/document lists (drive.files_list results), email subjects, event titles, contacts — do NOT use present_table. Render them as a markdown BULLETED LIST copied verbatim from the tool result, one item per line, e.g. `- [<name>](<webViewLink>) — *<modifiedTime>*`. This is the expected format for 'list my docs/files/sheets/slides'. Copy each value exactly from the tool result; never invent entries. If the tool result has `truncated: true`, list every item it DID return and add one closing line that the listing was capped (cite the returned `count` and the cap `truncated_reason.item_cap`) — do NOT claim it is the complete set and do NOT fabricate the items beyond the cap. A bulleted list is NOT a Markdown table, so this is allowed.\n"
         "- For links, ALWAYS use `[short label](url)` syntax. NEVER paste raw long URLs (Google Classroom IDs, Drive file IDs, etc.) inline as visible text — the URL goes inside the parentheses only.\n"
         "- Use `-` bullet lists for enumerations of 3+ items; use numbered lists for ordered steps or instructions.\n"
@@ -996,19 +1003,25 @@ def _tool_payload_for_model(tool_call: ToolExecution) -> dict[str, Any]:
     — removing it forces the model to either issue a narrower call or
     refuse, instead of completing from partial data.
 
-    gws_compose results are exempt from the char cap. A composer payload is
-    already bounded by its own per-resource R5 caps (max_pages / max_items)
-    and signals any clipping with its own `truncated` marker, so it is never
-    a silently-cut payload the model could fabricate past. Applying the char
-    cap to it instead re-introduced the bug it was meant to prevent: a
-    complete "list all my docs" result (50+ compact rows, legitimately past
-    12 KB) got replaced by a re-query stub, so the model shrank pageSize and
-    looped until it ran out of tool steps.
+    gws_compose results use MAX_COMPOSER_RESULT_CHARS, a far higher backstop,
+    instead of the per-call cap. A composer payload is already bounded by its
+    own per-resource R5 caps (max_pages / max_items) and signals any clipping
+    with its own `truncated` marker, so it is never a silently-cut payload the
+    model could fabricate past. Applying the 12 KB cap to it re-introduced the
+    bug it was meant to prevent: a complete "list all my docs" result (50+
+    compact rows, legitimately past 12 KB) got replaced by a re-query stub, so
+    the model shrank pageSize and looped until it ran out of tool steps. The
+    high backstop still trips on a pathological/oversized composer payload.
     """
     result_payload = tool_call.result_json
-    if result_payload is not None and tool_call.tool != "gws_compose":
+    if result_payload is not None:
         serialized = json.dumps(result_payload, ensure_ascii=False)
-        if len(serialized) > MAX_TOOL_RESULT_CHARS:
+        limit = (
+            MAX_COMPOSER_RESULT_CHARS
+            if tool_call.tool == "gws_compose"
+            else MAX_TOOL_RESULT_CHARS
+        )
+        if len(serialized) > limit:
             result_payload = {
                 "truncated": True,
                 "instruction": _TRUNCATION_INSTRUCTION,

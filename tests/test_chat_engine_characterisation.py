@@ -313,30 +313,37 @@ def test_tool_payload_for_model_truncates_without_preview():
     assert isinstance(result.get("original_length"), int) and result["original_length"] > 0
 
 
-def test_tool_payload_for_model_exempts_gws_compose_from_truncation():
-    """A composer payload is bounded by its own per-resource caps and signals
-    clipping with its own `truncated` marker, so it must pass through intact
-    even past MAX_TOOL_RESULT_CHARS. Truncating it re-introduced the
-    'list all my docs' loop-limit failure (a complete 50+ file list past
-    12 KB got swapped for a re-query stub)."""
-    from backend.chat_engine import MAX_TOOL_RESULT_CHARS, _tool_payload_for_model
-
-    # One row whose single field already exceeds the char cap — enough to
-    # prove the exemption without building a giant payload.
-    big_list = {"files": [{"id": "f1", "name": "x" * (MAX_TOOL_RESULT_CHARS + 100)}]}
-    call = ToolExecution(
-        tool="gws_compose",
-        argv=["drive", "files_list"],
-        result_json=big_list,
-        exit_code=0,
-        duration_ms=42,
+def test_tool_payload_for_model_gws_compose_uses_high_backstop():
+    """A composer payload is bounded by its own per-resource caps, so it gets a
+    far higher backstop than the per-call cap: it must pass through intact when
+    past MAX_TOOL_RESULT_CHARS (truncating it re-introduced the 'list all my
+    docs' loop-limit failure), but a pathological payload past
+    MAX_COMPOSER_RESULT_CHARS is still truncated to guard context/latency."""
+    from backend.chat_engine import (
+        MAX_COMPOSER_RESULT_CHARS,
+        MAX_TOOL_RESULT_CHARS,
+        _tool_payload_for_model,
     )
-    result = _tool_payload_for_model(call)["result"]
-    # The payload is well past the cap yet survives intact — NOT replaced by a
-    # truncation stub.
-    assert len(big_list["files"][0]["name"]) > MAX_TOOL_RESULT_CHARS
-    assert result is big_list
-    assert "truncated" not in result
+
+    def _payload(result_json):
+        call = ToolExecution(
+            tool="gws_compose", argv=["drive", "files_list"],
+            result_json=result_json, exit_code=0, duration_ms=42,
+        )
+        return _tool_payload_for_model(call)["result"]
+
+    # Past the per-call cap but under the composer backstop → survives intact.
+    ok = {"files": [{"id": "f1", "name": "x" * (MAX_TOOL_RESULT_CHARS + 100)}]}
+    assert MAX_TOOL_RESULT_CHARS < len(ok["files"][0]["name"]) < MAX_COMPOSER_RESULT_CHARS
+    res_ok = _payload(ok)
+    assert res_ok is ok
+    assert "truncated" not in res_ok
+
+    # Past the composer backstop → still truncated to the stub.
+    huge = {"files": [{"id": "f1", "name": "x" * (MAX_COMPOSER_RESULT_CHARS + 100)}]}
+    res_huge = _payload(huge)
+    assert res_huge.get("truncated") is True
+    assert "preview" not in res_huge
 
 
 # -- R1: verification-intent detector ------------------------------------------

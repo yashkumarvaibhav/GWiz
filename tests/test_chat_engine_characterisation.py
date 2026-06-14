@@ -313,6 +313,29 @@ def test_tool_payload_for_model_truncates_without_preview():
     assert isinstance(result.get("original_length"), int) and result["original_length"] > 0
 
 
+def test_tool_payload_for_model_exempts_gws_compose_from_truncation():
+    """A composer payload is bounded by its own per-resource caps and signals
+    clipping with its own `truncated` marker, so it must pass through intact
+    even past MAX_TOOL_RESULT_CHARS. Truncating it re-introduced the
+    'list all my docs' loop-limit failure (a complete 50+ file list past
+    12 KB got swapped for a re-query stub)."""
+    from backend.chat_engine import MAX_TOOL_RESULT_CHARS, _tool_payload_for_model
+
+    big_list = {"files": [{"id": f"f{i}", "name": "Doc " + str(i)} for i in range(MAX_TOOL_RESULT_CHARS)]}
+    call = ToolExecution(
+        tool="gws_compose",
+        argv=["drive", "files_list"],
+        result_json=big_list,
+        exit_code=0,
+        duration_ms=42,
+    )
+    result = _tool_payload_for_model(call)["result"]
+    # The full list survives; it was NOT replaced by a truncation stub.
+    assert result is big_list
+    assert "truncated" not in result
+    assert len(result["files"]) == MAX_TOOL_RESULT_CHARS
+
+
 # -- R1: verification-intent detector ------------------------------------------
 
 

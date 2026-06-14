@@ -987,9 +987,18 @@ def _tool_payload_for_model(tool_call: ToolExecution) -> dict[str, Any]:
     The preview was what tempted the model to fabricate values past the cut
     — removing it forces the model to either issue a narrower call or
     refuse, instead of completing from partial data.
+
+    gws_compose results are exempt from the char cap. A composer payload is
+    already bounded by its own per-resource R5 caps (max_pages / max_items)
+    and signals any clipping with its own `truncated` marker, so it is never
+    a silently-cut payload the model could fabricate past. Applying the char
+    cap to it instead re-introduced the bug it was meant to prevent: a
+    complete "list all my docs" result (50+ compact rows, legitimately past
+    12 KB) got replaced by a re-query stub, so the model shrank pageSize and
+    looped until it ran out of tool steps.
     """
     result_payload = tool_call.result_json
-    if result_payload is not None:
+    if result_payload is not None and tool_call.tool != "gws_compose":
         serialized = json.dumps(result_payload, ensure_ascii=False)
         if len(serialized) > MAX_TOOL_RESULT_CHARS:
             result_payload = {

@@ -508,7 +508,7 @@ def _drive_files_list(
     drive.files.list page by page — each verbose page tripping the per-call
     size cap — this composer paginates server-side, projects only the fields a
     chat listing needs, and returns every file (up to the cap) under one
-    tool_call_id the model can render with present_table.
+    tool_call_id the model can render as a markdown bulleted list.
 
     Optional flags:
       --mime  <mimeType>  restrict to one type, e.g.
@@ -531,9 +531,12 @@ def _drive_files_list(
     if raw_query:
         query = raw_query
     elif mime:
-        # Single-quote-escape the mimeType so a crafted value can't break out
-        # of the q string.
-        safe_mime = mime.replace("'", "\\'")
+        # Escape per Drive query syntax: backslash first, then single quote
+        # (e.g. 'Valentine\'s Day'). Drive uses BACKSLASH escaping, not
+        # SQL-style '' doubling. mimeTypes never contain these characters, but
+        # escape defensively so a crafted --mime can't break out of the q
+        # string literal.
+        safe_mime = mime.replace("\\", "\\\\").replace("'", "\\'")
         query = f"mimeType = '{safe_mime}' and trashed = false"
     else:
         query = "trashed = false"

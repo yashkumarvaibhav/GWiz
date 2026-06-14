@@ -321,7 +321,9 @@ def test_tool_payload_for_model_exempts_gws_compose_from_truncation():
     12 KB got swapped for a re-query stub)."""
     from backend.chat_engine import MAX_TOOL_RESULT_CHARS, _tool_payload_for_model
 
-    big_list = {"files": [{"id": f"f{i}", "name": "Doc " + str(i)} for i in range(MAX_TOOL_RESULT_CHARS)]}
+    # One row whose single field already exceeds the char cap — enough to
+    # prove the exemption without building a giant payload.
+    big_list = {"files": [{"id": "f1", "name": "x" * (MAX_TOOL_RESULT_CHARS + 100)}]}
     call = ToolExecution(
         tool="gws_compose",
         argv=["drive", "files_list"],
@@ -330,10 +332,11 @@ def test_tool_payload_for_model_exempts_gws_compose_from_truncation():
         duration_ms=42,
     )
     result = _tool_payload_for_model(call)["result"]
-    # The full list survives; it was NOT replaced by a truncation stub.
+    # The payload is well past the cap yet survives intact — NOT replaced by a
+    # truncation stub.
+    assert len(big_list["files"][0]["name"]) > MAX_TOOL_RESULT_CHARS
     assert result is big_list
     assert "truncated" not in result
-    assert len(result["files"]) == MAX_TOOL_RESULT_CHARS
 
 
 # -- R1: verification-intent detector ------------------------------------------

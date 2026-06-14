@@ -298,9 +298,12 @@ class GeminiProvider:
             # row file list, or the list as prose — finished as MAX_TOKENS or
             # MALFORMED_FUNCTION_CALL with no usable content. The empty
             # responses then drained the tool loop and surfaced the generic
-            # "tool-loop limit" message. 8192 leaves room to reason AND emit a
-            # full list in one shot.
-            "max_output_tokens": 8192,
+            # "tool-loop limit" message. This is a ceiling, not a reservation —
+            # short replies still cost only the tokens they generate — so it is
+            # set generously: a long listing (the composer caps at 200 files)
+            # rendered as a bulleted list with links runs ~12-14k tokens, so a
+            # smaller ceiling truncated it mid-list and re-triggered the stall.
+            "max_output_tokens": 16384,
         }
         if function_declarations:
             config_kwargs["tools"] = [types.Tool(function_declarations=function_declarations)]

@@ -291,7 +291,16 @@ class GeminiProvider:
     ) -> LLMResponse:
         config_kwargs: dict[str, Any] = {
             "system_instruction": system_instruction,
-            "max_output_tokens": 1024,
+            # gemini-3.x is a thinking model: reasoning tokens count against
+            # max_output_tokens. At 1024 the thinking budget alone (~1000-1350
+            # tokens observed) exhausted the ceiling, so a turn that had to
+            # render tabular data — a present_table function call for a 30-50
+            # row file list, or the list as prose — finished as MAX_TOKENS or
+            # MALFORMED_FUNCTION_CALL with no usable content. The empty
+            # responses then drained the tool loop and surfaced the generic
+            # "tool-loop limit" message. 8192 leaves room to reason AND emit a
+            # full list in one shot.
+            "max_output_tokens": 8192,
         }
         if function_declarations:
             config_kwargs["tools"] = [types.Tool(function_declarations=function_declarations)]

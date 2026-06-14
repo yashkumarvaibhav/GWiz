@@ -477,6 +477,119 @@ def _calendar_day_agenda(
 
 
 # ---------------------------------------------------------------------------
+# drive.files_list
+# ---------------------------------------------------------------------------
+
+# Compact projection for chat display. The heavy fields the Drive API can
+# return (thumbnailLink, iconLink, webContentLink) are deliberately excluded:
+# a chat file listing needs name + type + when + a click-through link, nothing
+# more. Keeping rows small is what lets a 50-200 file list fit in one tool
+# result instead of busting the per-call size cap and forcing the model to
+# shrink pageSize and re-query until it runs out of tool steps.
+_DRIVE_LIST_FIELDS = "id,name,mimeType,modifiedTime,webViewLink"
+
+# Server-side caps. "list all my docs" must return everything up to a sane
+# ceiling in a SINGLE composer call — the model cannot hand-paginate page by
+# page within its tool-step budget. 200 files covers the overwhelming majority
+# of personal Drives; past that we mark truncated=True and tell the model how
+# many were dropped.
+_DRIVE_LIST_MAX_PAGES = 5
+_DRIVE_LIST_MAX_ITEMS = 200
+
+
+def _drive_files_list(
+    flags: dict[str, str],
+    access_token: str | None,
+) -> dict[str, Any]:
+    """List the user's Drive files in one bounded, compact payload.
+
+    Fixes the "list all my docs" tool-loop blow-up: instead of the model
+    discovering the command (gws_help + gws_schema) and then hand-paginating
+    drive.files.list page by page — each verbose page tripping the per-call
+    size cap — this composer paginates server-side, projects only the fields a
+    chat listing needs, and returns every file (up to the cap) under one
+    tool_call_id the model can render with present_table.
+
+    Optional flags:
+      --mime  <mimeType>  restrict to one type, e.g.
+                          application/vnd.google-apps.document for Google Docs.
+      --query <q>         a raw Drive `q` expression (overrides --mime), for
+                          anything more specific than a single mimeType.
+      --cap   <N>         lower the item ceiling below the default 200.
+
+    Output shape:
+        {
+          "files": [{"id","name","mimeType","modifiedTime","webViewLink"}, ...],
+          "count": <int>,            # number of files actually returned
+          "query": "<effective q>",
+          "truncated": <bool>,       # present+True iff files past the cap dropped
+        }
+    """
+    mime = (flags.get("mime") or "").strip()
+    raw_query = (flags.get("query") or "").strip()
+
+    if raw_query:
+        query = raw_query
+    elif mime:
+        # Single-quote-escape the mimeType so a crafted value can't break out
+        # of the q string.
+        safe_mime = mime.replace("'", "\\'")
+        query = f"mimeType = '{safe_mime}' and trashed = false"
+    else:
+        query = "trashed = false"
+
+    max_items = _DRIVE_LIST_MAX_ITEMS
+    cap_flag = (flags.get("cap") or "").strip()
+    if cap_flag:
+        try:
+            requested = int(cap_flag)
+        except ValueError as exc:
+            raise ComposerError(f"--cap must be an integer, got '{cap_flag}'") from exc
+        if requested < 1:
+            raise ComposerError("--cap must be a positive integer")
+        max_items = min(requested, _DRIVE_LIST_MAX_ITEMS)
+
+    items, truncated, _ = _paginate_list(
+        ["drive", "files", "list"],
+        {
+            "q": query,
+            "pageSize": 100,
+            "orderBy": "modifiedTime desc",
+            "fields": f"files({_DRIVE_LIST_FIELDS}),nextPageToken",
+        },
+        items_key="files",
+        access_token=access_token,
+        max_pages=_DRIVE_LIST_MAX_PAGES,
+        max_items=max_items,
+    )
+
+    files_out: list[dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        files_out.append({
+            "id": item.get("id"),
+            "name": item.get("name"),
+            "mimeType": item.get("mimeType"),
+            "modifiedTime": item.get("modifiedTime"),
+            "webViewLink": item.get("webViewLink"),
+        })
+
+    result: dict[str, Any] = {
+        "files": files_out,
+        "count": len(files_out),
+        "query": query,
+    }
+    if truncated:
+        result["truncated"] = True
+        result["truncated_reason"] = {
+            "item_cap": max_items,
+            "page_cap": _DRIVE_LIST_MAX_PAGES,
+        }
+    return result
+
+
+# ---------------------------------------------------------------------------
 # Composer registry + dispatcher
 # ---------------------------------------------------------------------------
 
@@ -488,6 +601,7 @@ _COMPOSERS: dict[str, ComposerFn] = {
     "classroom.grade_summary": _classroom_grade_summary,
     "gmail.thread_summary": _gmail_thread_summary,
     "calendar.day_agenda": _calendar_day_agenda,
+    "drive.files_list": _drive_files_list,
 }
 
 

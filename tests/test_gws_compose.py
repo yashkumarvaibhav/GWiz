@@ -583,6 +583,137 @@ def test_paginate_list_injects_page_token(monkeypatch):
     assert captured[1]["pageToken"] == "tok-1"
 
 
+# -- drive.files_list ----------------------------------------------------------
+
+
+def _drive_file(i: int) -> dict[str, Any]:
+    """A Drive file row as the API returns it, including heavy fields the
+    composer must drop."""
+    return {
+        "id": f"file-{i}",
+        "name": f"Doc {i}",
+        "mimeType": "application/vnd.google-apps.document",
+        "modifiedTime": "2026-06-14T03:00:00.000Z",
+        "webViewLink": f"https://docs.google.com/document/d/file-{i}/edit",
+        # Heavy fields that must NOT survive into the composer payload:
+        "thumbnailLink": "https://lh3.googleusercontent.com/" + "x" * 200,
+        "iconLink": "https://drive-thirdparty.googleusercontent.com/16/type/x",
+    }
+
+
+def test_drive_files_list_registered():
+    assert "drive.files_list" in known_composer_keys()
+
+
+def test_drive_files_list_default_query_and_compact_fields(monkeypatch):
+    """No flags: lists non-trashed files, projecting only the compact fields
+    (heavy thumbnail/icon fields are dropped)."""
+    captured = _stub_execute_workspace_argv(monkeypatch, [
+        (["drive", "files", "list"], _outcome_with_next("files", [_drive_file(1), _drive_file(2)])),
+    ])
+
+    outcome = execute_compose(["drive", "files_list"], access_token="t")
+    assert outcome.exit_code == 0
+    payload = outcome.payload
+    assert payload["count"] == 2
+    assert payload["query"] == "trashed = false"
+    assert payload.get("truncated") is None
+    # Only the five compact keys survive — no thumbnailLink/iconLink leakage.
+    assert set(payload["files"][0].keys()) == {
+        "id", "name", "mimeType", "modifiedTime", "webViewLink",
+    }
+    # The request asked Drive for exactly the compact projection.
+    params = json.loads(captured[0][captured[0].index("--params") + 1])
+    assert params["fields"] == "files(id,name,mimeType,modifiedTime,webViewLink),nextPageToken"
+    assert params["q"] == "trashed = false"
+
+
+def test_drive_files_list_mime_flag_builds_query(monkeypatch):
+    _stub_execute_workspace_argv(monkeypatch, [
+        (["drive", "files", "list"], _outcome_with_next("files", [_drive_file(1)])),
+    ])
+    outcome = execute_compose(
+        ["drive", "files_list", "--mime", "application/vnd.google-apps.document"],
+        access_token="t",
+    )
+    assert outcome.exit_code == 0
+    assert outcome.payload["query"] == (
+        "mimeType = 'application/vnd.google-apps.document' and trashed = false"
+    )
+
+
+def test_drive_files_list_raw_query_overrides_mime(monkeypatch):
+    _stub_execute_workspace_argv(monkeypatch, [
+        (["drive", "files", "list"], _outcome_with_next("files", [])),
+    ])
+    outcome = execute_compose(
+        ["drive", "files_list", "--mime", "application/pdf", "--query", "name contains 'thesis'"],
+        access_token="t",
+    )
+    assert outcome.exit_code == 0
+    assert outcome.payload["query"] == "name contains 'thesis'"
+
+
+def test_drive_files_list_paginates_fifty_docs(monkeypatch):
+    """The user's explicit requirement: 50 docs spread across pages must ALL
+    come back in a single composer call, untruncated."""
+    page1 = [_drive_file(i) for i in range(40)]   # full page → carries a token
+    page2 = [_drive_file(i) for i in range(40, 50)]
+    _stub_execute_workspace_argv(monkeypatch, [
+        (["drive", "files", "list"], _outcome_with_next("files", page1, next_token="tok-2")),
+        (["drive", "files", "list"], _outcome_with_next("files", page2)),
+    ])
+    outcome = execute_compose(["drive", "files_list"], access_token="t")
+    assert outcome.exit_code == 0
+    assert outcome.payload["count"] == 50
+    assert outcome.payload.get("truncated") is None
+    names = [f["name"] for f in outcome.payload["files"]]
+    assert names[0] == "Doc 0" and names[-1] == "Doc 49"
+
+
+def test_drive_files_list_marks_truncated_past_cap(monkeypatch):
+    """More files than the cap → truncated marker, list clipped to the cap."""
+    pages = [
+        (["drive", "files", "list"],
+         _outcome_with_next("files", [_drive_file(i) for i in range(p * 100, p * 100 + 100)], next_token="more"))
+        for p in range(5)
+    ]
+    _stub_execute_workspace_argv(monkeypatch, pages)
+    outcome = execute_compose(["drive", "files_list"], access_token="t")
+    assert outcome.exit_code == 0
+    assert outcome.payload["truncated"] is True
+    assert outcome.payload["count"] == 200  # _DRIVE_LIST_MAX_ITEMS
+    assert outcome.payload["truncated_reason"]["item_cap"] == 200
+
+
+def test_drive_files_list_cap_flag_lowers_ceiling(monkeypatch):
+    _stub_execute_workspace_argv(monkeypatch, [
+        (["drive", "files", "list"],
+         _outcome_with_next("files", [_drive_file(i) for i in range(10)], next_token="more")),
+    ])
+    outcome = execute_compose(["drive", "files_list", "--cap", "5"], access_token="t")
+    assert outcome.exit_code == 0
+    assert outcome.payload["count"] == 5
+    assert outcome.payload["truncated"] is True
+
+
+def test_drive_files_list_rejects_bad_cap():
+    outcome = execute_compose(["drive", "files_list", "--cap", "notnum"], access_token="t")
+    assert outcome.exit_code == 2
+    assert "cap" in outcome.stderr.lower()
+
+
+def test_drive_files_list_upstream_failure(monkeypatch):
+    _stub_execute_workspace_argv(monkeypatch, [
+        (["drive", "files", "list"], ExecutionOutcome(
+            source="cli", exit_code=3, stderr="drive boom", duration_ms=1, payload=None, raw_stdout="",
+        )),
+    ])
+    outcome = execute_compose(["drive", "files_list"], access_token="t")
+    assert outcome.exit_code == 2
+    assert "drive boom" in outcome.stderr
+
+
 def test_paginate_list_respects_max_items(monkeypatch):
     """When the cumulative item count exceeds max_items, the helper
     truncates and marks truncated=True without fetching another page."""

@@ -39,6 +39,7 @@ from backend.services.uploads_store import (
     get_staged_upload,
     mark_consumed,
     read_staged_bytes,
+    upload_presence,
 )
 
 # Verb sets + risk classification moved to backend.core.confirmation_flow in
@@ -1713,10 +1714,19 @@ def _handle_llm_turn(
     # store still holds (staged OR already-uploaded-but-readable). Expired
     # uploads drop out. Each line notes whether the file is still uploadable
     # or was already handed to Drive, so the model reads vs uploads correctly.
+    referenced_attachments = _extract_turn_attachments(conversation_history)
     turn_attachments = [
         item
-        for item in _extract_turn_attachments(conversation_history)
+        for item in referenced_attachments
         if get_readable_upload(user_id, item["upload_id"]) is not None
+    ]
+    # Files attached earlier whose bytes the 24 h TTL has since dropped. Only
+    # genuinely-expired ones (not unknown/deleted ids) earn the "not retained"
+    # note, so the model can answer "where's that file?" honestly.
+    expired_attachments = [
+        item
+        for item in referenced_attachments
+        if upload_presence(user_id, item["upload_id"]) == "expired"
     ]
     if turn_attachments:
         attachment_lines = "\n".join(
@@ -1749,6 +1759,24 @@ def _handle_llm_turn(
         emit_event(
             "attachments.announced",
             metadata={"count": len(turn_attachments)},
+        )
+
+    if expired_attachments:
+        capped = expired_attachments[:5]
+        names = ", ".join(item["filename"] for item in capped)
+        if len(expired_attachments) > len(capped):
+            names += f", and {len(expired_attachments) - len(capped)} more"
+        contents.append(
+            types.Content(
+                role="user",
+                parts=[types.Part(text=(
+                    "[EXPIRED ATTACHMENTS] These files were attached earlier but are no longer "
+                    f"available: {names}. Uploaded files are not retained beyond 24 hours. If the "
+                    "user's current message asks about one of these files, tell them it is no longer "
+                    "available because uploads aren't kept past 24 hours, and offer to let them "
+                    "re-upload it. Otherwise ignore this note."
+                ))],
+            )
         )
 
     # HALLUCINATION_MITIGATION_PLAN.md §5 R1: verification-intent gate.

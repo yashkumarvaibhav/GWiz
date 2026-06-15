@@ -168,6 +168,9 @@ CREATE TABLE IF NOT EXISTS uploads (
 
 CREATE INDEX IF NOT EXISTS idx_uploads_user ON uploads(user_id, status, expires_at);
 
+-- Rolling 24 h quota counts every row a user created in the window.
+CREATE INDEX IF NOT EXISTS idx_uploads_user_created ON uploads(user_id, created_at);
+
 CREATE INDEX IF NOT EXISTS idx_web_sessions_user_id ON web_sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_chat_sessions_user_id ON chat_sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_messages_chat_session_id ON messages(chat_session_id);

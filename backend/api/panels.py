@@ -1376,6 +1376,45 @@ def _chat_other_member(members: list[ChatSpaceMember]) -> ChatSpaceMember | None
     ) or next((member for member in members if not member.is_self), None)
 
 
+def _chat_attachment_names(attachments: Any) -> list[str]:
+    """Attachment labels, preferring contentName but never dropping a file that
+    lacks one (snapshot attachments sometimes omit it) — fall back to the type
+    or a generic label so the message still shows it has an attachment."""
+    names: list[str] = []
+    for attachment in attachments or []:
+        if not isinstance(attachment, Mapping):
+            continue
+        label = (
+            _clean_text(str(attachment.get("contentName") or ""))
+            or _clean_text(str(attachment.get("contentType") or ""))
+            or "Attachment"
+        )
+        names.append(label)
+    return names
+
+
+def _chat_link_labels(annotations: Any) -> list[str]:
+    """Surface RICH_LINK annotations (a shared link or a Meet huddle) so
+    annotation-only messages aren't rendered blank. USER_MENTION / SLASH_COMMAND
+    annotations carry no standalone content, so they're ignored here."""
+    labels: list[str] = []
+    for annotation in annotations or []:
+        if not isinstance(annotation, Mapping):
+            continue
+        if _clean_text(str(annotation.get("type") or "")).upper() != "RICH_LINK":
+            continue
+        metadata = annotation.get("richLinkMetadata")
+        if not isinstance(metadata, Mapping):
+            continue
+        if _clean_text(str(metadata.get("richLinkType") or "")).upper() == "MEET_SPACE":
+            label = "Video call"
+        else:
+            label = _clean_text(str(metadata.get("uri") or ""))
+        if label and label not in labels:
+            labels.append(label)
+    return labels
+
+
 def _chat_message_row(
     message: Mapping[str, Any],
     name_by_user: Mapping[str, str],
@@ -1386,13 +1425,24 @@ def _chat_message_row(
     sender_resource = _clean_text(str(sender.get("name") or ""))
     sender_id = sender_resource.split("/")[-1] if sender_resource else ""
 
-    attachment_names: list[str] = []
-    for attachment in message.get("attachment") or []:
-        if not isinstance(attachment, Mapping):
-            continue
-        content_name = _clean_text(str(attachment.get("contentName") or ""))
-        if content_name:
-            attachment_names.append(content_name)
+    attachment_names = _chat_attachment_names(message.get("attachment"))
+    link_labels = _chat_link_labels(message.get("annotations"))
+
+    # A forwarded file/message carries its body inside quotedMessageSnapshot,
+    # not the top-level text, so pull text, attachments and links from there.
+    # Only quoteType FORWARD is treated as a forward; a bare quote is a REPLY.
+    quoted_text: str | None = None
+    is_forwarded = False
+    quoted = message.get("quotedMessageMetadata")
+    if isinstance(quoted, Mapping):
+        is_forwarded = _clean_text(str(quoted.get("quoteType") or "")).upper() == "FORWARD"
+        snapshot = quoted.get("quotedMessageSnapshot")
+        if isinstance(snapshot, Mapping):
+            quoted_text = _clean_multiline(str(snapshot.get("text") or "")) or None
+            attachment_names.extend(_chat_attachment_names(snapshot.get("attachments")))
+            for label in _chat_link_labels(snapshot.get("annotations")):
+                if label not in link_labels:
+                    link_labels.append(label)
 
     return ChatMessageItem(
         id=resource.split("/")[-1] if resource else "",
@@ -1404,6 +1454,9 @@ def _chat_message_row(
         is_self=bool(sender_id) and sender_id == self_person_id,
         create_time=_clean_text(str(message.get("createTime") or "")) or None,
         attachment_names=attachment_names,
+        quoted_text=quoted_text,
+        is_forwarded=is_forwarded,
+        link_labels=link_labels,
     )
 
 

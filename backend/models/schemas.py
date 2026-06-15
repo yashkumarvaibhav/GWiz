@@ -372,7 +372,16 @@ class ChatMessageItem(BaseModel):
     sender_type: str | None = None
     is_self: bool = False
     create_time: str | None = None
-    attachment_names: list[str] = []
+    attachment_names: list[str] = Field(default_factory=list)
+    # Quoted / forwarded messages (e.g. someone forwards a file) carry their
+    # body inside quotedMessageMetadata.quotedMessageSnapshot, not in the
+    # top-level text, so surface it separately. is_forwarded is only true for
+    # quoteType FORWARD (a bare quote defaults to REPLY).
+    quoted_text: str | None = None
+    is_forwarded: bool = False
+    # Labels derived from RICH_LINK annotations (e.g. a shared link or a Meet
+    # huddle) so annotation-only messages aren't rendered blank.
+    link_labels: list[str] = Field(default_factory=list)
 
 
 class ChatSpaceMessagesResponse(BaseModel):

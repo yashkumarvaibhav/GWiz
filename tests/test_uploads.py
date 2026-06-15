@@ -133,6 +133,14 @@ def test_batch_byte_cap_uses_authoritative_sizes() -> None:
     assert exc.value.status_code == 413
 
 
+def test_batch_dedupes_repeated_ids() -> None:
+    user = _user()
+    uid = _insert_row(user.id, size_bytes=10)
+    count, total = uploads_store.authoritative_batch_size(user.id, [uid, uid, uid])
+    assert count == 1  # a repeated id must not inflate the count
+    assert total == 10
+
+
 def test_batch_within_limits_passes() -> None:
     user = _user()
     ids = [_insert_row(user.id, size_bytes=1024) for _ in range(3)]
@@ -179,6 +187,14 @@ def test_head_probe_available_then_gone() -> None:
     with pytest.raises(HTTPException) as exc:
         uploads_api.get_upload_content(record["id"], _request("HEAD"), current_user=user)
     assert exc.value.status_code == 410
+
+
+def test_get_content_non_ascii_filename_is_header_safe() -> None:
+    user = _user()
+    record = uploads_store.stage_upload(user.id, "报告_\U0001F600.txt", "text/plain", b"x")
+    response = uploads_api.get_upload_content(record["id"], _request(), current_user=user)
+    # HTTP headers are Latin-1; the disposition must encode without raising.
+    response.headers["Content-Disposition"].encode("latin-1")
 
 
 def test_get_content_expired_returns_410() -> None:

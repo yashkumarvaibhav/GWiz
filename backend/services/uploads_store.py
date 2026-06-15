@@ -224,9 +224,11 @@ def authoritative_batch_size(user_id: str, upload_ids: list[str]) -> tuple[int, 
     """(#attachments, total authoritative bytes) for one message's attachments.
 
     Trusts the stored sizes, never the client-reported ones, so the per-message
-    ("at once") cap can't be spoofed from the browser.
+    ("at once") cap can't be spoofed from the browser. De-dupes ids so a
+    repeated upload_id can't inflate the count (matching how the agent collects
+    turn attachments).
     """
-    ids = [str(upload_id) for upload_id in upload_ids if upload_id]
+    ids = list(dict.fromkeys(str(upload_id) for upload_id in upload_ids if upload_id))
     if not ids:
         return 0, 0
     placeholders = ",".join("?" for _ in ids)

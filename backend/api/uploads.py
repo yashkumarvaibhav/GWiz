@@ -79,7 +79,10 @@ def list_uploads(current_user: CurrentUser = Depends(get_current_user)) -> list[
 
 def _content_headers(record: dict) -> tuple[str, dict[str, str]]:
     media_type = record["mime_type"].lower() if _MIME_RE.match(record["mime_type"] or "") else "application/octet-stream"
-    safe_name = re.sub(r"[^\w. ()+-]", "_", record["filename"] or "").strip()[:120] or "attachment"
+    # ASCII-only allowlist: HTTP headers are Latin-1, and a Unicode-aware \w
+    # would let non-encodable filenames (CJK, emoji) into Content-Disposition
+    # and crash Starlette's header encoding.
+    safe_name = re.sub(r"[^A-Za-z0-9_. ()+-]", "_", record["filename"] or "").strip()[:120] or "attachment"
     inline = (media_type.startswith("image/") and media_type != "image/svg+xml") or media_type in _INLINE_MIMES
     headers = {
         "Content-Disposition": f'{"inline" if inline else "attachment"}; filename="{safe_name}"',
@@ -111,16 +114,20 @@ def get_upload_content(
         status_code=status.HTTP_410_GONE,
         detail="This file is no longer available. Uploaded files aren't kept after 24 hours.",
     )
-    record = get_readable_upload(current_user.id, upload_id)
-    if record is None:
-        raise gone
-    media_type, headers = _content_headers(record)
+    # HEAD only needs the metadata; GET goes straight to read_staged_bytes
+    # (which validates readability itself) so we don't look the row up twice.
     if request.method == "HEAD":
+        record = get_readable_upload(current_user.id, upload_id)
+        if record is None:
+            raise gone
+        media_type, headers = _content_headers(record)
         return Response(status_code=status.HTTP_200_OK, media_type=media_type, headers=headers)
     result = read_staged_bytes(current_user.id, upload_id)
     if result is None:
         raise gone
-    return Response(content=result[1], media_type=media_type, headers=headers)
+    record, raw = result
+    media_type, headers = _content_headers(record)
+    return Response(content=raw, media_type=media_type, headers=headers)
 
 
 @router.delete("/{upload_id}", status_code=status.HTTP_204_NO_CONTENT)

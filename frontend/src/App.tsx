@@ -89,6 +89,8 @@ import {
   fetchDriveFiles,
   setDriveFileTrashed,
   stageUpload,
+  uploadContentUrl,
+  isUploadAvailable,
   uploadDriveFile,
   createContact,
   createEditorFile,
@@ -149,6 +151,7 @@ import type {
   DriveAbout,
   DriveFileSummary,
   StagedUpload,
+  MessageAttachment,
   GmailAttachment,
   GenericPanelColumn,
   GenericPanelCollection,
@@ -184,7 +187,12 @@ function parseMessageMetadata(value: string | null | undefined): MessageMetadata
   }
 }
 
-function createOptimisticUserMessage(content: string): StoredMessage {
+// Mirror of the server-side per-message attachment caps for instant feedback;
+// the POST /messages handler stays the authoritative check.
+const MAX_BATCH_FILES = 5;
+const MAX_BATCH_BYTES = 100 * 1024 * 1024;
+
+function createOptimisticUserMessage(content: string, attachments: MessageAttachment[] = []): StoredMessage {
   const randomId = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
     ? crypto.randomUUID()
     : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -193,8 +201,54 @@ function createOptimisticUserMessage(content: string): StoredMessage {
     id: `optimistic-user-${randomId}`,
     role: "user",
     content,
+    // Carry attachments so their chips render immediately, not only after the
+    // turn reloads the persisted message. Mirrors the persisted shape.
+    view_context_json: attachments.length ? JSON.stringify({ attachments }) : undefined,
     ts: new Date().toISOString(),
   };
+}
+
+function parseViewContextAttachments(value: string | null | undefined): MessageAttachment[] {
+  if (!value) {
+    return [];
+  }
+  try {
+    const parsed = JSON.parse(value) as { attachments?: unknown };
+    if (!parsed || !Array.isArray(parsed.attachments)) {
+      return [];
+    }
+    return parsed.attachments.flatMap((item) => {
+      if (!item || typeof item !== "object") {
+        return [];
+      }
+      const record = item as Record<string, unknown>;
+      const uploadId = typeof record.upload_id === "string" ? record.upload_id : "";
+      if (!uploadId) {
+        return [];
+      }
+      return [{
+        upload_id: uploadId,
+        filename: typeof record.filename === "string" ? record.filename : "attachment",
+        mime_type: typeof record.mime_type === "string" ? record.mime_type : undefined,
+        size_bytes: typeof record.size_bytes === "number" ? record.size_bytes : null,
+      }];
+    });
+  } catch {
+    return [];
+  }
+}
+
+function formatAttachmentSize(bytes: number | null | undefined): string {
+  if (typeof bytes !== "number" || bytes <= 0) {
+    return "";
+  }
+  if (bytes < 1024) {
+    return `${bytes} B`;
+  }
+  if (bytes < 1024 * 1024) {
+    return `${(bytes / 1024).toFixed(0)} KB`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function messageElementId(messageId: string): string {
@@ -5215,6 +5269,16 @@ export default function App() {
     if (!files.length) {
       return;
     }
+    const currentBytes = composerAttachments.reduce((sum, item) => sum + (item.size_bytes || 0), 0);
+    const incomingBytes = files.reduce((sum, file) => sum + file.size, 0);
+    if (composerAttachments.length + files.length > MAX_BATCH_FILES) {
+      setChatError(`You can attach at most ${MAX_BATCH_FILES} files to a single message.`);
+      return;
+    }
+    if (currentBytes + incomingBytes > MAX_BATCH_BYTES) {
+      setChatError(`Attachments on a single message can total at most ${MAX_BATCH_BYTES / (1024 * 1024)} MB.`);
+      return;
+    }
     setComposerUploadBusy(true);
     try {
       for (const file of files) {
@@ -5236,6 +5300,18 @@ export default function App() {
     } catch {
       // The staged row expires on its own within 24 h.
     }
+  };
+
+  // Open an attachment from the transcript. Probe first so an expired file
+  // shows the friendly "not retained" message instead of a broken tab; on
+  // success navigate to the endpoint so its security headers govern serving.
+  const viewUpload = async (uploadId: string) => {
+    const available = await isUploadAvailable(uploadId);
+    if (!available) {
+      setChatError("This file is no longer available — uploaded files aren't kept after 24 hours.");
+      return;
+    }
+    window.open(uploadContentUrl(uploadId), "_blank", "noopener,noreferrer");
   };
 
   const contextLabel = activeService === "calendar"
@@ -5755,7 +5831,13 @@ export default function App() {
     }
 
     const sessionId = activeSession.session.id;
-    const optimisticUserMessage = createOptimisticUserMessage(trimmedText);
+    const optimisticAttachments: MessageAttachment[] = composerAttachments.map((item) => ({
+      upload_id: item.id,
+      filename: item.filename,
+      mime_type: item.mime_type,
+      size_bytes: item.size_bytes,
+    }));
+    const optimisticUserMessage = createOptimisticUserMessage(trimmedText, optimisticAttachments);
     followTranscriptProgress();
     setActiveSession((currentSession) => {
       if (!currentSession || currentSession.session.id !== sessionId) {
@@ -6751,6 +6833,10 @@ export default function App() {
                             {activeSession.messages.map((message, messageIndex) => {
                               const toolCalls = toolCallsForMessage(message);
                               const metadata = parseMessageMetadata(message.metadata_json);
+                              const messageAttachments =
+                                message.role === "user"
+                                  ? parseViewContextAttachments(message.view_context_json)
+                                  : [];
                               const promptOptions = metadata?.prompt_options?.options ?? [];
                               const isLastAssistant =
                                 message.role === "assistant" &&
@@ -6815,6 +6901,26 @@ export default function App() {
                                   ) : (
                                     <p className="message-body">{message.content}</p>
                                   )}
+                                  {messageAttachments.length ? (
+                                    <div className="message-attachments">
+                                      {messageAttachments.map((attachment) => {
+                                        const sizeLabel = formatAttachmentSize(attachment.size_bytes);
+                                        return (
+                                          <button
+                                            className="message-attachment"
+                                            key={attachment.upload_id}
+                                            onClick={() => void viewUpload(attachment.upload_id)}
+                                            title={`View ${attachment.filename}`}
+                                            type="button"
+                                          >
+                                            <Paperclip aria-hidden="true" size={12} />
+                                            <span className="message-attachment-name">{attachment.filename}</span>
+                                            {sizeLabel ? <span className="message-attachment-size">{sizeLabel}</span> : null}
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  ) : null}
                                   {message.role === "assistant" ? (
                                     <StructuredBlocksRenderer
                                       blocks={metadata?.structured_blocks}

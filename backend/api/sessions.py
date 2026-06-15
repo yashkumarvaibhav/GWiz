@@ -13,6 +13,7 @@ from backend.config.config import get_settings as _get_settings_for_planner
 from backend.persistence.db import append_message, create_chat_session, create_confirmation, create_tool_call, delete_chat_session, get_chat_session, get_pending_confirmation, list_chat_sessions, list_messages, list_tool_calls, update_chat_session_title
 from backend.dependencies import CurrentUser, get_current_user
 from backend.models.schemas import ChatSessionSummary, ConfirmationRecord, CreateSessionRequest, PostMessageRequest, PostMessageResponse, SessionDetailResponse, StoredMessage, ToolCallRecord, UpdateSessionRequest
+from backend.services.uploads_store import MAX_BATCH_BYTES, MAX_BATCH_FILES, authoritative_batch_size
 
 
 router = APIRouter(prefix="/sessions", tags=["sessions"])
@@ -170,6 +171,28 @@ def post_message(
         return _post_message_locked(session_id, payload, current_user)
 
 
+def _enforce_batch_attachment_quota(user_id: str, payload: PostMessageRequest) -> None:
+    """Cap the files attached to a single message ("at once").
+
+    Sizes come from the store, never the client, so the cap can't be spoofed.
+    """
+    attachments = payload.view_context.attachments if payload.view_context else None
+    if not attachments:
+        return
+    upload_ids = [item.upload_id for item in attachments if item.upload_id]
+    count, total = authoritative_batch_size(user_id, upload_ids)
+    if count > MAX_BATCH_FILES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"You can attach at most {MAX_BATCH_FILES} files to a single message.",
+        )
+    if total > MAX_BATCH_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"Attachments on a single message can total at most {MAX_BATCH_BYTES // (1024 * 1024)} MB.",
+        )
+
+
 def _post_message_locked(
     session_id: str,
     payload: PostMessageRequest,
@@ -178,6 +201,8 @@ def _post_message_locked(
     row = get_chat_session(current_user.id, session_id)
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+
+    _enforce_batch_attachment_quota(current_user.id, payload)
 
     # Phase 7 M2.4 (PHASE-07.24): outer per-session RLock wraps the whole
     # turn critical section so concurrent POSTs to the same session

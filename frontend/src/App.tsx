@@ -5302,16 +5302,34 @@ export default function App() {
     }
   };
 
-  // Open an attachment from the transcript. Probe first so an expired file
-  // shows the friendly "not retained" message instead of a broken tab; on
-  // success navigate to the endpoint so its security headers govern serving.
+  // Open an attachment from the transcript. The tab must be opened
+  // synchronously inside the click gesture — opening it after the await would
+  // be caught by popup blockers. We then probe availability and either point
+  // the tab at the content endpoint (so its security headers govern serving)
+  // or close it and show the friendly "not retained" message for an expired
+  // file. No "noopener" in the features string (that yields a null handle);
+  // we sever opener by hand, and the endpoint is same-origin + CSP sandbox.
   const viewUpload = async (uploadId: string) => {
+    const popup = window.open("about:blank", "_blank");
+    if (popup) {
+      try {
+        popup.opener = null;
+      } catch {
+        // Some browsers disallow reassigning opener; harmless to ignore.
+      }
+    }
     const available = await isUploadAvailable(uploadId);
     if (!available) {
+      popup?.close();
       setChatError("This file is no longer available — uploaded files aren't kept after 24 hours.");
       return;
     }
-    window.open(uploadContentUrl(uploadId), "_blank", "noopener,noreferrer");
+    const url = uploadContentUrl(uploadId);
+    if (popup) {
+      popup.location.href = url;
+    } else {
+      window.open(url, "_blank", "noopener,noreferrer");
+    }
   };
 
   const contextLabel = activeService === "calendar"

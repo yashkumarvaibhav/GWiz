@@ -9,6 +9,7 @@ before staging.
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
@@ -41,7 +42,7 @@ def _insert_row(user_id: str, *, size_bytes: int, status: str = "staged", create
     now = datetime.now(UTC)
     created = now + (created_delta or timedelta(0))
     expires = now + (expires_delta if expires_delta is not None else timedelta(hours=24))
-    upload_id = f"up-{user_id}-{abs(hash((size_bytes, status, str(created), str(expires)))) % 10_000_000}"
+    upload_id = f"up-{user_id}-{uuid4().hex}"
     with connect() as connection:
         connection.execute(
             "INSERT INTO uploads (id, user_id, filename, mime_type, size_bytes, sha256,"

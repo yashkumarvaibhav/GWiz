@@ -10,8 +10,9 @@ Storage rules (user-set):
 - Direct panel uploads stream straight through to Google and never touch
   this store.
 
-Quotas (enforced here + at the message-send boundary):
-- Per file: ``MAX_UPLOAD_BYTES``.
+Quotas:
+- Per file: ``MAX_UPLOAD_BYTES`` — enforced by ``POST /uploads`` before it
+  calls ``stage_upload`` (so the request body read is bounded too).
 - Per single compose action ("at once"): ``MAX_BATCH_FILES`` /
   ``MAX_BATCH_BYTES`` — enforced when the message is sent, against that
   message's attachment ids and their authoritative stored sizes.
@@ -104,12 +105,17 @@ def stage_upload(user_id: str, filename: str, mime_type: str, data: bytes) -> di
     expires_at = (now + STAGED_TTL).isoformat()
     window_start = (now - DAILY_WINDOW).isoformat()
 
+    # Write the bytes to disk BEFORE opening the write transaction so a large
+    # filesystem write never blocks other DB writers — the BEGIN IMMEDIATE lock
+    # below then wraps only the quick quota check + insert. Any later failure
+    # (quota or otherwise) unlinks the file we wrote.
+    stored_path.write_bytes(data)
+
     # The daily check and the insert must be one atomic step or two concurrent
     # uploads could both pass the check and overshoot the cap. BEGIN IMMEDIATE
     # takes the write lock up front, serialising the read-modify-write.
     connection = connect()
     connection.isolation_level = None
-    file_written = False
     try:
         connection.execute("BEGIN IMMEDIATE")
         usage = connection.execute(
@@ -131,8 +137,6 @@ def stage_upload(user_id: str, filename: str, mime_type: str, data: bytes) -> di
                 f"Daily upload size limit reached ({MAX_DAILY_BYTES // (1024 * 1024)} MB per "
                 "24 hours). Try again later."
             )
-        stored_path.write_bytes(data)
-        file_written = True
         connection.execute(
             "INSERT INTO uploads (id, user_id, filename, mime_type, size_bytes, sha256,"
             " stored_path, status, created_at, expires_at)"
@@ -156,8 +160,7 @@ def stage_upload(user_id: str, filename: str, mime_type: str, data: bytes) -> di
             connection.execute("ROLLBACK")
         except Exception:
             pass
-        if file_written:
-            stored_path.unlink(missing_ok=True)
+        stored_path.unlink(missing_ok=True)
         raise
     finally:
         connection.close()

@@ -12,6 +12,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi import HTTPException
+from starlette.requests import Request
 
 from backend.api import uploads as uploads_api
 from backend.api.sessions import _enforce_batch_attachment_quota
@@ -19,6 +20,10 @@ from backend.dependencies import CurrentUser
 from backend.models.schemas import PostMessageRequest, ViewContext, ViewContextAttachment
 from backend.persistence.db import connect, utc_now
 from backend.services import uploads_store
+
+
+def _request(method: str = "GET") -> Request:
+    return Request({"type": "http", "method": method, "headers": [], "query_string": b"", "path": "/"})
 
 
 def _user(user_id: str = "u-1") -> CurrentUser:
@@ -146,7 +151,7 @@ def test_batch_within_limits_passes() -> None:
 def test_get_content_serves_bytes_and_safe_headers() -> None:
     user = _user()
     record = uploads_store.stage_upload(user.id, "note.txt", "text/plain", b"hello world")
-    response = uploads_api.get_upload_content(record["id"], current_user=user)
+    response = uploads_api.get_upload_content(record["id"], _request(), current_user=user)
     assert response.status_code == 200
     assert response.body == b"hello world"
     # text/plain is not a passive type -> download, sandboxed, never cached.
@@ -159,9 +164,20 @@ def test_get_content_serves_bytes_and_safe_headers() -> None:
 def test_get_content_image_is_inline_no_sandbox() -> None:
     user = _user()
     record = uploads_store.stage_upload(user.id, "p.png", "image/png", b"\x89PNG")
-    response = uploads_api.get_upload_content(record["id"], current_user=user)
+    response = uploads_api.get_upload_content(record["id"], _request(), current_user=user)
     assert response.headers["Content-Disposition"].startswith("inline")
-    assert "Content-Security-Policy" not in response.headers or response.media_type != "application/pdf"
+
+
+def test_head_probe_available_then_gone() -> None:
+    user = _user()
+    record = uploads_store.stage_upload(user.id, "h.txt", "text/plain", b"data")
+    head = uploads_api.get_upload_content(record["id"], _request("HEAD"), current_user=user)
+    assert head.status_code == 200
+    assert head.body == b""  # HEAD carries headers only, never the bytes
+    uploads_store.delete_upload(user.id, record["id"])
+    with pytest.raises(HTTPException) as exc:
+        uploads_api.get_upload_content(record["id"], _request("HEAD"), current_user=user)
+    assert exc.value.status_code == 410
 
 
 def test_get_content_expired_returns_410() -> None:
@@ -173,7 +189,7 @@ def test_get_content_expired_returns_410() -> None:
             ((datetime.now(UTC) - timedelta(minutes=1)).isoformat(), record["id"]),
         )
     with pytest.raises(HTTPException) as exc:
-        uploads_api.get_upload_content(record["id"], current_user=user)
+        uploads_api.get_upload_content(record["id"], _request(), current_user=user)
     assert exc.value.status_code == 410
 
 
@@ -182,7 +198,7 @@ def test_get_content_other_users_id_returns_410() -> None:
     record = uploads_store.stage_upload(owner.id, "secret.txt", "text/plain", b"data")
     intruder = _user("intruder")
     with pytest.raises(HTTPException) as exc:
-        uploads_api.get_upload_content(record["id"], current_user=intruder)
+        uploads_api.get_upload_content(record["id"], _request(), current_user=intruder)
     assert exc.value.status_code == 410  # no info leak: same as expired/unknown
 
 

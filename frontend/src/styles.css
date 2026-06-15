@@ -2323,6 +2323,47 @@ h3 {
   color: var(--text-strong);
 }
 
+/* Clickable chips for files attached to a user message. */
+.message-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 6px;
+  max-width: 78%;
+}
+
+.message-attachment {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-sidebar);
+  color: var(--text-body);
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.message-attachment:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.message-attachment-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.message-attachment-size {
+  color: var(--text-faint);
+  flex-shrink: 0;
+}
+
 /* Copy-on-hover action under assistant messages. */
 .message-actions {
   display: flex;

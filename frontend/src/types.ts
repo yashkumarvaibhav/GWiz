@@ -288,6 +288,15 @@ export type StagedUpload = {
   expires_at: string;
 };
 
+// Attachment metadata parsed back out of a user message's view_context_json so
+// the transcript can show (and link to) the files that were attached.
+export type MessageAttachment = {
+  upload_id: string;
+  filename: string;
+  mime_type?: string;
+  size_bytes?: number | null;
+};
+
 export type ViewContext = {
   active_service: string;
   selection: Array<Record<string, unknown>>;

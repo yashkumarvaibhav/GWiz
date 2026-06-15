@@ -402,6 +402,27 @@ export async function deleteStagedUpload(uploadId: string): Promise<void> {
   }
 }
 
+export function uploadContentUrl(uploadId: string): string {
+  return `/uploads/${encodeURIComponent(uploadId)}/content`;
+}
+
+// Probe whether a staged file's bytes are still available. HEAD avoids pulling
+// the payload; a non-ok response (typically 410 once the 24 h TTL purges it)
+// tells the caller to show the "not retained" message instead of navigating to
+// a broken tab. Navigation itself then hits the same URL so the server's
+// security headers (disposition, nosniff, CSP) govern how bytes are served.
+export async function isUploadAvailable(uploadId: string): Promise<boolean> {
+  try {
+    const response = await fetch(uploadContentUrl(uploadId), {
+      credentials: "include",
+      method: "HEAD",
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
 export async function fetchGenericPanelConfig(service: string): Promise<GenericPanelConfig> {
   return requestJson<GenericPanelConfig>(`/panels/generic/${encodeURIComponent(service)}/config`);
 }

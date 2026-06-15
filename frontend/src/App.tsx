@@ -10154,12 +10154,29 @@ export default function App() {
                                                 {created ? <span className="gc-msg-time">{formatCalendarClockTime(created)}</span> : null}
                                               </div>
                                             ) : null}
+                                            {message.is_forwarded ? (
+                                              <span className="gc-msg-forwarded">
+                                                <Forward aria-hidden="true" size={12} /> Forwarded
+                                              </span>
+                                            ) : null}
                                             {message.text ? <p className="gc-msg-text">{message.text}</p> : null}
+                                            {message.quoted_text ? (
+                                              <p className="gc-msg-quote">{message.quoted_text}</p>
+                                            ) : null}
                                             {message.attachment_names.length ? (
                                               <div className="gc-msg-attachments">
-                                                {message.attachment_names.map((attachmentName) => (
-                                                  <span className="gc-msg-attachment" key={attachmentName}>
+                                                {message.attachment_names.map((attachmentName, attachmentIndex) => (
+                                                  <span className="gc-msg-attachment" key={`${attachmentName}-${attachmentIndex}`}>
                                                     <Paperclip aria-hidden="true" size={12} /> {attachmentName}
+                                                  </span>
+                                                ))}
+                                              </div>
+                                            ) : null}
+                                            {message.link_labels.length ? (
+                                              <div className="gc-msg-attachments">
+                                                {message.link_labels.map((linkLabel, linkIndex) => (
+                                                  <span className="gc-msg-attachment" key={`link-${linkLabel}-${linkIndex}`}>
+                                                    <Link2 aria-hidden="true" size={12} /> {linkLabel}
                                                   </span>
                                                 ))}
                                               </div>

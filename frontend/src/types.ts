@@ -72,6 +72,9 @@ export type ChatMessageItem = {
   is_self: boolean;
   create_time?: string | null;
   attachment_names: string[];
+  quoted_text?: string | null;
+  is_forwarded: boolean;
+  link_labels: string[];
 };
 
 export type ChatSpaceMessagesResponse = {

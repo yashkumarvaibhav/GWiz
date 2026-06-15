@@ -10210,6 +10210,29 @@ button.gm-star:focus-visible {
   background: var(--bg-sidebar);
 }
 
+.gc-link {
+  color: var(--accent);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.gc-link:hover {
+  text-decoration: underline;
+}
+
+.gc-msg-attachment-link {
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.gc-msg-attachment-link:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 .gc-composer {
   display: flex;
   align-items: center;

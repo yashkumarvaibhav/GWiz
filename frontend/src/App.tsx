@@ -1,4 +1,4 @@
-import { ChangeEvent, CSSProperties, FormEvent, KeyboardEvent, UIEvent, useEffect, useRef, useState } from "react";
+import { ChangeEvent, CSSProperties, FormEvent, KeyboardEvent, ReactNode, UIEvent, useEffect, useRef, useState } from "react";
 import DOMPurify from "dompurify";
 import {
   AlignLeft,
@@ -1830,6 +1830,58 @@ function formatChatDayLabel(value: Date): string {
     return "Yesterday";
   }
   return value.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
+}
+
+// Chat message bodies arrive as plain text, so links need to be made clickable
+// without a full Markdown renderer (which would reinterpret the text). Only
+// http(s) URLs are linked, so no javascript:/data: scheme can reach an href.
+const CHAT_URL_PATTERN = /https?:\/\/[^\s]+/g;
+const CHAT_URL_EXACT = /^https?:\/\/\S+$/;
+
+function isHttpUrl(value: string): boolean {
+  return CHAT_URL_EXACT.test(value);
+}
+
+// A matched URL can swallow trailing sentence punctuation or an unbalanced
+// closing paren; split those off so they render as text, not part of the link.
+function splitUrlTrailing(url: string): [string, string] {
+  let end = url.length;
+  while (end > 0 && ".,;:!?".includes(url[end - 1])) {
+    end -= 1;
+  }
+  while (end > 0 && url[end - 1] === ")") {
+    const slice = url.slice(0, end);
+    const opens = (slice.match(/\(/g) || []).length;
+    const closes = (slice.match(/\)/g) || []).length;
+    if (closes <= opens) break;
+    end -= 1;
+  }
+  return [url.slice(0, end), url.slice(end)];
+}
+
+function renderTextWithLinks(text: string): ReactNode {
+  const nodes: ReactNode[] = [];
+  const pattern = new RegExp(CHAT_URL_PATTERN);
+  let lastIndex = 0;
+  let linkKey = 0;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      nodes.push(text.slice(lastIndex, match.index));
+    }
+    const [url, trailing] = splitUrlTrailing(match[0]);
+    nodes.push(
+      <a className="gc-link" href={url} key={`lnk-${linkKey++}`} rel="noreferrer noopener" target="_blank">
+        {url}
+      </a>,
+    );
+    if (trailing) nodes.push(trailing);
+    lastIndex = match.index + match[0].length;
+  }
+  if (lastIndex < text.length) {
+    nodes.push(text.slice(lastIndex));
+  }
+  return nodes;
 }
 
 function TasksAddTaskComposer({
@@ -10159,9 +10211,11 @@ export default function App() {
                                                 <Forward aria-hidden="true" size={12} /> Forwarded
                                               </span>
                                             ) : null}
-                                            {message.text ? <p className="gc-msg-text">{message.text}</p> : null}
+                                            {message.text ? (
+                                              <p className="gc-msg-text">{renderTextWithLinks(message.text)}</p>
+                                            ) : null}
                                             {message.quoted_text ? (
-                                              <p className="gc-msg-quote">{message.quoted_text}</p>
+                                              <p className="gc-msg-quote">{renderTextWithLinks(message.quoted_text)}</p>
                                             ) : null}
                                             {message.attachment_names.length ? (
                                               <div className="gc-msg-attachments">
@@ -10174,11 +10228,23 @@ export default function App() {
                                             ) : null}
                                             {message.link_labels.length ? (
                                               <div className="gc-msg-attachments">
-                                                {message.link_labels.map((linkLabel, linkIndex) => (
-                                                  <span className="gc-msg-attachment" key={`link-${linkLabel}-${linkIndex}`}>
-                                                    <Link2 aria-hidden="true" size={12} /> {linkLabel}
-                                                  </span>
-                                                ))}
+                                                {message.link_labels.map((linkLabel, linkIndex) =>
+                                                  isHttpUrl(linkLabel) ? (
+                                                    <a
+                                                      className="gc-msg-attachment gc-msg-attachment-link"
+                                                      href={linkLabel}
+                                                      key={`link-${linkLabel}-${linkIndex}`}
+                                                      rel="noreferrer noopener"
+                                                      target="_blank"
+                                                    >
+                                                      <Link2 aria-hidden="true" size={12} /> {linkLabel}
+                                                    </a>
+                                                  ) : (
+                                                    <span className="gc-msg-attachment" key={`link-${linkLabel}-${linkIndex}`}>
+                                                      <Link2 aria-hidden="true" size={12} /> {linkLabel}
+                                                    </span>
+                                                  ),
+                                                )}
                                               </div>
                                             ) : null}
                                           </div>

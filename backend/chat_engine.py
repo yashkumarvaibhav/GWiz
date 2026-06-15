@@ -1711,30 +1711,30 @@ def _handle_llm_turn(
         )
 
     # Agent-mediated attachments: files from this conversation whose bytes the
-    # store still holds (staged OR already-uploaded-but-readable). Expired
-    # uploads drop out. Each line notes whether the file is still uploadable
-    # or was already handed to Drive, so the model reads vs uploads correctly.
-    referenced_attachments = _extract_turn_attachments(conversation_history)
-    turn_attachments = [
-        item
-        for item in referenced_attachments
-        if get_readable_upload(user_id, item["upload_id"]) is not None
-    ]
-    # Files attached earlier whose bytes the 24 h TTL has since dropped. Only
-    # genuinely-expired ones (not unknown/deleted ids) earn the "not retained"
-    # note, so the model can answer "where's that file?" honestly.
-    expired_attachments = [
-        item
-        for item in referenced_attachments
-        if upload_presence(user_id, item["upload_id"]) == "expired"
-    ]
+    # store still holds (staged OR already-uploaded-but-readable). One lookup
+    # per attachment classifies it — readable vs genuinely expired — and the
+    # readable row's own status tells us whether it was already handed to Drive,
+    # so we never query the store a second time while formatting.
+    turn_attachments: list[dict[str, Any]] = []
+    expired_attachments: list[dict[str, Any]] = []
+    for item in _extract_turn_attachments(conversation_history):
+        readable = get_readable_upload(user_id, item["upload_id"])
+        if readable is not None:
+            # 'consumed' means it was already uploaded to Drive (only its bytes
+            # linger so it stays readable) — flag it so the model won't re-upload.
+            turn_attachments.append({**item, "already_uploaded": readable["status"] != "staged"})
+        elif upload_presence(user_id, item["upload_id"]) == "expired":
+            # Only genuinely-expired ids (not unknown/deleted) earn the
+            # "not retained" note, so the model can answer "where's that file?".
+            expired_attachments.append(item)
+
     if turn_attachments:
         attachment_lines = "\n".join(
             f"- {item['filename']} ({item['mime_type']}, {item.get('size_bytes') or '?'} bytes) "
             f"upload_id={item['upload_id']}"
             + (
                 "  [already uploaded to Drive — readable, do NOT re-upload]"
-                if get_staged_upload(user_id, item["upload_id"]) is None
+                if item["already_uploaded"]
                 else ""
             )
             for item in turn_attachments

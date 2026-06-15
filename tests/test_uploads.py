@@ -170,11 +170,22 @@ def test_get_content_serves_bytes_and_safe_headers() -> None:
     assert response.headers["Cache-Control"] == "private, no-store"
 
 
-def test_get_content_image_is_inline_no_sandbox() -> None:
+def test_get_content_image_is_inline_and_sandboxed() -> None:
     user = _user()
     record = uploads_store.stage_upload(user.id, "p.png", "image/png", b"\x89PNG")
     response = uploads_api.get_upload_content(record["id"], _request(), current_user=user)
     assert response.headers["Content-Disposition"].startswith("inline")
+    # Passive images render inline but are still sandboxed defensively.
+    assert response.headers["Content-Security-Policy"] == "sandbox"
+
+
+def test_get_content_pdf_is_inline_without_sandbox() -> None:
+    user = _user()
+    record = uploads_store.stage_upload(user.id, "doc.pdf", "application/pdf", b"%PDF-1.4")
+    response = uploads_api.get_upload_content(record["id"], _request(), current_user=user)
+    assert response.headers["Content-Disposition"].startswith("inline")
+    # PDF is the one sandbox exemption (the directive breaks built-in viewers).
+    assert "Content-Security-Policy" not in response.headers
 
 
 def test_head_probe_available_then_gone() -> None:

@@ -333,3 +333,107 @@ def test_chat_spaces_list_labels_direct_messages(monkeypatch) -> None:
     assert by_id["team"]["display_name"] == "Team room"
     assert by_id["dm1"]["display_name"] == "Asha Rao"
     assert by_id["dm1"]["dm_partner"] == "Asha Rao"
+
+
+# --- Chat message content extraction ----------------------------------------
+# Google Chat returns forwarded files and annotation-only messages with no
+# top-level text, so the row must surface the quoted snapshot / annotations
+# instead of rendering blank.
+
+
+def test_chat_message_forwarded_file_surfaces_snapshot_content() -> None:
+    message = {
+        "name": "spaces/s1/messages/m1",
+        "sender": {"name": "users/222", "type": "HUMAN"},
+        "createTime": "2026-06-15T05:32:16Z",
+        "quotedMessageMetadata": {
+            "quoteType": "FORWARD",
+            "quotedMessageSnapshot": {
+                "text": "https://docs.google.com/spreadsheets/d/abc/edit",
+                "attachments": [
+                    {"contentName": "track", "contentType": "application/vnd.google-apps.spreadsheet"}
+                ],
+            },
+        },
+    }
+
+    row = panels._chat_message_row(message, {}, "")
+
+    assert row.text is None
+    assert row.is_forwarded is True
+    assert row.quoted_text == "https://docs.google.com/spreadsheets/d/abc/edit"
+    assert row.attachment_names == ["track"]
+
+
+def test_chat_message_quote_without_type_is_reply_not_forward() -> None:
+    # A bare quote (no quoteType) is a REPLY; the reply keeps its own text.
+    message = {
+        "name": "spaces/s1/messages/m2",
+        "sender": {"name": "users/222", "type": "HUMAN"},
+        "text": "see above",
+        "quotedMessageMetadata": {
+            "quotedMessageSnapshot": {"text": "original message"},
+        },
+    }
+
+    row = panels._chat_message_row(message, {}, "")
+
+    assert row.text == "see above"
+    assert row.is_forwarded is False
+    assert row.quoted_text == "original message"
+
+
+def test_chat_message_forwarded_annotation_only_surfaces_link() -> None:
+    message = {
+        "name": "spaces/s1/messages/m3",
+        "sender": {"name": "users/222", "type": "HUMAN"},
+        "quotedMessageMetadata": {
+            "quoteType": "FORWARD",
+            "quotedMessageSnapshot": {
+                "annotations": [
+                    {
+                        "type": "RICH_LINK",
+                        "richLinkMetadata": {"uri": "https://example.com/doc", "richLinkType": "DRIVE_FILE"},
+                    }
+                ],
+            },
+        },
+    }
+
+    row = panels._chat_message_row(message, {}, "")
+
+    assert row.text is None
+    assert row.is_forwarded is True
+    assert row.link_labels == ["https://example.com/doc"]
+
+
+def test_chat_message_dedupes_links_and_ignores_mentions() -> None:
+    message = {
+        "name": "spaces/s1/messages/m4",
+        "sender": {"name": "users/222", "type": "HUMAN"},
+        "annotations": [
+            {"type": "USER_MENTION", "userMention": {"user": {"name": "users/333"}}},
+            {"type": "RICH_LINK", "richLinkMetadata": {"uri": "https://a.test", "richLinkType": "DRIVE_FILE"}},
+            {"type": "RICH_LINK", "richLinkMetadata": {"uri": "https://a.test", "richLinkType": "DRIVE_FILE"}},
+            {"type": "RICH_LINK", "richLinkMetadata": {"richLinkType": "MEET_SPACE", "meetSpaceLinkData": {}}},
+        ],
+    }
+
+    row = panels._chat_message_row(message, {}, "")
+
+    assert row.link_labels == ["https://a.test", "Video call"]
+
+
+def test_chat_message_unnamed_attachment_falls_back() -> None:
+    message = {
+        "name": "spaces/s1/messages/m5",
+        "sender": {"name": "users/222", "type": "HUMAN"},
+        "attachment": [
+            {"contentType": "image/png"},
+            {},
+        ],
+    }
+
+    row = panels._chat_message_row(message, {}, "")
+
+    assert row.attachment_names == ["image/png", "Attachment"]

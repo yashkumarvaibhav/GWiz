@@ -3066,7 +3066,7 @@ def _compose_email_bodies(body: str, signature_html: str, signature_text: str, d
 
 
 def _strip_html_email(value: str) -> str:
-    without_scripts = re.sub(r"(?is)<(script|style).*?>.*?</\\1>", " ", value)
+    without_scripts = re.sub(r"(?is)<(script|style).*?>.*?</\1>", " ", value)
     with_breaks = re.sub(r"(?i)<br\s*/?>", "\n", without_scripts)
     with_paragraphs = re.sub(r"(?i)</p\s*>", "\n\n", with_breaks)
     without_tags = re.sub(r"(?s)<.*?>", " ", with_paragraphs)

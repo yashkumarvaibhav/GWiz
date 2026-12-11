@@ -157,7 +157,7 @@ def _decode_base64url(data: str) -> str:
 
 
 def _strip_html(value: str) -> str:
-    without_scripts = re.sub(r"(?is)<(script|style).*?>.*?</\\1>", " ", value)
+    without_scripts = re.sub(r"(?is)<(script|style).*?>.*?</\1>", " ", value)
     with_breaks = re.sub(r"(?i)<br\\s*/?>", "\n", without_scripts)
     with_paragraphs = re.sub(r"(?i)</p\\s*>", "\n\n", with_breaks)
     without_tags = re.sub(r"(?s)<.*?>", " ", with_paragraphs)

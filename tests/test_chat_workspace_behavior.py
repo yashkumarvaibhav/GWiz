@@ -1,6 +1,7 @@
 import json
 import subprocess
 from email import policy
+from email.message import EmailMessage
 from email.parser import BytesParser
 from unittest.mock import Mock, call
 
@@ -340,3 +341,14 @@ def test_attachment_tool_truncates_large_text_and_hides_another_users_file(offli
     assert result.exit_code == 0
     assert result.result_json["truncated"] and result.result_json["size_bytes"] == 20000
     assert result.result_json["text"] == "x" * 18000 + "\n...[truncated]"
+
+
+def test_html_only_email_excerpt_omits_script_and_style_blocks():
+    message = EmailMessage()
+    message.make_alternative()
+    message.add_alternative(
+        "<p>Budget approved.</p><script>hidden()</script><style>.hidden{color:red}</style>",
+        subtype="html",
+    )
+
+    assert chat._decode_email_body(message) == "Budget approved."

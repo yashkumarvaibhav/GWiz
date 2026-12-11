@@ -132,7 +132,10 @@ def test_gmail_thread_loads_inline_images_lazily_and_keeps_plain_text_available(
                         {
                             "mimeType": "text/html",
                             "body": {
-                                "data": encode_part('<p>Meet &amp; greet</p><img src="cid:logo"><img src="cid:badge">')
+                                "data": encode_part(
+                                    "<p>Meet &amp; greet</p><SCRIPT>hidden()</SCRIPT><style>.hidden{color:red}</style>"
+                                    '<img src="cid:logo"><img src="cid:badge">'
+                                )
                             },
                         },
                         svg_part,

@@ -3,7 +3,7 @@ from __future__ import annotations
 from pydantic import BaseModel, Field
 from fastapi import Depends, HTTPException, Request, status
 
-from backend.config.config import get_settings
+from backend.config.config import get_settings, normalize_google_scopes
 from backend.persistence.db import get_session_user
 from backend.session import unsign_session_id
 
@@ -32,14 +32,13 @@ def get_current_user(request: Request) -> CurrentUser:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session expired")
 
     scopes_csv = row["scopes_csv"] or ""
-    scopes = [scope for scope in scopes_csv.split(",") if scope]
     return CurrentUser(
         session_id=str(row["session_id"]),
         id=str(row["user_id"]),
         email=str(row["email"]),
         name=row["name"],
         picture_url=row["picture_url"],
-        scopes=scopes,
+        scopes=sorted(normalize_google_scopes(scopes_csv.split(","))),
     )
 
 

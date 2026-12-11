@@ -21,9 +21,15 @@ except Exception:  # noqa: S110  Early dotenv loading is optional. Pydantic can 
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
 SIGN_IN_SCOPES = ("openid", "email", "profile")
-SIGN_IN_SCOPE_ALIASES = {
+GOOGLE_SCOPE_ALIASES = {
     "https://www.googleapis.com/auth/userinfo.email": "email",
     "https://www.googleapis.com/auth/userinfo.profile": "profile",
+    "https://www.googleapis.com/auth/classroom.student-submissions.me.readonly":
+        "https://www.googleapis.com/auth/classroom.coursework.me.readonly",
+    "https://www.googleapis.com/auth/classroom.student-submissions.students.readonly":
+        "https://www.googleapis.com/auth/classroom.coursework.students.readonly",
+    "https://www.google.com/m8/feeds": "https://www.googleapis.com/auth/contacts",
+    "https://www.google.com/m8/feeds/": "https://www.googleapis.com/auth/contacts",
 }
 WORKSPACE_CLI_SCOPE_BUNDLE = (
     *SIGN_IN_SCOPES,
@@ -53,7 +59,7 @@ DEFAULT_SESSION_SECRET = "change-this-session-secret"  # noqa: S105  Default pla
 
 
 def normalize_google_scopes(scopes: Iterable[str]) -> set[str]:
-    return {SIGN_IN_SCOPE_ALIASES.get(scope, scope) for scope in scopes if scope}
+    return {GOOGLE_SCOPE_ALIASES.get(scope, scope) for scope in scopes if scope}
 
 
 class Settings(BaseSettings):

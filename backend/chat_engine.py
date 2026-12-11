@@ -604,14 +604,14 @@ def _refresh_access_token(user_id: str, row: Mapping[str, Any]) -> str:
         raise ValueError("Google did not return a refreshed access token.")
 
     scopes = refreshed.get("scope")
-    scope_list = str(scopes).split() if scopes else None
-    if scope_list and not normalize_google_scopes(scope_list) <= set(get_settings().base_scopes):
+    granted_scopes = normalize_google_scopes(str(scopes).split()) if scopes else None
+    if granted_scopes and not granted_scopes <= set(get_settings().base_scopes):
         raise WorkspaceReconnectRequired()
     update_user_access_token(
         user_id=user_id,
         access_token=str(access_token),
         expires_in=refreshed.get("expires_in"),
-        scopes=scope_list,
+        scopes=sorted(granted_scopes) if granted_scopes is not None else None,
     )
     return str(access_token)
 

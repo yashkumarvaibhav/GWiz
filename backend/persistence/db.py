@@ -423,6 +423,7 @@ def upsert_user_with_tokens(
     expires_in: int | None,
     scopes: list[str],
 ) -> str:
+    canonical_scopes = normalize_google_scopes(scopes)
     now = utc_now()
     expires_at = (
         datetime.now(UTC) + timedelta(seconds=expires_in or 3600)
@@ -474,7 +475,7 @@ def upsert_user_with_tokens(
         if refresh_token:
             refresh_token_blob = encrypt_token(refresh_token)
         elif existing_tokens:
-            if not normalize_google_scopes(existing_tokens["scopes_csv"].split(",")) <= normalize_google_scopes(scopes):
+            if not normalize_google_scopes(existing_tokens["scopes_csv"].split(",")) <= canonical_scopes:
                 raise ValueError("Google must issue a fresh refresh token for the narrowed permissions.")
             refresh_token_blob = existing_tokens["refresh_token_enc"]
         else:
@@ -505,7 +506,7 @@ def upsert_user_with_tokens(
                 refresh_token_blob,
                 encrypt_token(access_token),
                 expires_at,
-                ",".join(sorted(set(scopes))),
+                ",".join(sorted(canonical_scopes)),
                 1,
                 now,
             ),
@@ -890,7 +891,7 @@ def update_user_access_token(
                 SET access_token = ?, access_token_expires_at = ?, scopes_csv = ?, updated_at = ?
                 WHERE user_id = ?
                 """,
-                (encrypted, expires_at, ",".join(sorted(set(scopes))), now, user_id),
+                (encrypted, expires_at, ",".join(sorted(normalize_google_scopes(scopes))), now, user_id),
             )
 
         if cursor.rowcount != 1:

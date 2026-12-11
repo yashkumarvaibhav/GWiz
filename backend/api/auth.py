@@ -173,17 +173,16 @@ async def google_callback(
         logger.warning("Google OAuth code exchange or profile lookup failed (redirect_uri=%s): %s", redirect_uri, exc)
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Google OAuth exchange failed") from exc
 
-    granted_scopes = token_payload.get("scope", "")
-    scope_list = [scope for scope in granted_scopes.split() if scope] or settings.base_scopes
+    granted_scopes = normalize_google_scopes(token_payload.get("scope", "").split()) or set(settings.base_scopes)
     try:
-        if not normalize_google_scopes(scope_list) <= set(settings.base_scopes):
+        if not granted_scopes <= set(settings.base_scopes):
             raise ValueError("Google returned permissions outside the GWiz scope list.")
         user_id = upsert_user_with_tokens(
             profile=profile,
             refresh_token=token_payload.get("refresh_token"),
             access_token=access_token,
             expires_in=token_payload.get("expires_in"),
-            scopes=scope_list,
+            scopes=sorted(granted_scopes),
         )
     except ValueError as exc:
         raise HTTPException(

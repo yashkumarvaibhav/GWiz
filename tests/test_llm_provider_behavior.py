@@ -231,7 +231,9 @@ def provider_settings(monkeypatch):
         gemini_api_key="",
         openrouter_api_key="",
         groq_api_key="",
-        gemini_model="fake-gemini",
+        gemini_model="gemini-test",
+        gemini_models="",
+        gemini_model_limits='{"gemini-test":{"rpm":5,"tpm":250000,"rpd":20}}',
         openrouter_model="fake-openrouter",
         groq_model="fake-groq",
         frontend_base_url="https://frontend.example.test",
@@ -279,7 +281,7 @@ def test_configured_providers_fall_back_in_order_and_stop_on_success(
     )
 
     assert result.text == "I found your event."
-    assert trace == [("vertex", "fake-gemini", 0), ("gemini", "fake-gemini", 0)]
+    assert trace == [("vertex", "gemini-test", 0), ("gemini", "gemini-test", 0)]
     expected_hosts = ["openrouter.ai", "api.groq.com"] if groq_needed else ["openrouter.ai"]
     assert [request.url.host for request in requests] == expected_hosts
     assert requests[0].headers["HTTP-Referer"] == "https://frontend.example.test"

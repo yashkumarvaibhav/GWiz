@@ -1689,6 +1689,9 @@ def _handle_llm_turn(
     if provider is None:
         raise RuntimeError("No LLM provider is configured.")
 
+    if isinstance(provider, ProviderChain):
+        provider = provider.for_turn()
+
     contents = _history_to_contents(conversation_history)
     tool_calls: list[ToolExecution] = []
     system_instruction = _build_system_instruction(user_email, granted_scopes, user_id=user_id)
@@ -6824,6 +6827,9 @@ def handle_calendar_agent_turn(
     provider = get_llm_provider()
     if provider is None:
         return None
+
+    if isinstance(provider, ProviderChain):
+        provider = provider.for_turn()
 
     contents = _history_to_contents(conversation_history)
     if not contents:

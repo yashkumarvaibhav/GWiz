@@ -83,7 +83,9 @@ class Settings(BaseSettings):
     app_token_key: str = ""
     app_session_secret: str = DEFAULT_SESSION_SECRET
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-3.5-flash"
+    gemini_model: str = ""
+    gemini_models: str = ""
+    gemini_model_limits: str = ""
     # Vertex AI express-mode key (AQ.* format, not interchangeable with the
     # AIzaSy* Developer API key above). When set, a Vertex-backed Gemini
     # provider is placed first in the chain.

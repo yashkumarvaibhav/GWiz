@@ -26,6 +26,7 @@ dependencies = [
   "pypdf>=6,<7",  # read_staged_attachment text extraction for PDF attachments
   "python-multipart>=0.0.20,<1",  # required by FastAPI for the /agent/transcribe file upload route
   "python-dotenv>=1,<2",
+  "tzdata",  # Pacific quota resets on systems without an IANA time zone database.
   "uvicorn[standard]>=0.30,<1",
 ]
 

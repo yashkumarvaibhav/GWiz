@@ -9,6 +9,7 @@ contract.
 from __future__ import annotations
 
 import json
+import threading
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 
@@ -31,6 +32,7 @@ from backend.models.schemas import (
 )
 from backend.persistence import action_items as store
 from backend.persistence.action_items import ActionItem, ActionScan, CompletionReason
+from backend.persistence.db import get_user_identity
 from backend.services.action_scanner import derive_thread_actions, run_scan_work
 
 router = APIRouter(prefix="/actions", tags=["actions"])
@@ -47,6 +49,13 @@ _READ_KINDS = {"announcement", "bulk_digest"}
 # time the reader re-opens the same thread.
 _INSIGHT_CACHE: dict[tuple[str, str], tuple[int, GmailInsightResponse]] = {}
 _INSIGHT_CACHE_MAX = 200
+_insight_cache_lock = threading.Lock()
+
+
+def invalidate_gmail_insights(user_id: str) -> None:
+    with _insight_cache_lock:
+        for key in [key for key in _INSIGHT_CACHE if key[0] == user_id]:
+            del _INSIGHT_CACHE[key]
 
 
 def _to_model(item: ActionItem) -> ActionItemModel:
@@ -330,7 +339,8 @@ def gmail_insight(
             detail="Unable to load the Gmail thread for insight.",
         ) from exc
     key = (current_user.id, thread_id)
-    cached = _INSIGHT_CACHE.get(key)
+    with _insight_cache_lock:
+        cached = _INSIGHT_CACHE.get(key)
     if cached is not None and cached[0] == len(detail.messages):
         return cached[1]
     excerpt = "\n\n".join(
@@ -341,10 +351,11 @@ def gmail_insight(
     except ActionClassifierUnavailable as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="No language model is configured.") from exc
     response = GmailInsightResponse(summary=insight.summary, suggestion=insight.suggestion)
-    _INSIGHT_CACHE[key] = (len(detail.messages), response)
-    if len(_INSIGHT_CACHE) > _INSIGHT_CACHE_MAX:
-        _INSIGHT_CACHE.clear()
-        _INSIGHT_CACHE[key] = (len(detail.messages), response)
+    with _insight_cache_lock:
+        if get_user_identity(current_user.id) is not None:
+            if key not in _INSIGHT_CACHE and len(_INSIGHT_CACHE) >= _INSIGHT_CACHE_MAX:
+                _INSIGHT_CACHE.clear()
+            _INSIGHT_CACHE[key] = (len(detail.messages), response)
     return response
 
 

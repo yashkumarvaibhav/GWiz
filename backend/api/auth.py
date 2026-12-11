@@ -11,6 +11,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response,
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
 
+from backend.api.actions import invalidate_gmail_insights
+from backend.api.panels import invalidate_gmail_cache
 from backend.config.config import get_settings
 from backend.persistence.accounts import delete_user_account
 from backend.persistence.crypto import decrypt_token
@@ -266,6 +268,8 @@ def delete_account(
     current_user: CurrentUser = Depends(get_current_user),
 ) -> Response:
     tokens = delete_user_account(current_user.id)
+    invalidate_gmail_cache(current_user.id, include_attachments=True)
+    invalidate_gmail_insights(current_user.id)
     if tokens is not None:
         try:
             try:
@@ -281,7 +285,7 @@ def delete_account(
             logger.warning("Google OAuth revocation failed after local account deletion")
 
     settings = get_settings()
-    response = Response(status_code=status.HTTP_204_NO_CONTENT)
+    response = Response(status_code=status.HTTP_204_NO_CONTENT, headers={"Clear-Site-Data": '"cache"'})
     response.delete_cookie(
         settings.session_cookie_name, httponly=True, secure=settings.is_secure_cookie, samesite="lax"
     )

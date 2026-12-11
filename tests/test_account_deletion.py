@@ -8,10 +8,12 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from backend.api import actions, panels
 from backend.config.config import get_settings
 from backend.core.evaluation import EvaluationFeedback, EvaluationStore, NasaTlxRating
 from backend.core.telemetry import TelemetryLogger
 from backend.main import app
+from backend.models.schemas import GmailInsightResponse
 from backend.persistence.db import (
     append_message,
     connect,
@@ -209,3 +211,37 @@ def test_upload_removal_failure_rolls_back_rows_and_allows_retry(temp_db_and_sav
     assert len(requests) == 1
     assert not any(path.exists() for path in files)
     assert not any(_snapshot().values())
+
+
+def test_deletion_removes_cached_content_and_unindexed_upload_bytes(temp_db_and_saver, monkeypatch) -> None:
+    keep_session, _, keep_files = _seed_user("keep")
+    remove_session, _, remove_files = _seed_user("remove")
+    keep_client = _client(keep_session)
+    remove_client = _client(remove_session)
+    keep_id = keep_client.get("/auth/me").json()["user"]["id"]
+    remove_id = remove_client.get("/auth/me").json()["user"]["id"]
+    orphan = remove_files[0].parent / "orphan"
+    orphan.write_bytes(b"unindexed data")
+
+    keep_key = ("gmail_attachment", keep_id, "message", "attachment")
+    remove_key = ("gmail_attachment", remove_id, "message", "attachment")
+    monkeypatch.setattr(panels, "_panel_cache", {})
+    panels._panel_cache_put(keep_key, b"keep")
+    panels._panel_cache_put(remove_key, b"remove")
+    assert panels._panel_cache_get(remove_key) == b"remove"
+    insight = (1, GmailInsightResponse(summary="summary", suggestion="suggestion"))
+    monkeypatch.setattr(actions, "_INSIGHT_CACHE", {(keep_id, "thread"): insight, (remove_id, "thread"): insight})
+    _fake_revoke(monkeypatch, 200)
+
+    response = remove_client.post(DELETE_URL, json={"confirmation": "DELETE"})
+    assert response.status_code == 204
+    assert response.headers["Clear-Site-Data"] == '"cache"'
+    assert panels._panel_cache_get(remove_key) is None
+    assert panels._panel_cache_get(keep_key) == b"keep"
+    assert actions._INSIGHT_CACHE == {(keep_id, "thread"): insight}
+    assert not orphan.parent.exists()
+    assert all(path.is_file() for path in keep_files)
+
+    # Work started before deletion can no longer repopulate the panel cache.
+    panels._panel_cache_put(remove_key, b"late result")
+    assert panels._panel_cache_get(remove_key) is None

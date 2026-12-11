@@ -19,6 +19,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Respon
 
 from backend.chat_engine import _current_access_token, _is_auth_error, gws_exec
 from backend.dependencies import CurrentUser, get_current_user
+from backend.persistence.db import get_user_identity
 from backend.services.gws import execute_workspace_argv
 from backend.models.schemas import (
     CalendarEventAttendee,
@@ -432,14 +433,15 @@ def _panel_cache_get(key: tuple[Any, ...]) -> Any | None:
         return value
 
 
-def _invalidate_gmail_cache(user_id: str) -> None:
+def invalidate_gmail_cache(user_id: str, *, include_attachments: bool = False) -> None:
     """Drop a user's cached Gmail lists/threads after any mutation so the
-    next read reflects the change. Attachment bytes stay — they're immutable."""
+    next read reflects the change. Account deletion also drops attachment bytes."""
+    kinds = ("gmail_list", "gmail_thread", "gmail_attachment") if include_attachments else ("gmail_list", "gmail_thread")
     with _panel_cache_lock:
         stale_keys = [
             key
             for key in _panel_cache
-            if key[0] in ("gmail_list", "gmail_thread") and len(key) > 1 and key[1] == user_id
+            if key[0] in kinds and key[1] == user_id
         ]
         for key in stale_keys:
             _panel_cache.pop(key, None)
@@ -448,6 +450,9 @@ def _invalidate_gmail_cache(user_id: str) -> None:
 def _panel_cache_put(key: tuple[Any, ...], value: Any, ttl: float = _PANEL_CACHE_TTL_SECONDS) -> None:
     now = time.monotonic()
     with _panel_cache_lock:
+        # A request started before account deletion may finish after it.
+        if get_user_identity(key[1]) is None:
+            return
         if len(_panel_cache) >= _PANEL_CACHE_MAX_ENTRIES:
             expired = [
                 cache_key
@@ -1766,7 +1771,7 @@ def _send_gmail_email(
         "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
         json_body=body,
     )
-    _invalidate_gmail_cache(user_id)
+    invalidate_gmail_cache(user_id)
 
     label_ids = payload.get("labelIds")
     return GmailSendResponse(
@@ -1849,7 +1854,7 @@ def modify_gmail_thread(
         f"https://gmail.googleapis.com/gmail/v1/users/me/threads/{thread_id}/modify",
         json_body=body,
     )
-    _invalidate_gmail_cache(current_user.id)
+    invalidate_gmail_cache(current_user.id)
     return {"id": str(payload.get("id") or thread_id)}
 
 
@@ -1862,7 +1867,7 @@ def trash_gmail_thread(
         current_user.id,
         ["gmail", "users", "threads", "trash", "--params", json.dumps({"userId": "me", "id": thread_id})],
     )
-    _invalidate_gmail_cache(current_user.id)
+    invalidate_gmail_cache(current_user.id)
     return {"id": str(payload.get("id") or thread_id)}
 
 

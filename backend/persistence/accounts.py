@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import sqlite3
 from contextlib import closing
-from pathlib import Path
 
 from backend.agents.saver import saver_lock
 from backend.persistence.db import connect
+from backend.services.uploads_store import remove_account_upload_files
 
 
 def _delete_research_rows(
@@ -132,6 +132,5 @@ def delete_user_account(user_id: str) -> sqlite3.Row | None:
         connection.execute("DELETE FROM users WHERE id = :user", owner)
         # Keep the DB transaction open so a file-removal failure leaves
         # the account and its file references available for a retry.
-        for upload in uploads:
-            Path(upload["stored_path"]).unlink(missing_ok=True)
+        remove_account_upload_files(user_id, (upload["stored_path"] for upload in uploads))
         return tokens

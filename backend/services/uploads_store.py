@@ -26,7 +26,9 @@ Quotas:
 from __future__ import annotations
 
 import hashlib
+import shutil
 import sqlite3
+from collections.abc import Iterable
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -60,9 +62,15 @@ class UploadQuotaError(Exception):
 
 
 def _uploads_root() -> Path:
-    root = Path(get_settings().database_path).resolve().parent / "uploads"
-    root.mkdir(parents=True, exist_ok=True)
-    return root
+    return Path(get_settings().database_path).resolve().parent / "uploads"
+
+
+def remove_account_upload_files(user_id: str, stored_paths: Iterable[str]) -> None:
+    for path in stored_paths:
+        Path(path).unlink(missing_ok=True)
+    user_dir = _uploads_root() / user_id
+    if user_dir.exists():
+        shutil.rmtree(user_dir)
 
 
 def _row_to_dict(row: Any) -> dict[str, Any]:

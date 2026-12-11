@@ -17,6 +17,7 @@ from fastapi import HTTPException
 from backend.api import panels
 from backend.dependencies import CurrentUser
 from backend.models.schemas import GmailSendRequest, GmailThreadModifyRequest
+from backend.persistence.db import connect, utc_now
 
 
 def _user() -> CurrentUser:
@@ -106,6 +107,12 @@ def test_send_rejects_missing_recipients_and_empty_message() -> None:
 
 
 def test_send_invalidates_cached_gmail_reads(monkeypatch) -> None:
+    with connect() as connection:
+        for user in ("user-1", "user-2"):
+            connection.execute(
+                "INSERT INTO users (id, google_sub, email, created_at) VALUES (?, ?, ?, ?)",
+                (user, user, f"{user}@example.com", utc_now()),
+            )
     panels._panel_cache_put(("gmail_list", "user-1", "INBOX", "", "", 50), "stale")
     panels._panel_cache_put(("gmail_thread", "user-1", "thread-7"), "stale")
     panels._panel_cache_put(("gmail_list", "user-2", "INBOX", "", "", 50), "other-user")

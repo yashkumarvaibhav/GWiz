@@ -2802,6 +2802,68 @@ h3 {
   font-size: 0.9rem;
 }
 
+.settings-account {
+  display: grid;
+  gap: 20px;
+}
+
+.settings-account-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  font-size: 0.9rem;
+}
+
+.settings-account-links a {
+  color: #246d69;
+  text-underline-offset: 0.15em;
+}
+
+.settings-account-delete {
+  padding: 16px;
+  border: 1px solid rgba(141, 42, 42, 0.24);
+  border-radius: var(--radius-md);
+  background: #fdf8f8;
+}
+
+.settings-account-delete h3 {
+  margin: 0;
+  color: var(--danger);
+  font-size: 1rem;
+}
+
+.settings-account-delete p {
+  margin: 8px 0 16px;
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+.settings-account-delete .danger-button {
+  color: var(--danger);
+  border-color: rgba(141, 42, 42, 0.35);
+  background: var(--bg-raised);
+}
+
+.settings-account-delete .danger-button:hover:not(:disabled) {
+  background: #f9e8e8;
+}
+
+.settings-delete-actions {
+  flex-wrap: wrap;
+  margin-top: 0;
+}
+
+@media (max-width: 480px) {
+  .settings-tabs {
+    flex-wrap: wrap;
+    padding-inline: 10px;
+  }
+
+  .settings-tab {
+    padding-inline: 10px;
+  }
+}
+
 .memory-blurb {
   color: #475569;
   font-size: 0.88rem;

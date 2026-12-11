@@ -2767,6 +2767,7 @@ export default function App() {
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [healthError, setHealthError] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [accountDeleted] = useState(() => new URLSearchParams(window.location.search).get("account_deleted") === "1");
   // NASA-TLX prompt: set to a task id to open the workload-rating modal.
   const [tlxPrompt, setTlxPrompt] = useState<{ taskId: string } | null>(null);
   // Gmail compose card (docked bottom-right, like Gmail). The nonce keys the
@@ -2870,13 +2871,13 @@ export default function App() {
 
   // Chat-actions (···) menu: close on outside click / Escape, with listeners attached
   // only while the menu is open (avoid leaking document listeners).
-  // Strip OAuth redirect params (?login=success, ?auth_error=...) from the URL
-  // on first render so they don't persist across navigation.
+  // Clear one-time redirect parameters on first render.
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    if (params.has("login") || params.has("auth_error")) {
+    if (params.has("login") || params.has("auth_error") || params.has("account_deleted")) {
       params.delete("login");
       params.delete("auth_error");
+      params.delete("account_deleted");
       const newSearch = params.toString();
       window.history.replaceState(
         null,
@@ -6268,7 +6269,18 @@ export default function App() {
         <div className="page-grid" />
         <main className="workspace-layout">
           <section className="workspace-frame">
-            <SettingsPanel open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+            <SettingsPanel
+              open={settingsOpen}
+              onClose={() => setSettingsOpen(false)}
+              onAccountDeleted={() => {
+                try {
+                  localStorage.removeItem(CALENDAR_HIDDEN_STORAGE_KEY);
+                } catch {
+                  // Browser storage can be disabled.
+                }
+                window.location.replace("/?account_deleted=1");
+              }}
+            />
             <NasaTlxModal
               onClose={() => setTlxPrompt(null)}
               open={Boolean(tlxPrompt)}
@@ -10430,6 +10442,11 @@ export default function App() {
 
   const landingSystemBanners = (
     <>
+      {accountDeleted && status === "anonymous" && !dismissedBanners.has("account-deleted") ? (
+        <DismissibleBanner className="info-banner" onDismiss={() => dismissBanner("account-deleted")}>
+          Your GWiz account and data were deleted. You are signed out.
+        </DismissibleBanner>
+      ) : null}
       {banner && !dismissedBanners.has(`auth-info:${banner}`) ? (
         <DismissibleBanner className="info-banner" onDismiss={() => dismissBanner(`auth-info:${banner}`)}>
           {banner}

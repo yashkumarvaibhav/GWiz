@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 
 import {
+  deleteAccount,
   deleteMemory,
   fetchMemory,
   fetchPreferences,
@@ -17,9 +18,10 @@ import type {
 type SettingsPanelProps = {
   open: boolean;
   onClose: () => void;
+  onAccountDeleted: () => void;
 };
 
-type Tab = "preferences" | "memory";
+type Tab = "preferences" | "memory" | "account";
 
 const STYLE_OPTIONS: { value: ResponseStyle; label: string }[] = [
   { value: "concise", label: "Concise — short, direct answers" },
@@ -41,7 +43,7 @@ const TIMEZONE_HINTS = [
   "Europe/Berlin",
 ];
 
-export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
+export function SettingsPanel({ open, onClose, onAccountDeleted }: SettingsPanelProps) {
   const [tab, setTab] = useState<Tab>("preferences");
 
   if (!open) return null;
@@ -74,11 +76,100 @@ export function SettingsPanel({ open, onClose }: SettingsPanelProps) {
           >
             Memory
           </button>
+          <button
+            aria-selected={tab === "account"}
+            className={`settings-tab ${tab === "account" ? "active" : ""}`}
+            onClick={() => setTab("account")}
+            role="tab"
+            type="button"
+          >
+            Account
+          </button>
         </nav>
         <div className="settings-body">
-          {tab === "preferences" ? <PreferencesTab /> : <MemoryTab />}
+          {tab === "preferences" && <PreferencesTab />}
+          {tab === "memory" && <MemoryTab />}
+          {tab === "account" && <AccountTab onDeleted={onAccountDeleted} />}
         </div>
       </div>
+    </div>
+  );
+}
+
+function AccountTab({ onDeleted }: { onDeleted: () => void }) {
+  const [confirming, setConfirming] = useState(false);
+  const [confirmation, setConfirmation] = useState("");
+  const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState("");
+
+  const handleDelete = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (deleting || confirmation !== "DELETE") return;
+    setDeleting(true);
+    setError("");
+    try {
+      await deleteAccount(confirmation);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Account deletion could not be completed.");
+      setDeleting(false);
+      return;
+    }
+    onDeleted();
+  };
+
+  return (
+    <div className="settings-account">
+      <nav aria-label="Privacy and support" className="settings-account-links">
+        <a href="/privacy">Privacy Policy</a>
+        <a href="/terms">Terms of Service</a>
+        <a href="mailto:support@trygwiz.live">Contact</a>
+      </nav>
+      <section aria-labelledby="delete-account-title" className="settings-account-delete">
+        <h3 id="delete-account-title">Delete my account and data</h3>
+        <p>
+          This permanently deletes your GWiz account, chats, uploads, and settings, and signs you out of all GWiz
+          sessions. You will lose your saved history. Items you created or sent in Google Workspace stay there.
+        </p>
+        {confirming ? (
+          <form className="settings-form" onSubmit={handleDelete}>
+            <label className="settings-field">
+              <span>Type DELETE to confirm</span>
+              <input
+                autoCapitalize="characters"
+                autoComplete="off"
+                autoFocus
+                disabled={deleting}
+                onChange={(event) => setConfirmation(event.target.value)}
+                spellCheck={false}
+                type="text"
+                value={confirmation}
+              />
+            </label>
+            {error && <p className="settings-error" role="alert">{error}</p>}
+            <div className="settings-actions settings-delete-actions">
+              <button
+                className="secondary-button"
+                disabled={deleting}
+                onClick={() => {
+                  setConfirming(false);
+                  setConfirmation("");
+                  setError("");
+                }}
+                type="button"
+              >
+                Cancel
+              </button>
+              <button className="secondary-button danger-button" disabled={deleting || confirmation !== "DELETE"} type="submit">
+                {deleting ? "Deleting…" : "Permanently delete account"}
+              </button>
+            </div>
+          </form>
+        ) : (
+          <button className="secondary-button danger-button" onClick={() => setConfirming(true)} type="button">
+            Delete my account and data
+          </button>
+        )}
+      </section>
     </div>
   );
 }

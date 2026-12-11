@@ -618,6 +618,19 @@ export async function logout(): Promise<void> {
   }
 }
 
+export async function deleteAccount(confirmation: string): Promise<void> {
+  const response = await fetch("/auth/account/delete", {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ confirmation }),
+  });
+
+  if (!response.ok) {
+    throw new RequestError("Account deletion could not be completed. Try again or contact support.", response.status);
+  }
+}
+
 export async function startScopeUpgrade(scopes: string[]): Promise<void> {
   const payload = await requestJson<ScopeUpgradeResponse>("/auth/scope_upgrade", {
     method: "POST",

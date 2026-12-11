@@ -128,6 +128,7 @@ def test_structured_repair_reserves_again_and_falls_through_on_rpm(monkeypatch, 
     assert decision == Answer(answer="yes")
     assert first.call_count == second.call_count == 1
     assert all(call.kwargs["http_options"].retry_options.attempts == 1 for call in constructor.call_args_list)
+    assert all(call.kwargs["vertexai"] is False for call in constructor.call_args_list)
 
 
 @pytest.mark.parametrize("daily", [False, True])

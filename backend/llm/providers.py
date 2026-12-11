@@ -215,9 +215,12 @@ class GeminiProvider:
             # SDK 3 defaults to v1, where some configured aliases and preview models are absent.
             http_options = types.HttpOptions(api_version="v1beta")
             if quota is not None:
-                # The application must authorize each outbound request, including retries.
+                # Pin the Developer API even if SDK environment flags select
+                # Vertex, and let the application authorize each attempt.
                 http_options.retry_options = types.HttpRetryOptions(attempts=1)
-            self._client = genai.Client(api_key=api_key, http_options=http_options)
+                self._client = genai.Client(vertexai=False, api_key=api_key, http_options=http_options)
+            else:
+                self._client = genai.Client(api_key=api_key, http_options=http_options)
         self._name = "Gemini/vertex" if vertexai else "Gemini"
         self._vertexai = vertexai
         self._model = model

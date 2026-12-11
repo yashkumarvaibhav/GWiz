@@ -2,6 +2,9 @@ from __future__ import annotations
 
 from uuid import UUID
 
+import pytest
+from fastapi import APIRouter, FastAPI
+from fastapi.routing import iter_route_contexts
 from fastapi.testclient import TestClient
 from starlette.routing import Route
 
@@ -22,29 +25,52 @@ PUBLIC_ROUTES = {
 }
 
 
-def test_every_registered_nonpublic_route_requires_a_session(monkeypatch) -> None:
-    # Exercise the protected path even for routes normally disabled by the legacy flag.
-    monkeypatch.setattr(get_settings(), "workspace_agent_legacy_enabled", True)
-    client = TestClient(main.app, follow_redirects=False, raise_server_exceptions=False)
+def _assert_nonpublic_routes_require_session(app: FastAPI, public_routes: set[tuple[str, str]]) -> None:
+    client = TestClient(app, follow_redirects=False, raise_server_exceptions=False)
     public = set()
     failures = []
-    for route in main.app.routes:
-        assert isinstance(route, Route), f"Add an auth check for route {route!r}"
-        # The app currently uses string and path converters. Use concrete values
-        # for other Starlette converters if future routes introduce them.
+    # FastAPI resolves nested includes with prefixes and inherited dependencies.
+    # Use its route contexts so hidden endpoints and non-OpenAPI methods are included.
+    for route in iter_route_contexts(app.routes):
+        assert isinstance(route.original_route, Route) and route.path and route.methods, (
+            f"Add an auth check for route {route!r}"
+        )
+        # Give typed path converters concrete values for the unauthenticated requests.
         values = {"IntegerConvertor": 1, "FloatConvertor": 1.0, "UUIDConvertor": UUID(int=1)}
         params = {name: values.get(type(conv).__name__, "route-auth-test") for name, conv in route.param_convertors.items()}
         path = str(route.url_path_for(route.name, **params))
-        for method in route.methods or ():
+        for method in sorted(route.methods):
             key = method, route.path
-            if key in PUBLIC_ROUTES:
+            if key in public_routes:
                 public.add(key)
-            else:
-                response = client.request(method, path)
-                if response.status_code != 401 or (method != "HEAD" and response.json()["detail"] != "Not authenticated"):
-                    failures.append(f"{method} {route.path} returned {response.status_code}")
-    assert public == PUBLIC_ROUTES
+                continue
+            response = client.request(method, path)
+            if response.status_code != 401 or (method != "HEAD" and response.json()["detail"] != "Not authenticated"):
+                failures.append(f"{method} {route.path} returned {response.status_code}")
+    assert public == public_routes
     assert not failures, "\n".join(failures)
+
+
+def test_every_registered_nonpublic_route_requires_a_session(monkeypatch) -> None:
+    # Exercise the protected path even for routes normally disabled by the legacy flag.
+    monkeypatch.setattr(get_settings(), "workspace_agent_legacy_enabled", True)
+    _assert_nonpublic_routes_require_session(main.app, PUBLIC_ROUTES)
+
+
+def test_route_auth_walk_catches_an_unprotected_nested_route() -> None:
+    app = FastAPI(openapi_url=None)
+    outer = APIRouter(prefix="/outer")
+    inner = APIRouter(prefix="/inner")
+
+    @inner.get("/unchecked/{item_id:int}", include_in_schema=False)
+    def unprotected_route(item_id: int):
+        return {"item_id": item_id}
+
+    outer.include_router(inner)
+    app.include_router(outer)
+
+    with pytest.raises(AssertionError, match=r"GET /outer/inner/unchecked/\{item_id:int\} returned 200"):
+        _assert_nonpublic_routes_require_session(app, set())
 
 
 def test_public_routes_work_and_spa_does_not_serve_private_api_paths(monkeypatch, tmp_path) -> None:

@@ -36,7 +36,7 @@ EMAIL = "me@example.com"
 
 
 @pytest.fixture(autouse=True)
-def _seed_user(_hermetic_db):  # depend on the conftest DB fixture so it runs first
+def _seed_user(temp_db):  # depend on the conftest DB fixture so it runs first
     with connect() as c:
         c.execute(
             "INSERT INTO users (id, google_sub, email, created_at) VALUES (?, ?, ?, ?)",

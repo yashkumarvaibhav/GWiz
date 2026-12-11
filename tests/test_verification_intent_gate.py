@@ -321,7 +321,7 @@ def test_gate_off_via_settings(monkeypatch):
 
     # Disable the gate by patching the attribute on the existing settings
     # instance. NOTE: do NOT call get_settings.cache_clear() here — that
-    # would discard the autouse _hermetic_db fixture's database_path
+    # would discard the autouse temp_db fixture's database_path
     # monkeypatch and the turn would hit an uninitialised DB in CI.
     from backend.config.config import get_settings
     settings = get_settings()

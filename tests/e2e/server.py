@@ -5,8 +5,9 @@ It runs the real FastAPI app and the built SPA (backend/static) with everything 
 - Workspace data from the built-in demo mode (no Google calls, no gws binary),
 - a dummy OAuth client (the sign-in redirect is asserted, never followed),
 - a deterministic fake LLM ("E2E reply: <your message>"),
-- a seeded signed-in user with two sessions, written as Playwright storage-state files: user.json for the
-  app tests and signout.json for the sign-out test (signing out destroys that session).
+- seeded Playwright sessions for the shared app tests, sign-out, and separate
+  disposable accounts for each deletion test project and retry,
+- a fake Google revocation call for the deletion tests.
 
 Usage: python tests/e2e/server.py --port 8765 --auth-dir frontend/e2e/.auth
 """
@@ -85,22 +86,23 @@ def install_fake_llm() -> None:
             module.get_llm_provider = lambda: fake
 
 
-def seed_signed_in_user(auth_dir: Path) -> None:
+def seed_sessions(auth_dir: Path) -> None:
     from backend.config.config import get_settings
     from backend.persistence.db import create_web_session, initialize_database, upsert_user_with_tokens
     from backend.session import sign_session_id
 
     settings = get_settings()
     initialize_database()
-    user_id = upsert_user_with_tokens(
-        profile=E2E_USER,
-        refresh_token="e2e-refresh-token",
-        access_token="e2e-access-token",
-        expires_in=3600,
-        scopes=settings.base_scopes,
-    )
-    auth_dir.mkdir(parents=True, exist_ok=True)
-    for name in ("user.json", "signout.json"):
+    def seed_user(profile: dict[str, str]) -> str:
+        return upsert_user_with_tokens(
+            profile=profile,
+            refresh_token=f"e2e-refresh-{profile['sub']}",
+            access_token=f"e2e-access-{profile['sub']}",
+            expires_in=3600,
+            scopes=settings.base_scopes,
+        )
+
+    def write_state(name: str, user_id: str) -> None:
         cookie = {
             "name": settings.session_cookie_name,
             "value": sign_session_id(create_web_session(user_id)),
@@ -112,6 +114,29 @@ def seed_signed_in_user(auth_dir: Path) -> None:
             "sameSite": "Lax",
         }
         (auth_dir / name).write_text(json.dumps({"cookies": [cookie], "origins": []}, indent=2))
+
+    auth_dir.mkdir(parents=True, exist_ok=True)
+    user_id = seed_user(E2E_USER)
+    for name in ("user.json", "signout.json"):
+        write_state(name, user_id)
+
+    for project in ("desktop-1280", "mobile-360"):
+        for retry in range(2):
+            account = f"delete-{project}-{retry}"
+            user_id = seed_user({
+                "sub": account, "email": f"{account}@example.com", "name": "Deletion Tester", "picture": "",
+            })
+            write_state(f"{account}.json", user_id)
+
+
+def install_fake_revoke() -> None:
+    from backend.api import auth
+
+    def revoke(token: str) -> None:
+        if not token.startswith("e2e-refresh-delete-"):
+            raise RuntimeError("Expected a disposable browser test account")
+
+    auth.revoke_google_token = revoke
 
 
 def main() -> None:
@@ -126,7 +151,8 @@ def main() -> None:
     configure_environment(args.port, Path(tempfile.mkdtemp(prefix="gwiz-e2e-")))
     sys.path.insert(0, str(ROOT))
     install_fake_llm()
-    seed_signed_in_user(args.auth_dir.resolve())
+    seed_sessions(args.auth_dir.resolve())
+    install_fake_revoke()
 
     import uvicorn
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, FastAPI
+from fastapi import APIRouter, Depends, FastAPI, Request, status
 from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html, get_swagger_ui_oauth2_redirect_html
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
@@ -30,6 +30,7 @@ from backend.api.uploads import router as uploads_router
 from backend.api.actions import router as actions_router
 from backend.dependencies import get_current_user, require_legacy_agent_enabled
 from backend.services.uploads_store import purge_expired_uploads
+from backend.services.google_oauth import WorkspaceReconnectRequired
 
 
 settings = get_settings()
@@ -78,6 +79,16 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title=settings.app_name, lifespan=lifespan, openapi_url=None)
+
+
+@app.exception_handler(WorkspaceReconnectRequired)
+async def workspace_reconnect_error(_: Request, exc: WorkspaceReconnectRequired) -> JSONResponse:
+    return JSONResponse(
+        status_code=status.HTTP_502_BAD_GATEWAY,
+        content={"code": exc.code, "detail": str(exc)},
+    )
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list,

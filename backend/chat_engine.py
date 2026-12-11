@@ -35,7 +35,7 @@ from backend.persistence.db import (
 )
 from backend.services.gws import ExecutionOutcome, execute_workspace_argv, resolve_gws_binary, run_gws  # noqa: F401
 from backend.services.gws_compose import execute_compose as _execute_compose, known_composer_keys
-from backend.services.google_oauth import refresh_google_access_token
+from backend.services.google_oauth import WorkspaceReconnectRequired, refresh_google_access_token
 from backend.services.uploads_store import (
     get_readable_upload,
     get_staged_upload,
@@ -554,7 +554,7 @@ def _current_access_token(user_id: str) -> str:
         raise ValueError("No Google access token is available for this user. Sign in again and retry.")
 
     if not normalize_google_scopes(row["scopes_csv"].split(",")) <= set(get_settings().base_scopes):
-        raise ValueError("Reconnect Google Workspace to grant the current GWiz permissions.")
+        raise WorkspaceReconnectRequired()
 
     if row["access_token"] and not _token_expires_soon(row):
         return decrypt_token(row["access_token"])
@@ -606,7 +606,7 @@ def _refresh_access_token(user_id: str, row: Mapping[str, Any]) -> str:
     scopes = refreshed.get("scope")
     scope_list = str(scopes).split() if scopes else None
     if scope_list and not normalize_google_scopes(scope_list) <= set(get_settings().base_scopes):
-        raise ValueError("Reconnect Google Workspace to grant the current GWiz permissions.")
+        raise WorkspaceReconnectRequired()
     update_user_access_token(
         user_id=user_id,
         access_token=str(access_token),

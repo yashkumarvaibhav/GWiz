@@ -55,6 +55,25 @@ test.describe("a signed-in Workspace user", () => {
     await expect(dialog).toBeHidden();
     expect((await page.request.get("/evaluation/nasa-tlx")).status()).toBe(403);
   });
+
+  for (const code of ["workspace_reconnect_required", "other_error"]) {
+    test(`the Workspace notice handles ${code} by code`, async ({ page }) => {
+      const detail = "Mail request failed in the test.";
+      await page.route("**/panels/gmail/threads?**", (route) =>
+        route.fulfill({ status: 502, json: { code, detail } }),
+      );
+      await page.goto("/");
+      const notice = page.getByRole("button", { name: "Reconnect Google Workspace" });
+      const generalError = page.getByText(detail, { exact: true });
+      if (code === "workspace_reconnect_required") {
+        await expect(notice).toHaveCount(1);
+        await expect(generalError).toHaveCount(0);
+      } else {
+        await expect(generalError).toBeVisible();
+        await expect(notice).toHaveCount(0);
+      }
+    });
+  }
 });
 
 test.describe("older Workspace permissions", () => {
@@ -64,11 +83,18 @@ test.describe("older Workspace permissions", () => {
     await page.route("https://accounts.google.com/**", (route) =>
       route.fulfill({ status: 200, contentType: "text/plain", body: "Google redirect intercepted" }),
     );
+    const mailError = page.waitForResponse((response) =>
+      new URL(response.url()).pathname === "/panels/gmail/threads" && response.status() === 502,
+    );
     await page.goto("/");
+    const { code, detail } = await (await mailError).json();
+    expect(code).toBe("workspace_reconnect_required");
     const me = await page.request.get("/auth/me");
     const recommended: string[] = (await me.json()).recommended_scopes;
     const reconnect = page.getByRole("button", { name: "Reconnect Google Workspace" });
-    await expect(reconnect).toBeVisible();
+    await expect(reconnect).toHaveCount(1);
+    await expect(page.getByRole("heading", { name: /No conversations in/, includeHidden: true })).toHaveCount(1);
+    await expect(page.getByText(detail, { exact: true })).toHaveCount(0);
     await screenshot(page, info, "older-permissions-reconnect");
     const redirectRequest = page.waitForRequest("https://accounts.google.com/**");
     await reconnect.click();

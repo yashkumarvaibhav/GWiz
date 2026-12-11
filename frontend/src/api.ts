@@ -47,7 +47,7 @@ import type {
 class RequestError extends Error {
   status: number;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, readonly code?: string) {
     super(message);
     this.status = status;
   }
@@ -61,11 +61,13 @@ async function requestJson<T>(input: RequestInfo, init?: RequestInit): Promise<T
 
   if (!response.ok) {
     let message = `Request failed with status ${response.status}`;
+    let code: string | undefined;
 
     try {
       const payload = await response.json();
-      if (payload && typeof payload === "object" && "detail" in payload && typeof payload.detail === "string") {
-        message = payload.detail;
+      if (payload && typeof payload === "object") {
+        if (typeof payload.detail === "string") message = payload.detail;
+        if (typeof payload.code === "string") code = payload.code;
       }
     } catch {
       const fallback = await response.text().catch(() => "");
@@ -74,7 +76,7 @@ async function requestJson<T>(input: RequestInfo, init?: RequestInit): Promise<T
       }
     }
 
-    throw new RequestError(message, response.status);
+    throw new RequestError(message, response.status, code);
   }
 
   return response.json() as Promise<T>;

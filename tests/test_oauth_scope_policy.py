@@ -1,16 +1,20 @@
 from __future__ import annotations
 
 import re
+from contextlib import nullcontext
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
 
 from backend.api import auth
+from backend import chat_engine
 from backend.chat_engine import _current_access_token
 from backend.config.config import SIGN_IN_SCOPES, get_settings
 from backend.main import app
+from backend.observability import langsmith_helpers
 from backend.persistence.db import create_web_session, upsert_user_with_tokens
 from backend.session import sign_session_id
 
@@ -93,3 +97,33 @@ def test_old_tokens_require_reconnect_and_narrowing_requires_a_fresh_refresh_tok
     assert authorize(f"openid {GOOGLE_EMAIL_SCOPE} {GMAIL_SCOPE}", "new-refresh").status_code == 302
     assert _current_access_token(user_id) == "new-access"
     assert client.get("/auth/me").json()["user"]["id"] == user_id
+
+
+@pytest.mark.parametrize("tracing", [False, True])
+def test_workspace_routes_return_the_reconnect_code_for_an_old_grant(settings, monkeypatch, tracing) -> None:
+    user_id = _old_account()
+    monkeypatch.setattr(langsmith_helpers, "is_tracing_enabled", lambda: tracing)
+    monkeypatch.setattr(langsmith_helpers, "_langsmith_trace", lambda **_: nullcontext(SimpleNamespace(metadata={})))
+    cookies = {settings.session_cookie_name: sign_session_id(create_web_session(user_id))}
+    client = TestClient(app, cookies=cookies)
+    for path in ("/panels/gmail/threads", "/panels/calendar/calendars"):
+        response = client.get(path)
+        assert response.status_code == 502
+        assert response.json() == {
+            "code": "workspace_reconnect_required",
+            "detail": "Reconnect Google Workspace to grant the current GWiz permissions.",
+        }
+
+
+def test_workspace_route_returns_the_reconnect_code_when_refresh_returns_excess_scopes(settings, monkeypatch) -> None:
+    user_id = upsert_user_with_tokens(
+        profile=PROFILE, refresh_token="fixture-refresh", access_token="expired-access",
+        expires_in=-60, scopes=["openid", GMAIL_SCOPE],
+    )
+    monkeypatch.setattr(chat_engine, "refresh_google_access_token", lambda _token: {
+        "access_token": "excess-scope-access", "scope": f"openid {GMAIL_SCOPE} {REMOVED_SCOPE}", "expires_in": 3600,
+    })
+    cookies = {settings.session_cookie_name: sign_session_id(create_web_session(user_id))}
+    response = TestClient(app, cookies=cookies).get("/panels/gmail/threads")
+    assert response.status_code == 502
+    assert response.json()["code"] == "workspace_reconnect_required"

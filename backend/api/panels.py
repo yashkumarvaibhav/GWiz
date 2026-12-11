@@ -21,6 +21,7 @@ from backend.chat_engine import _current_access_token, _is_auth_error, gws_exec
 from backend.dependencies import CurrentUser, get_current_user
 from backend.persistence.db import get_user_identity
 from backend.services.gws import execute_workspace_argv
+from backend.services.google_oauth import WorkspaceReconnectRequired
 from backend.models.schemas import (
     CalendarEventAttendee,
     CalendarEventCreateRequest,
@@ -359,6 +360,8 @@ def _panel_payload_or_raise(exit_code: int, result_json: Any) -> dict[str, Any]:
 def _run_panel_gws(user_id: str, argv: list[str]) -> dict[str, Any]:
     try:
         execution = gws_exec(argv, user_id)
+    except WorkspaceReconnectRequired:
+        raise
     except Exception as exc:
         message = _clean_text(str(exc)) or "Unable to load Workspace panel data."
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=message) from exc
@@ -394,6 +397,8 @@ def _run_panel_gws_mutation(user_id: str, argv: list[str]) -> dict[str, Any]:
         outcome = execute_workspace_argv(argv, _current_access_token(user_id))
         if outcome.exit_code != 0 and _is_auth_error(outcome.payload, outcome.stderr):
             outcome = execute_workspace_argv(argv, _current_access_token(user_id))
+    except WorkspaceReconnectRequired:
+        raise
     except Exception as exc:
         message = _clean_text(str(exc)) or "Unable to complete the Gmail action."
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=message) from exc

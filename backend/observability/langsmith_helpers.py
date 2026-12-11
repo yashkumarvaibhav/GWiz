@@ -24,6 +24,8 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
 
+from backend.services.google_oauth import WorkspaceReconnectRequired
+
 _logger = logging.getLogger("workspace_chat.observability")
 
 # langsmith is in pyproject.toml as a required dep, but the helper is built
@@ -217,6 +219,8 @@ def turn_span(
             tags=tags or [],
         ) as run:
             yield run
+    except WorkspaceReconnectRequired:
+        raise
     except Exception:  # pragma: no cover — tracing must not fail chat
         # Swallow silently per invariant I4 (and Codex P1.3 — observability
         # failures must never re-raise to the user).
@@ -281,6 +285,8 @@ def tool_span(
             metadata=base_metadata,
         ) as run:
             yield run
+    except WorkspaceReconnectRequired:
+        raise
     except Exception:  # pragma: no cover
         yield _NullSpan()
 

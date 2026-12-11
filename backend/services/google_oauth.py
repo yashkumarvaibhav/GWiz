@@ -13,6 +13,13 @@ GOOGLE_REVOKE_URL = "https://oauth2.googleapis.com/revoke"
 GOOGLE_USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
 
 
+class WorkspaceReconnectRequired(ValueError):
+    code = "workspace_reconnect_required"
+
+    def __init__(self) -> None:
+        super().__init__("Reconnect Google Workspace to grant the current GWiz permissions.")
+
+
 def build_google_auth_url(
     *,
     state: str,

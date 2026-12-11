@@ -1,4 +1,4 @@
-import { ChangeEvent, CSSProperties, FormEvent, KeyboardEvent, ReactNode, UIEvent, useEffect, useRef, useState } from "react";
+import { ChangeEvent, CSSProperties, FormEvent, KeyboardEvent, ReactNode, UIEvent, useCallback, useEffect, useRef, useState } from "react";
 import DOMPurify from "dompurify";
 import {
   AlignLeft,
@@ -114,6 +114,7 @@ import {
   fetchSessions,
   postSessionMessage,
   renameSession,
+  RequestError,
   startScopeUpgrade,
   startGoogleLogin,
   submitClarificationAnswer,
@@ -2852,6 +2853,15 @@ export default function App() {
   const [threadLoading, setThreadLoading] = useState(false);
   const [threadMetaExpanded, setThreadMetaExpanded] = useState(false);
   const user = useAuthStore((state) => state.user);
+  const workspaceUserId = user?.id;
+  const [reconnectRequiredFor, setReconnectRequiredFor] = useState<string | null>(null);
+  const formatWorkspaceError = useCallback((error: unknown, fallback: string): string | null => {
+    if (error instanceof RequestError && error.code === "workspace_reconnect_required" && workspaceUserId) {
+      setReconnectRequiredFor(workspaceUserId);
+      return null;
+    }
+    return error instanceof Error ? error.message : fallback;
+  }, [workspaceUserId]);
   const [expandedMessageIds, setExpandedMessageIds] = useState<string[]>([]);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const workspaceColumnsRef = useRef<HTMLDivElement | null>(null);
@@ -3348,7 +3358,7 @@ export default function App() {
         }
       } catch (requestError) {
         if (!isDisposed) {
-          setGmailError(requestError instanceof Error ? requestError.message : "Unable to load Gmail threads.");
+          setGmailError(formatWorkspaceError(requestError, "Unable to load Gmail threads."));
         }
       } finally {
         if (!isDisposed) {
@@ -3361,7 +3371,7 @@ export default function App() {
     return () => {
       isDisposed = true;
     };
-  }, [activeService, gmailCurrentPageToken, gmailLabelId, gmailRefreshNonce, gmailSearchQuery, status]);
+  }, [activeService, gmailCurrentPageToken, gmailLabelId, gmailRefreshNonce, gmailSearchQuery, status, formatWorkspaceError]);
 
   const calendarRange = getCalendarRangeForView(calendarAnchorDate, calendarView);
   // Search sweeps a wide window (3 months back, 12 forward) instead of the
@@ -3437,7 +3447,7 @@ export default function App() {
         }
       } catch (requestError) {
         if (!isDisposed) {
-          setCalendarError(requestError instanceof Error ? requestError.message : "Unable to load Calendar events.");
+          setCalendarError(formatWorkspaceError(requestError, "Unable to load Calendar events."));
         }
       } finally {
         if (!isDisposed) {
@@ -3449,7 +3459,7 @@ export default function App() {
     return () => {
       isDisposed = true;
     };
-  }, [activeService, calendarFetchRange.end, calendarFetchRange.start, calendarRefreshNonce, calendarSearchQuery, status, visibleCalendarKey]);
+  }, [activeService, calendarFetchRange.end, calendarFetchRange.start, calendarRefreshNonce, calendarSearchQuery, status, visibleCalendarKey, formatWorkspaceError]);
 
   // Keep the mini month in step when Today/chevrons/search move the main view.
   useEffect(() => {
@@ -3579,7 +3589,7 @@ export default function App() {
         }
       } catch (requestError) {
         if (!isDisposed) {
-          setDriveError(requestError instanceof Error ? requestError.message : "Unable to load Drive files.");
+          setDriveError(formatWorkspaceError(requestError, "Unable to load Drive files."));
         }
       } finally {
         if (!isDisposed) {
@@ -3592,7 +3602,7 @@ export default function App() {
     return () => {
       isDisposed = true;
     };
-  }, [activeService, currentDriveFolderId, driveCollection, driveQuery, driveRefreshNonce, grantedScopes, status]);
+  }, [activeService, currentDriveFolderId, driveCollection, driveQuery, driveRefreshNonce, grantedScopes, status, formatWorkspaceError]);
 
   // Service switch: searches, drafts, menus, and the grounded selection are
   // all per-service, so none of them may leak into the next panel.
@@ -3694,10 +3704,11 @@ export default function App() {
         }
       } catch (requestError) {
         if (!isDisposed) {
+          const panelError = formatWorkspaceError(requestError, `Unable to load ${activeGenericPanelService}.`);
           setGenericPanel((current) => ({
             ...current,
             loading: false,
-            error: requestError instanceof Error ? requestError.message : `Unable to load ${activeGenericPanelService}.`,
+            error: panelError,
           }));
         }
       } finally {
@@ -3713,7 +3724,7 @@ export default function App() {
     return () => {
       isDisposed = true;
     };
-  }, [activeGenericPanelService, editorsOwnerFilter, genericPanel.activeCollectionId, genericPanel.query, genericPanelRefreshNonce, grantedScopes, status]);
+  }, [activeGenericPanelService, editorsOwnerFilter, genericPanel.activeCollectionId, genericPanel.query, genericPanelRefreshNonce, grantedScopes, status, formatWorkspaceError]);
 
   // Tasks board: fetch every task list in parallel (like the calendar's
   // multi-calendar fetch) and keep genericPanel mirrored so selection
@@ -3785,7 +3796,7 @@ export default function App() {
         }
       } catch (requestError) {
         if (!isDisposed) {
-          setTasksBoardError(requestError instanceof Error ? requestError.message : "Unable to load Tasks.");
+          setTasksBoardError(formatWorkspaceError(requestError, "Unable to load Tasks."));
         }
       } finally {
         if (!isDisposed) {
@@ -3797,7 +3808,7 @@ export default function App() {
     return () => {
       isDisposed = true;
     };
-  }, [activeService, genericPanel.query, grantedScopes, status, tasksRefreshNonce]);
+  }, [activeService, genericPanel.query, grantedScopes, status, tasksRefreshNonce, formatWorkspaceError]);
 
   // Chat space feed: load history when a space is opened in the chat shell.
   useEffect(() => {
@@ -3824,7 +3835,7 @@ export default function App() {
         if (!isDisposed) {
           setChatSpaceFeed(null);
           setChatSpaceError(
-            requestError instanceof Error ? requestError.message : "Unable to load this conversation.",
+            formatWorkspaceError(requestError, "Unable to load this conversation."),
           );
         }
       } finally {
@@ -3837,7 +3848,7 @@ export default function App() {
     return () => {
       isDisposed = true;
     };
-  }, [activeService, genericPanel.activeItem?.id, status]);
+  }, [activeService, genericPanel.activeItem?.id, status, formatWorkspaceError]);
 
   // Keep the chat feed pinned to the latest message, like chat.google.com.
   useEffect(() => {
@@ -4178,7 +4189,7 @@ export default function App() {
       void modifyGmailThread(threadId, [], ["UNREAD"]).catch((requestError) => {
         setGmailThreads((rows) => rows.map((row) => (row.id === threadId ? { ...row, unread: true } : row)));
         setGmailError(
-          requestError instanceof Error ? requestError.message : "Unable to mark the conversation as read.",
+          formatWorkspaceError(requestError, "Unable to mark the conversation as read."),
         );
       });
     }
@@ -4218,7 +4229,7 @@ export default function App() {
       if (threadOpenSeqRef.current !== requestSeq) {
         return;
       }
-      setGmailError(requestError instanceof Error ? requestError.message : "Unable to open the selected Gmail thread.");
+      setGmailError(formatWorkspaceError(requestError, "Unable to open the selected Gmail thread."));
     } finally {
       if (threadOpenSeqRef.current === requestSeq) {
         setThreadLoading(false);
@@ -4244,7 +4255,7 @@ export default function App() {
       setCalendarError(null);
     } catch (requestError) {
       setCalendarPopoverPosition(null);
-      setCalendarError(requestError instanceof Error ? requestError.message : "Unable to open the selected Calendar event.");
+      setCalendarError(formatWorkspaceError(requestError, "Unable to open the selected Calendar event."));
     } finally {
       setCalendarDetailLoading(false);
     }
@@ -4309,7 +4320,7 @@ export default function App() {
       setCalendarBusyText("Event deleted");
       setCalendarRefreshNonce((nonce) => nonce + 1);
     } catch (requestError) {
-      setCalendarError(requestError instanceof Error ? requestError.message : "Unable to delete the event.");
+      setCalendarError(formatWorkspaceError(requestError, "Unable to delete the event."));
     } finally {
       setCalendarActionBusy(false);
       setCalendarDeleteArmed(false);
@@ -4326,7 +4337,7 @@ export default function App() {
       setActiveCalendarEvent(detail);
       setCalendarBusyText("RSVP saved");
     } catch (requestError) {
-      setCalendarError(requestError instanceof Error ? requestError.message : "Unable to update your RSVP.");
+      setCalendarError(formatWorkspaceError(requestError, "Unable to update your RSVP."));
     } finally {
       setCalendarActionBusy(false);
     }
@@ -4373,7 +4384,7 @@ export default function App() {
         }
       } catch (requestError) {
         if (!isDisposed) {
-          setClError(requestError instanceof Error ? requestError.message : "Unable to load your classes.");
+          setClError(formatWorkspaceError(requestError, "Unable to load your classes."));
         }
       } finally {
         if (!isDisposed) {
@@ -4384,7 +4395,7 @@ export default function App() {
     return () => {
       isDisposed = true;
     };
-  }, [activeService, grantedScopes, status]);
+  }, [activeService, grantedScopes, status, formatWorkspaceError]);
 
   useEffect(() => {
     if (status !== "authenticated" || activeService !== "drive" || driveAbout) {
@@ -4415,7 +4426,7 @@ export default function App() {
       setActiveDriveFile(detail);
       setDriveError(null);
     } catch (requestError) {
-      setDriveError(requestError instanceof Error ? requestError.message : "Unable to open the selected Drive file.");
+      setDriveError(formatWorkspaceError(requestError, "Unable to open the selected Drive file."));
     } finally {
       setDriveDetailLoading(false);
     }
@@ -4470,7 +4481,7 @@ export default function App() {
       setDriveError(null);
       refreshDrive();
     } catch (requestError) {
-      setDriveError(requestError instanceof Error ? requestError.message : "Unable to create the folder.");
+      setDriveError(formatWorkspaceError(requestError, "Unable to create the folder."));
     } finally {
       setDriveBusy(null);
     }
@@ -4490,7 +4501,7 @@ export default function App() {
       }
       setDriveError(null);
     } catch (requestError) {
-      setDriveError(requestError instanceof Error ? requestError.message : "Upload failed.");
+      setDriveError(formatWorkspaceError(requestError, "Upload failed."));
     } finally {
       setDriveBusy(null);
       refreshDrive();
@@ -4509,7 +4520,7 @@ export default function App() {
       setDriveError(null);
       refreshDrive();
     } catch (requestError) {
-      setDriveError(requestError instanceof Error ? requestError.message : "The trash update failed.");
+      setDriveError(formatWorkspaceError(requestError, "The trash update failed."));
     } finally {
       setDriveBusy(null);
     }
@@ -4529,7 +4540,7 @@ export default function App() {
       setDriveError(null);
       refreshDrive();
     } catch (requestError) {
-      setDriveError(requestError instanceof Error ? requestError.message : "The trash update failed.");
+      setDriveError(formatWorkspaceError(requestError, "The trash update failed."));
     } finally {
       setDriveBusy(null);
     }
@@ -4547,7 +4558,7 @@ export default function App() {
       setClDetailFetchedAt(new Date().toISOString());
       setClError(null);
     } catch (requestError) {
-      setClError(requestError instanceof Error ? requestError.message : "Unable to open the course.");
+      setClError(formatWorkspaceError(requestError, "Unable to open the course."));
     } finally {
       setClDetailLoading(false);
     }
@@ -4608,10 +4619,7 @@ export default function App() {
         error: null,
       }));
     } catch (requestError) {
-      setGenericPanel((current) => ({
-        ...current,
-        error: requestError instanceof Error ? requestError.message : `Unable to open the selected ${genericPanelServiceSingular(activeGenericPanelService)}.`,
-      }));
+      setGenericPanelError(requestError, `Unable to open the selected ${genericPanelServiceSingular(activeGenericPanelService)}.`);
     } finally {
       setGenericPanel((current) => ({
         ...current,
@@ -4643,9 +4651,10 @@ export default function App() {
   };
 
   const setGenericPanelError = (requestError: unknown, fallback: string) => {
+    const panelError = formatWorkspaceError(requestError, fallback);
     setGenericPanel((current) => ({
       ...current,
-      error: requestError instanceof Error ? requestError.message : fallback,
+      error: panelError,
     }));
   };
 
@@ -4715,7 +4724,7 @@ export default function App() {
       setTasksComposerFor(null);
       refreshTasksBoard();
     } catch (requestError) {
-      setTasksBoardError(requestError instanceof Error ? requestError.message : "Unable to add the task.");
+      setTasksBoardError(formatWorkspaceError(requestError, "Unable to add the task."));
     } finally {
       setTasksBusy(null);
     }
@@ -4744,7 +4753,7 @@ export default function App() {
       await setTaskCompleted(tasklistId, item.id, completed);
       refreshTasksBoard();
     } catch (requestError) {
-      setTasksBoardError(requestError instanceof Error ? requestError.message : "Unable to update the task.");
+      setTasksBoardError(formatWorkspaceError(requestError, "Unable to update the task."));
       refreshTasksBoard();
     }
   };
@@ -4759,7 +4768,7 @@ export default function App() {
       await deleteTask(tasklistId, item.id);
       refreshTasksBoard();
     } catch (requestError) {
-      setTasksBoardError(requestError instanceof Error ? requestError.message : "Unable to delete the task.");
+      setTasksBoardError(formatWorkspaceError(requestError, "Unable to delete the task."));
     } finally {
       setTasksBusy(null);
     }
@@ -4772,7 +4781,7 @@ export default function App() {
       setTasksNewListOpen(false);
       refreshTasksBoard();
     } catch (requestError) {
-      setTasksBoardError(requestError instanceof Error ? requestError.message : "Unable to create the list.");
+      setTasksBoardError(formatWorkspaceError(requestError, "Unable to create the list."));
     } finally {
       setTasksBusy(null);
     }
@@ -4873,7 +4882,7 @@ export default function App() {
         return { ...feed, messages: [...feed.messages, { ...message, sender_name: message.sender_name ?? selfName }] };
       });
     } catch (requestError) {
-      setChatSpaceError(requestError instanceof Error ? requestError.message : "Unable to send the message.");
+      setChatSpaceError(formatWorkspaceError(requestError, "Unable to send the message."));
     } finally {
       setChatSendBusy(false);
     }
@@ -5023,7 +5032,7 @@ export default function App() {
       setGmailThreads((rows) =>
         rows.map((row) => (row.id === thread.id ? { ...row, starred: thread.starred } : row)),
       );
-      setGmailError(requestError instanceof Error ? requestError.message : "Unable to update the star.");
+      setGmailError(formatWorkspaceError(requestError, "Unable to update the star."));
     }
   };
 
@@ -5078,7 +5087,7 @@ export default function App() {
       setGmailSnackbar(`${threadIds.length} ${noun} ${verb}`);
     } catch (requestError) {
       setGmailThreads(previousRows);
-      setGmailError(requestError instanceof Error ? requestError.message : "Unable to update the conversation.");
+      setGmailError(formatWorkspaceError(requestError, "Unable to update the conversation."));
     } finally {
       setGmailActionBusy(false);
     }
@@ -5718,8 +5727,9 @@ export default function App() {
   const hasChatAccess = grantedScopes.includes(CHAT_SPACES_SCOPE);
   const hasTasksAccess = grantedScopes.includes(TASKS_SCOPE);
   const missingRecommendedScopes = recommendedScopes.filter((scope) => !isScopeGranted(scope, grantedScopes));
-  const needsScopeReconnect = recommendedScopes.length > 0
-    && grantedScopes.some((scope) => !isScopeGranted(scope, recommendedScopes));
+  const needsScopeReconnect = reconnectRequiredFor === workspaceUserId
+    || (recommendedScopes.length > 0 && grantedScopes.some((scope) => !isScopeGranted(scope, recommendedScopes)));
+  const workspaceScopeBannerKey = needsScopeReconnect ? "workspace-reconnect" : "full-workspace-scope";
   const workspaceScopeNotice = needsScopeReconnect
     ? {
         title: "Reconnect Google Workspace",
@@ -5909,7 +5919,7 @@ export default function App() {
         };
       });
       setDraft((currentDraft) => (currentDraft.trim() ? currentDraft : trimmedText));
-      setChatError(requestError instanceof Error ? requestError.message : "Unable to send the message.");
+      setChatError(formatWorkspaceError(requestError, "Unable to send the message."));
     } finally {
       setChatBusy(false);
     }
@@ -6126,7 +6136,7 @@ export default function App() {
         applyConfirmationResolution(response);
       }
     } catch (requestError) {
-      setChatError(requestError instanceof Error ? requestError.message : "Unable to resolve the pending confirmation.");
+      setChatError(formatWorkspaceError(requestError, "Unable to resolve the pending confirmation."));
     } finally {
       setConfirmationBusy(null);
     }
@@ -6380,10 +6390,10 @@ export default function App() {
                 </div>
               </DismissibleBanner>
             ) : null}
-            {workspaceScopeNotice && !dismissedBanners.has("full-workspace-scope") ? (
+            {workspaceScopeNotice && !dismissedBanners.has(workspaceScopeBannerKey) ? (
               <DismissibleBanner
                 className="info-banner scope-upgrade-banner advisory"
-                onDismiss={() => dismissBanner("full-workspace-scope")}
+                onDismiss={() => dismissBanner(workspaceScopeBannerKey)}
               >
                 <div className="scope-upgrade-copy">
                   <strong>{workspaceScopeNotice.title}</strong>

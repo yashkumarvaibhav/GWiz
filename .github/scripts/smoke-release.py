@@ -7,6 +7,8 @@ import subprocess
 import sys
 import tarfile
 import time
+from collections.abc import Callable
+from functools import partial
 from http.client import HTTPConnection
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
@@ -31,7 +33,35 @@ def unpack_release(tarball: Path, directory: Path) -> Path:
     return directory / release_name
 
 
-def check_endpoints(server: subprocess.Popen, base_url: str, gws: Path) -> None:
+def create_smoke_session_cookie(python: Path, release: Path, env: dict[str, str]) -> str:
+    result = subprocess.run(  # noqa: S603  Run the installed release interpreter with a fixed fixture script.
+        [str(python), "-c", """
+from backend.config.config import get_settings
+from backend.persistence.db import create_web_session, upsert_user_with_tokens
+from backend.session import sign_session_id
+
+user_id = upsert_user_with_tokens(
+    profile={"sub": "release-smoke", "email": "release-smoke@example.test"},
+    refresh_token="fixture-refresh",
+    access_token="fixture-access",
+    expires_in=3600,
+    scopes=["openid"],
+)
+session = sign_session_id(create_web_session(user_id))
+print(f"{get_settings().session_cookie_name}={session}")
+"""],
+        cwd=release,
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return result.stdout.strip()
+
+
+def check_endpoints(
+    server: subprocess.Popen, base_url: str, gws: Path, session_cookie: Callable[[], str]
+) -> None:
     address = urlsplit(base_url)
     connection = HTTPConnection(address.hostname, address.port, timeout=5)
     try:
@@ -64,11 +94,26 @@ def check_endpoints(server: subprocess.Popen, base_url: str, gws: Path) -> None:
         connection.request("GET", "/health")
         response = connection.getresponse()
         assert response.status == 200, f"GET /health returned {response.status}"
+        assert json.loads(response.read()) == {"status": "ok"}
+        connection.request("HEAD", "/health")
+        response = connection.getresponse()
+        assert response.status == 200, f"HEAD /health returned {response.status}"
+        assert response.read() == b""
+        print("GET and HEAD /health report liveness", flush=True)
+
+        connection.request("GET", "/system/health")
+        response = connection.getresponse()
+        assert response.status == 401, f"Anonymous GET /system/health returned {response.status}"
+        response.read()
+
+        connection.request("GET", "/system/health", headers={"Cookie": session_cookie()})
+        response = connection.getresponse()
+        assert response.status == 200, f"Signed-in GET /system/health returned {response.status}"
         health = json.loads(response.read())
         assert health["status"] == "ok", health
         assert health["gws"]["available"] and health["gws"]["resolved_path"] == str(gws), health
         assert health["gws"]["version"] == "gws 0.22.5", health
-        print("GET /health found bundled gws 0.22.5", flush=True)
+        print("Signed-in GET /system/health found bundled gws 0.22.5", flush=True)
 
         connection.request("GET", "/auth/google/login")
         response = connection.getresponse()
@@ -97,23 +142,24 @@ def smoke_release(tarball: Path) -> None:
         port = "8002"
         base_url = f"http://127.0.0.1:{port}"
         gws = release / "bin" / "gws"
+        env = {
+            **os.environ,
+            "APP_ENV": "production",
+            "DATABASE_PATH": str(directory / "smoke.db"),
+            "GWS_BIN_PATH": str(gws),
+            "GOOGLE_CLIENT_ID": "ci-dummy.apps.googleusercontent.com",
+            "GOOGLE_CLIENT_SECRET": "ci-dummy",
+            "APP_TOKEN_KEY": secrets.token_urlsafe(32),
+            "APP_SESSION_SECRET": secrets.token_urlsafe(32),
+            "APP_BASE_URL": base_url,
+        }
         with subprocess.Popen(
             [str(python), "-m", "uvicorn", "backend.main:app", "--host", "127.0.0.1", "--port", port],
             cwd=release,
-            env={
-                **os.environ,
-                "APP_ENV": "production",
-                "DATABASE_PATH": str(directory / "smoke.db"),
-                "GWS_BIN_PATH": str(gws),
-                "GOOGLE_CLIENT_ID": "ci-dummy.apps.googleusercontent.com",
-                "GOOGLE_CLIENT_SECRET": "ci-dummy",
-                "APP_TOKEN_KEY": secrets.token_urlsafe(32),
-                "APP_SESSION_SECRET": secrets.token_urlsafe(32),
-                "APP_BASE_URL": base_url,
-            },
+            env=env,
         ) as server:
             try:
-                check_endpoints(server, base_url, gws)
+                check_endpoints(server, base_url, gws, partial(create_smoke_session_cookie, python, release, env))
             finally:
                 server.terminate()
                 try:

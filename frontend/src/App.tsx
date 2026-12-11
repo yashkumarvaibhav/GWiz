@@ -106,7 +106,8 @@ import {
   fetchGenericPanelRows,
   fetchGmailThread,
   fetchGmailThreads,
-  fetchHealth,
+  fetchGoogleSignInAvailable,
+  fetchSystemHealth,
   gmailAttachmentUrl,
   modifyGmailThread,
   trashGmailThread,
@@ -2775,6 +2776,7 @@ export default function App() {
   const [gmailNextPageToken, setGmailNextPageToken] = useState<string | null>(null);
   const [gmailThreads, setGmailThreads] = useState<GmailThreadSummary[]>([]);
   const [health, setHealth] = useState<HealthResponse | null>(null);
+  const [oauthConfigured, setOauthConfigured] = useState(false);
   const [healthError, setHealthError] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [accountDeleted] = useState(() => new URLSearchParams(window.location.search).get("account_deleted") === "1");
@@ -3037,16 +3039,33 @@ export default function App() {
   const greeting = greetingName ? `${greetingTime}, ${greetingName}` : greetingTime;
 
   useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  useEffect(() => {
+    if (status === "loading") {
+      return;
+    }
     let isDisposed = false;
 
-    void refresh();
+    if (status !== "authenticated") {
+      setHealth(null);
+    }
 
     void (async () => {
       try {
-        const payload = await fetchHealth();
-
+        if (status === "authenticated") {
+          const details = await fetchSystemHealth();
+          if (!isDisposed) {
+            setHealth(details);
+          }
+        } else {
+          const signInAvailable = await fetchGoogleSignInAvailable();
+          if (!isDisposed) {
+            setOauthConfigured(signInAvailable);
+          }
+        }
         if (!isDisposed) {
-          setHealth(payload);
           setHealthError(null);
         }
       } catch (requestError) {
@@ -3059,7 +3078,7 @@ export default function App() {
     return () => {
       isDisposed = true;
     };
-  }, [refresh]);
+  }, [status, workspaceUserId]);
 
   useEffect(() => {
     let isDisposed = false;
@@ -3974,8 +3993,7 @@ export default function App() {
     : "";
   const authStatusLabel =
     status === "loading" ? "Checking access" : status === "authenticated" ? "Connected" : "Ready for sign-in";
-  const oauthConfigured = health?.setup.oauth_configured ?? false;
-  const gwsAvailable = health?.gws.available ?? false;
+  const gwsUnavailable = health?.gws.available === false;
   const gwsConfiguredPath = health?.gws.configured_path ?? "";
   const demoMode = health?.demo_mode ?? false;
 
@@ -6368,7 +6386,7 @@ export default function App() {
                 {genericPanel.error}
               </DismissibleBanner>
             ) : null}
-            {!gwsAvailable && !dismissedBanners.has("gws-unavailable") ? (
+            {gwsUnavailable && !dismissedBanners.has("gws-unavailable") ? (
               <DismissibleBanner
                 className="info-banner gws-unavailable-banner"
                 onDismiss={() => dismissBanner("gws-unavailable")}

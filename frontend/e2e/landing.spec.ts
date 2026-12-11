@@ -10,10 +10,14 @@ test.describe("signed out", () => {
   test("sign-in starts the Google OAuth flow on the backend", async ({ page }) => {
     // Stop at our own login route; following it would leave for accounts.google.com.
     await page.route("**/auth/google/login*", (route) =>
-      route.fulfill({ status: 200, contentType: "text/plain", body: "login intercepted" }),
+      route.request().method() === "GET"
+        ? route.fulfill({ status: 200, contentType: "text/plain", body: "login intercepted" })
+        : route.continue(),
     );
     await page.goto("/");
-    const loginRequest = page.waitForRequest("**/auth/google/login*");
+    const loginRequest = page.waitForRequest((request) =>
+      request.method() === "GET" && new URL(request.url()).pathname === "/auth/google/login",
+    );
     await page.getByRole("button", { name: "Continue with Google" }).first().click();
     await loginRequest;
   });
@@ -30,6 +34,9 @@ test.describe("signed out", () => {
   test("backend health endpoint reports ok", async ({ request }) => {
     const response = await request.get("/health");
     expect(response.ok()).toBe(true);
-    expect((await response.json()).status).toBe("ok");
+    expect(await response.json()).toEqual({ status: "ok" });
+    const head = await request.head("/health");
+    expect(head.status()).toBe(200);
+    expect(await head.text()).toBe("");
   });
 });

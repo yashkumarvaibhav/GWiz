@@ -764,14 +764,14 @@ Google enforces quotas across the whole project, including other applications us
 
 | Family | Methods + paths | Auth | Source |
 |---|---|---|---|
-| Health & root | `GET /health`, `GET /`, SPA fallback | — | `api/health.py`, `main.py` |
+| Health & root | `GET/HEAD /health` (liveness), `GET /`, SPA fallback | — | `api/health.py`, `main.py` |
 | Auth | `GET /auth/google/{login,callback,me}`, `POST /auth/scope_upgrade`, `POST /auth/logout` | session cookie | `api/auth.py` |
 | Sessions | `GET/POST/PATCH/DELETE /sessions[/{id}]`, `POST /sessions/{id}/messages` | ✅ | `api/sessions.py` |
 | Panels (chat companion) | `GET /panels/gmail/threads[/{id}]`, `/panels/calendar/events[/{id}]`, `/panels/drive/files[/{id}]`, `/panels/generic/{tasks,docs,sheets,slides,people,classroom,chat}/{config,list,id}` | ✅ | `api/panels.py` |
 | Confirmations | `POST /confirmations/{id}/{approve,edit,cancel}` | ✅ | `api/confirmations.py` |
 | Memory | `GET /memory`, `PUT/DELETE /memory/{key}` | ✅ | `api/memory.py` |
 | Preferences | `GET/PUT /preferences` | ✅ | `api/preferences.py` |
-| System | `GET /system/status` | — | `api/system.py` |
+| System | `GET /system/status`, `GET /system/health` (diagnostics) | ✅ | `api/system.py` |
 | Telemetry | `GET /telemetry`, `/summary`, `/tasks` | — | `api/telemetry.py` |
 | Evaluation | `POST/GET /evaluation/feedback`, `GET /summary`, `/session-metrics` | — | `api/evaluation.py` |
 | NASA-TLX | `POST/GET /evaluation/nasa-tlx`, `GET /nasa-tlx/summary` | ✅ (`NasaTlxModal`: auto-opens on task completion + "Rate workload" dock button) | `api/evaluation.py` |

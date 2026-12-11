@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from unittest.mock import Mock
 from uuid import UUID
 
 import pytest
@@ -9,12 +10,17 @@ from fastapi.testclient import TestClient
 from starlette.routing import Route
 
 from backend import main
+from backend.api import system
 from backend.config.config import get_settings
+from backend.persistence.db import create_web_session, upsert_user_with_tokens
+from backend.session import sign_session_id
 
 # Keep this list independent of how the application registers its routers.
 PUBLIC_ROUTES = {
     ("GET", "/health"),
+    ("HEAD", "/health"),
     ("GET", "/auth/google/login"),
+    ("HEAD", "/auth/google/login"),
     ("GET", "/auth/google/callback"),
     ("POST", "/auth/logout"),
     ("GET", "/privacy"), ("HEAD", "/privacy"),
@@ -114,3 +120,59 @@ def test_vite_assets_return_a_file_or_404_and_chat_links_get_the_spa(monkeypatch
     chat = client.get("/chat/x")
     assert chat.status_code == 200
     assert chat.text == "<html>SPA shell</html>"
+
+
+def test_health_is_public_liveness_and_requires_a_session_for_diagnostics(monkeypatch):
+    settings = get_settings()
+    monkeypatch.setattr(settings, "gws_bin_path", "/fake/configured/gws")
+    monkeypatch.setattr(settings, "workspace_demo_mode", True)
+    resolve_gws = Mock(return_value="/fake/resolved/gws")
+    gws_version = Mock(return_value="gws fixture")
+    monkeypatch.setattr(system, "resolve_gws_binary", resolve_gws)
+    monkeypatch.setattr(system, "gws_version", gws_version)
+
+    client = TestClient(main.app)
+    public = client.get("/health")
+    assert public.status_code == 200
+    assert public.json() == {"status": "ok"}
+    head = client.head("/health")
+    assert head.status_code == 200
+    assert head.content == b""
+    assert client.get("/system/health").status_code == 401
+    resolve_gws.assert_not_called()
+    gws_version.assert_not_called()
+
+    user_id = upsert_user_with_tokens(
+        profile={"sub": "diagnostics-user", "email": "diagnostics@example.test"},
+        refresh_token="fixture-refresh",
+        access_token="fixture-access",
+        expires_in=3600,
+        scopes=["openid"],
+    )
+    client.cookies.set(settings.session_cookie_name, sign_session_id(create_web_session(user_id)))
+    signed_in = client.get("/system/health")
+    assert signed_in.status_code == 200
+    details = signed_in.json()
+    assert details["database_path"] == str(settings.database_path)
+    assert details["demo_mode"] is True
+    assert details["gws"] == {
+        "available": True,
+        "configured_path": "/fake/configured/gws",
+        "resolved_path": "/fake/resolved/gws",
+        "version": "gws fixture",
+    }
+    assert client.get("/health").json() == {"status": "ok"}
+    resolve_gws.assert_called_once()
+    gws_version.assert_called_once()
+
+
+@pytest.mark.parametrize(("configured", "expected"), [(True, 200), (False, 503)])
+def test_google_login_readiness_does_not_redirect_or_create_state(monkeypatch, configured, expected):
+    settings = get_settings()
+    monkeypatch.setattr(settings, "google_client_id", "fixture-client")
+    monkeypatch.setattr(settings, "google_client_secret", "fixture-configured" if configured else "")
+    response = TestClient(main.app, follow_redirects=False).head("/auth/google/login")
+    assert response.status_code == expected
+    assert response.content == b""
+    assert "location" not in response.headers
+    assert "set-cookie" not in response.headers

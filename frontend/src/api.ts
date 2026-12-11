@@ -86,8 +86,19 @@ export async function fetchAuthState(): Promise<AuthMeResponse> {
   return requestJson<AuthMeResponse>("/auth/me");
 }
 
-export async function fetchHealth(): Promise<HealthResponse> {
-  return requestJson<HealthResponse>("/health");
+export async function fetchSystemHealth(): Promise<HealthResponse> {
+  return requestJson<HealthResponse>("/system/health");
+}
+
+export async function fetchGoogleSignInAvailable(): Promise<boolean> {
+  const response = await fetch("/auth/google/login", { method: "HEAD" });
+  if (response.status === 503) {
+    return false;
+  }
+  if (!response.ok) {
+    throw new RequestError(`Request failed with status ${response.status}`, response.status);
+  }
+  return true;
 }
 
 export async function fetchSessions(limit = 20, offset = 0): Promise<ChatSessionSummary[]> {

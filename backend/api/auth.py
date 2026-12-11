@@ -121,6 +121,13 @@ def _clear_oauth_flow_cookies(response: Response) -> None:
     response.delete_cookie(_oauth_return_to_cookie_name())
 
 
+@public_router.head("/google/login", include_in_schema=False)
+def google_login_available() -> Response:
+    """Check readiness without starting an OAuth flow or setting state cookies."""
+    _ensure_google_oauth_settings()
+    return Response()
+
+
 @public_router.get("/google/login")
 async def google_login(request: Request) -> RedirectResponse:
     _ensure_google_oauth_settings()

@@ -89,6 +89,7 @@ else
 fi
 
 # Keep the three newest releases for rollback
-ls -1dt "$BASE"/releases/* | tail -n +4 | xargs -r rm -rf
+find "$BASE/releases" -mindepth 1 -maxdepth 1 ! -name '.*' -printf '%T@ %p\0' \
+  | sort -z -k1,1nr | tail -z -n +4 | cut -z -d ' ' -f 2- | xargs -0r rm -rf --
 
 echo "GWiz $RELEASE installed. Check: systemctl status gwiz gwiz-tunnel; curl -s 127.0.0.1:8002/health"

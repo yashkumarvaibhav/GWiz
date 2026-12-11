@@ -3,8 +3,8 @@ import type { Page, TestInfo } from "@playwright/test";
 import { expect, test } from "./fixtures";
 
 const legalPages = [
-  { path: "/privacy", title: "Privacy Policy", section: "Retention and deletion" },
-  { path: "/terms", title: "Terms of Service", section: "Suspension and termination" },
+  { path: "/privacy", title: "Privacy Policy", section: "Retention and deletion", effectiveDate: "2026-12-12" },
+  { path: "/terms", title: "Terms of Service", section: "Suspension and termination", effectiveDate: "2026-12-11" },
 ];
 
 function screenshotPath(testInfo: TestInfo, name: string): string {
@@ -32,15 +32,18 @@ test("the landing footer links to the legal pages and support", async ({ page },
 test.describe("public legal pages without JavaScript", () => {
   test.use({ javaScriptEnabled: false });
 
-  for (const { path, title, section } of legalPages) {
+  for (const { path, title, section, effectiveDate } of legalPages) {
     test(`${title} is readable without JavaScript`, async ({ page }, testInfo) => {
       const response = await page.goto(path);
       expect(response?.status()).toBe(200);
       expect(response?.headers()["content-type"]).toContain("text/html");
       await expect(page.getByRole("heading", { name: title, level: 1 })).toBeVisible();
       await expect(page.getByRole("heading", { name: section })).toBeVisible();
-      await expect(page.locator("time")).toHaveText("2026-12-11");
+      await expect(page.locator("time")).toHaveText(effectiveDate);
       if (path === "/privacy") {
+        await expect(page.getByRole("main")).toContainText(
+          "On free tiers, provider terms may allow them to use submitted content and responses to improve their services.",
+        );
         await expect(page.getByRole("main")).toContainText(
           "GWiz's use and transfer to any other app of information received from Google APIs will adhere to the Google API Services User Data Policy, including the Limited Use requirements.",
         );

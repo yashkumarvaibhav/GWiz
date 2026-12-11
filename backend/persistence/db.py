@@ -25,6 +25,24 @@ def _delete_checkpoint_rows_for_thread(connection: sqlite3.Connection, thread_id
 
 
 SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS gemini_quota_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    model TEXT NOT NULL,
+    started_at REAL NOT NULL,
+    input_tokens INTEGER NOT NULL,
+    total_tokens INTEGER
+);
+CREATE INDEX IF NOT EXISTS gemini_quota_requests_by_model
+    ON gemini_quota_requests (model, started_at);
+CREATE INDEX IF NOT EXISTS gemini_quota_requests_by_time
+    ON gemini_quota_requests (started_at);
+
+CREATE TABLE IF NOT EXISTS gemini_quota_cooldowns (
+    model TEXT PRIMARY KEY,
+    retry_at REAL NOT NULL,
+    daily_exhausted_until REAL NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY,
     google_sub TEXT UNIQUE NOT NULL,

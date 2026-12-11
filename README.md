@@ -153,7 +153,7 @@ pip install -e .[dev]
 
 # Environment
 cp .env.example .env
-# → edit .env: paste GOOGLE_OAUTH_CLIENT_ID / SECRET, APP_TOKEN_KEY,
+# → edit .env: paste GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, APP_TOKEN_KEY,
 #   APP_SESSION_SECRET, GEMINI_API_KEY (see "Configuration" below)
 
 # Run both servers
@@ -441,7 +441,7 @@ taskkill /PID <pid> /F
 
 ## Google Cloud Console setup
 
-You need an OAuth client. Skip this if a teammate already shared `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET` with you (they're per-app, not per-user — same values for everyone on the team).
+You need an OAuth client. Skip this if a teammate already shared `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` with you (they're per-app, not per-user — same values for everyone on the team).
 
 <details open><summary><b>1. Create / open the project</b></summary>
 
@@ -491,7 +491,7 @@ Under **APIs & Services → Library**, enable each of:
     http://localhost:8000/auth/google/callback
     ```
    Add the tunnel equivalent (`https://<sub>.trycloudflare.com/auth/google/callback`) if you're testing remotely.
-4. Copy the **Client ID** and **Client secret** into your `.env` as `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET`.
+4. Copy the **Client ID** and **Client secret** into your `.env` as `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
 
 </details>
 
@@ -580,8 +580,8 @@ Copy `.env.example` to `.env` and fill in. **Required** fields are marked.
 
 | Variable | Required | Description |
 |---|---|---|
-| `GOOGLE_OAUTH_CLIENT_ID` | ✅ | OAuth client ID from Google Cloud Console |
-| `GOOGLE_OAUTH_CLIENT_SECRET` | ✅ | OAuth client secret |
+| `GOOGLE_CLIENT_ID` | ✅ | OAuth client ID from Google Cloud Console |
+| `GOOGLE_CLIENT_SECRET` | ✅ | OAuth client secret |
 | `APP_TOKEN_KEY` | ✅ | Base64-encoded 32-byte key for AES-256-GCM token encryption. Generate with `python -c "import base64,os; print(base64.b64encode(os.urandom(32)).decode())"` |
 | `APP_SESSION_SECRET` | ✅ | Long random string for signed session cookies. Generate with `python -c "import secrets; print(secrets.token_urlsafe(48))"` |
 | `GEMINI_API_KEY` | recommended | From [Google AI Studio](https://aistudio.google.com/apikey). Free tier covers normal use. |
@@ -625,8 +625,6 @@ Tracing of chat turns is **off by default** and never affects the chat path when
 | Variable | Required | Description |
 |---|---|---|
 | `WORKSPACE_AGENT_LEGACY_ENABLED` | optional | `false` (default) returns HTTP 410 for the four AgentController-backed routes. `/agent/transcribe` (Whisper) is never gated. Set to `true` only if you need the partner's agent surface. When enabled, install the optional `partner-agent` extra: `pip install -e .[partner-agent]` (provides `langchain-openai`). |
-
-> **Note:** `.env.example` currently uses the older `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` variable names. The backend reads them under their new aliases `GOOGLE_OAUTH_CLIENT_ID` / `GOOGLE_OAUTH_CLIENT_SECRET`. Use the new names in your `.env`.
 
 ---
 
@@ -727,6 +725,10 @@ The live site runs from `ops/` on a small Ubuntu VM: no Docker, no open ports. O
    checksum-verified `gws`, and writes `dist-release/gwiz-<commit>.tar.gz`.
 2. On the server: create `/etc/gwiz/gwiz.env` from `ops/gwiz.env.example` and `/etc/cloudflared/gwiz.yml` from
    `ops/cloudflared.yml.example`, unpack the tarball, and run `sudo ./gwiz-<commit>/ops/install.sh`.
+
+With `APP_ENV=production`, startup requires an `APP_TOKEN_KEY` that decodes from base64 to exactly 32 bytes,
+a non-empty `APP_SESSION_SECRET` other than the development default, and both `GOOGLE_CLIENT_ID` and
+`GOOGLE_CLIENT_SECRET`. Startup errors identify the offending variable by name and omit its value.
 
 `install.sh` is idempotent. It installs the code read-only under `/opt/gwiz`, a venv, and systemd units: the app
 on `127.0.0.1:8002`, the tunnel, and a daily SQLite snapshot. All of them start on boot and restart on failure. The

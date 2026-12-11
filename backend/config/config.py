@@ -75,6 +75,7 @@ WORKSPACE_CLI_SCOPE_BUNDLE = [
     "https://www.googleapis.com/auth/admin.directory.userschema",
 ]
 DEFAULT_SCOPES = " ".join(WORKSPACE_CLI_SCOPE_BUNDLE)
+DEFAULT_SESSION_SECRET = "change-this-session-secret"  # noqa: S105  Default placeholder for local development.
 
 
 class Settings(BaseSettings):
@@ -96,7 +97,7 @@ class Settings(BaseSettings):
     google_client_secret: str = Field("", env="GOOGLE_OAUTH_CLIENT_SECRET")
     google_oauth_scopes: str = DEFAULT_SCOPES
     app_token_key: str = ""
-    app_session_secret: str = "change-this-session-secret"  # noqa: S105  Default placeholder for local development.
+    app_session_secret: str = DEFAULT_SESSION_SECRET
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.5-flash"
     # Vertex AI express-mode key (AQ.* format, not interchangeable with the

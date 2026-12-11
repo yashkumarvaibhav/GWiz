@@ -7,7 +7,8 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 
-from backend.config.config import get_settings
+from backend.config.config import DEFAULT_SESSION_SECRET, get_settings
+from backend.persistence.crypto import decode_token_key
 from backend.persistence.db import initialize_database
 from backend.agents.saver import setup_saver, teardown_saver
 from backend.api.auth import router as auth_router
@@ -38,8 +39,29 @@ reserved_prefixes = {
 }
 
 
+def _validate_production_config() -> None:
+    settings = get_settings()
+    if settings.app_env != "production":
+        return
+
+    if not settings.app_token_key:
+        raise RuntimeError("APP_TOKEN_KEY is required in production")
+    try:
+        decode_token_key(settings.app_token_key, strict=True)
+    except ValueError:
+        raise RuntimeError("APP_TOKEN_KEY must be valid base64 and decode to 32 bytes in production") from None
+
+    if settings.app_session_secret.strip() in ("", DEFAULT_SESSION_SECRET):
+        raise RuntimeError("APP_SESSION_SECRET must be set to a non-default value in production")
+    if not settings.google_client_id.strip():
+        raise RuntimeError("GOOGLE_CLIENT_ID is required in production")
+    if not settings.google_client_secret.strip():
+        raise RuntimeError("GOOGLE_CLIENT_SECRET is required in production")
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    _validate_production_config()
     initialize_database()
     purge_expired_uploads()
     # Phase 7 M2.1: open the LangGraph SqliteSaver against the same DB.

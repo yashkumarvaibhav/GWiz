@@ -94,6 +94,7 @@ def smoke_release(tarball: Path) -> None:
             cwd=release,
             env={
                 **os.environ,
+                "APP_ENV": "production",
                 "DATABASE_PATH": str(directory / "smoke.db"),
                 "GWS_BIN_PATH": str(gws),
                 "GOOGLE_CLIENT_ID": "ci-dummy.apps.googleusercontent.com",

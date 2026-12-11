@@ -9,12 +9,12 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from backend.config.config import get_settings
 
 
-def _decode_base64_key(value: str) -> bytes:
+def decode_token_key(value: str, *, strict: bool = False) -> bytes:
     padded = value + "=" * (-len(value) % 4)
 
     try:
-        key = base64.urlsafe_b64decode(padded)
-    except Exception as exc:  # noqa: BLE001
+        key = base64.b64decode(padded, altchars=b"-_", validate=strict)
+    except ValueError as exc:
         raise ValueError("APP_TOKEN_KEY must be valid base64") from exc
 
     if len(key) != 32:
@@ -27,7 +27,7 @@ def get_token_key() -> bytes:
     settings = get_settings()
 
     if settings.app_token_key:
-        return _decode_base64_key(settings.app_token_key)
+        return decode_token_key(settings.app_token_key)
 
     return hashlib.sha256(f"{settings.app_session_secret}:token".encode()).digest()
 

@@ -73,6 +73,22 @@ li + li {
   margin-top: 0.45rem;
 }
 
+main details {
+  margin: 1rem 0;
+  padding: 12px 16px;
+  border: 1px solid #e7e7e7;
+  border-radius: 10px;
+  background: #f5f6f6;
+}
+
+main summary {
+  cursor: pointer;
+}
+
+#google-oauth-scopes {
+  margin: 0.65rem 0 0;
+}
+
 a {
   color: #246d69;
   text-underline-offset: 0.15em;

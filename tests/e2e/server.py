@@ -42,6 +42,7 @@ def configure_environment(port: int, data_dir: Path) -> None:
             "GOOGLE_CLIENT_SECRET": "e2e-client-secret",
             "APP_TOKEN_KEY": base64.b64encode(secrets.token_bytes(32)).decode(),
             "APP_SESSION_SECRET": secrets.token_urlsafe(32),
+            "OPERATOR_EMAILS": "",
             "CHAT_PLANNER_MODE": "off",
             "LANGSMITH_TRACING": "false",
             "TRACE_CONTENT": "off",
@@ -93,13 +94,14 @@ def seed_sessions(auth_dir: Path) -> None:
 
     settings = get_settings()
     initialize_database()
-    def seed_user(profile: dict[str, str]) -> str:
+
+    def seed_user(profile: dict[str, str], *, scopes: list[str] | None = None) -> str:
         return upsert_user_with_tokens(
             profile=profile,
             refresh_token=f"e2e-refresh-{profile['sub']}",
             access_token=f"e2e-access-{profile['sub']}",
             expires_in=3600,
-            scopes=settings.base_scopes,
+            scopes=settings.base_scopes if scopes is None else scopes,
         )
 
     def write_state(name: str, user_id: str) -> None:
@@ -119,6 +121,12 @@ def seed_sessions(auth_dir: Path) -> None:
     user_id = seed_user(E2E_USER)
     for name in ("user.json", "signout.json"):
         write_state(name, user_id)
+
+    legacy_id = seed_user(
+        {"sub": "legacy-scope", "email": "older-permissions@example.com", "name": "Workspace Tester", "picture": ""},
+        scopes=["openid", "email", "profile", "https://mail.google.com/"],
+    )
+    write_state("legacy-scope.json", legacy_id)
 
     for project in ("desktop-1280", "mobile-360"):
         for retry in range(2):

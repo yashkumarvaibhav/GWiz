@@ -139,6 +139,14 @@ jobs:
           # Successful runs can leave only .last-run.json in test-results.
           include-hidden-files: true
           retention-days: 7
+      - name: Upload route authentication screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: route-auth-screenshots
+          path: frontend/test-results/**/route-auth-*.png
+          if-no-files-found: error
+          retention-days: 7
 
   release:
     needs: [lint, backend, frontend, e2e]

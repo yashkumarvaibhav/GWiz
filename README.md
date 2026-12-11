@@ -1,5 +1,7 @@
 # Workspace Chat Companion
 
+[![CI](https://github.com/yashkumarvaibhav/GWiz/actions/workflows/ci.yml/badge.svg)](https://github.com/yashkumarvaibhav/GWiz/actions/workflows/ci.yml)
+
 > A reviewable, human-in-the-loop assistant for Google Workspace. Reads natural-language requests, explains what it understood, prepares the next action — and only acts after you approve.
 
 Built at [IIIT Delhi](https://www.iiitd.ac.in/) Research Platform. Combines a per-user OAuth chat companion (rich Gmail / Calendar / Drive panels, multi-session chat) with a planner-agent (intent extraction, scheduling, document summarisation, NASA-TLX research instrument, telemetry).
@@ -23,7 +25,7 @@ Built at [IIIT Delhi](https://www.iiitd.ac.in/) Research Platform. Combines a pe
 10. [Docker](#docker)
 11. [Folder structure](#folder-structure)
 12. [API surface](#api-surface)
-13. [Testing](#testing)
+13. [Development](#development)
 14. [Troubleshooting](#troubleshooting)
 15. [Contributing](#contributing)
 
@@ -806,14 +808,26 @@ Quick reference. See OpenAPI docs at `http://localhost:8000/docs` once the backe
 
 ---
 
-## Testing
+## Development
+
+From the repository root, install the locked Python dependencies and run the backend checks.
 
 ```bash
+uv sync --frozen --extra dev
 . .venv/bin/activate
-pytest -q
+ruff check backend tests
+pytest -n auto
 ```
 
-All tests should pass (about 760; 2 live-integration tests are skipped unless real credentials are configured). The full suite takes several minutes.
+With Node.js 22, install the locked frontend dependencies and run the browser smoke tests. Playwright starts the local fake server for these tests.
+
+```bash
+cd frontend
+npm ci
+npm run typecheck
+npx playwright install --with-deps chromium
+npm run build:static && npm run test:e2e
+```
 
 Compile-check:
 

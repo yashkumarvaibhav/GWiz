@@ -59,7 +59,7 @@ relative_files = true
 
 [tool.coverage.report]
 show_missing = true
-fail_under = 66
+fail_under = 77
 
 [tool.ruff]
 target-version = "py311"

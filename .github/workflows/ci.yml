@@ -26,7 +26,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: ${{ env.UV_VERSION }}
-          python-version: "3.11"
+          python-version: "3.12"
           cache-dependency-glob: uv.lock
       - run: uv sync --frozen --extra dev
       - run: uv run --no-sync ruff check backend tests
@@ -44,6 +44,10 @@ jobs:
   backend:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
     env:
       RUN_LIVE_INTEGRATION: "0"
     steps:
@@ -53,7 +57,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: ${{ env.UV_VERSION }}
-          python-version: "3.11"
+          python-version: ${{ matrix.python-version }}
           cache-dependency-glob: uv.lock
       - run: uv sync --frozen --extra dev
       - name: Run all backend tests with coverage
@@ -64,7 +68,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: backend-reports
+          name: backend-reports-py${{ matrix.python-version }}
           path: |
             junit.xml
             coverage.xml
@@ -105,7 +109,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: ${{ env.UV_VERSION }}
-          python-version: "3.11"
+          python-version: "3.12"
           cache-dependency-glob: uv.lock
       - run: npm ci
         working-directory: frontend

@@ -185,7 +185,9 @@ def test_legacy_send_normalizes_message_receipt(urlopen):
             "missing scope",
         ),
         (URLError(TimeoutError("read deadline")), "network_error", "read deadline"),
+        (TimeoutError("read deadline"), "network_error", "read deadline"),
         (b"<html>bad gateway</html>", "serialization_error", "Expecting value"),
+        (b'[{"id":"m1"}]', "serialization_error", "Expected a JSON object"),
     ],
 )
 def test_live_mode_preserves_failed_google_result(urlopen, monkeypatch, reply, category, detail):
@@ -223,6 +225,21 @@ def test_router_only_uses_mock_when_policy_allows_it(urlopen, monkeypatch, mode,
     else:
         assert result.stderr == "Running in mock mode."
         assert result.parsed_payload["title"] == "Call dentist"
+
+
+def test_hybrid_router_can_fall_back_after_a_bare_timeout(urlopen, monkeypatch):
+    calls, replies = urlopen
+    replies.append(TimeoutError("read deadline"))
+    monkeypatch.setenv("WORKSPACE_DATA_MODE", "hybrid")
+    router = fallback.WorkspaceFallbackRouter(fallback.RawWorkspaceAPIClient("fake-token"))
+
+    result = router.handle("docs-get-document", {"document_id": "doc-1"})
+
+    assert len(calls) == 1
+    assert result.success and result.execution_layer == "mock"
+    assert result.error_category == "network_error"
+    assert "read deadline" in result.stderr and "Falling back to mock mode" in result.stderr
+    assert result.parsed_payload["document_id"] == "doc-1"
 
 
 def test_unsupported_action_keeps_api_error_when_mock_cannot_handle_it(urlopen):

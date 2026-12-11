@@ -91,7 +91,7 @@ class RawWorkspaceAPIClient:
                 execution_layer="api",
                 error_category="http_error",
             )
-        except error.URLError as exc:
+        except (error.URLError, TimeoutError) as exc:
             return CommandResult(
                 success=False,
                 command=["raw-api", action],
@@ -134,7 +134,10 @@ class RawWorkspaceAPIClient:
         )
         with request.urlopen(req, timeout=self._timeout_seconds) as response:  # noqa: S310  Fixed HTTPS Google endpoints.
             payload = response.read().decode("utf-8")
-        return json.loads(payload) if payload else {}
+        decoded = json.loads(payload) if payload else {}
+        if not isinstance(decoded, dict):
+            raise ValueError("Expected a JSON object from the Google Workspace API.")
+        return decoded
 
     @staticmethod
     def _build_request_parts(spec: ApiSpec, action: str, params: dict[str, str]) -> tuple[str, bytes | None]:

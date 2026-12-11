@@ -20,22 +20,18 @@ during M2 (planner always bypasses).
 from __future__ import annotations
 
 from contextlib import contextmanager
-import tempfile
 import threading
 import time
 import json
 from datetime import UTC, datetime
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
 from backend.agents import planner as planner_module
-from backend.agents.saver import _reset_for_tests as reset_saver
-from backend.agents.saver import setup_saver
 from backend.chat_engine import TurnResult
 from backend.config.config import get_settings
-from backend.persistence.db import connect, initialize_database
+from backend.persistence.db import connect
 from backend.persistence.planner_runs import (
     create_planner_run,
     get_planner_run,
@@ -45,26 +41,12 @@ from backend.persistence.planner_runs import (
 
 
 @pytest.fixture
-def temp_db_and_saver(monkeypatch: pytest.MonkeyPatch):
-    tmpdir = tempfile.mkdtemp()
-    db_path = Path(tmpdir) / "toggle_test.db"
-    get_settings.cache_clear()
-    settings = get_settings()
-    monkeypatch.setattr(settings, "database_path", db_path, raising=True)
-    initialize_database()
-    reset_saver()
-    setup_saver()
-    planner_module._reset_for_tests()
-    # Default planner provider to None for these tests — otherwise the M3.3
-    # decompose_classify node would hit a real Gemini API call when
-    # GEMINI_API_KEY is configured in .env. The None-provider safe default
-    # always returns bypass=True, which is what these tests expect.
+def temp_db_and_saver(temp_db_and_saver, monkeypatch: pytest.MonkeyPatch):
+    # The None-provider default makes the planner bypass without calling Gemini.
     import backend.agents.planner_graph as planner_graph_module
+
     monkeypatch.setattr(planner_graph_module, "_get_planner_provider", lambda: None)
-    yield settings
-    planner_module._reset_for_tests()
-    reset_saver()
-    get_settings.cache_clear()
+    return temp_db_and_saver
 
 
 @pytest.fixture

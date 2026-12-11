@@ -15,7 +15,6 @@ from backend.persistence.db import (
     delete_memory_entry,
     get_memory_entry,
     get_user_preferences,
-    initialize_database,
     list_memory_entries,
     upsert_memory_entry,
     upsert_user_preferences,
@@ -23,7 +22,6 @@ from backend.persistence.db import (
 
 
 def _create_test_user(user_id: str, email: str) -> None:
-    initialize_database()
     with connect() as connection:
         connection.execute(
             "INSERT OR IGNORE INTO users (id, google_sub, email, created_at) VALUES (?, ?, ?, ?)",

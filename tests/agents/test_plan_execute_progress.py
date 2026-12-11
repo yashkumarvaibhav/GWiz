@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import json
 import sqlite3
-import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -43,25 +42,11 @@ from backend.agents.planner_graph import (
     plan,
 )
 from backend.chat_engine import TurnResult, ToolExecution
-from backend.config.config import get_settings
 from backend.persistence.db import (
     compute_confirmation_nonce,
     connect,
     get_or_create_confirmation_for_planner_step,
-    initialize_database,
 )
-
-
-@pytest.fixture
-def temp_db(monkeypatch: pytest.MonkeyPatch) -> Path:
-    tmpdir = tempfile.mkdtemp()
-    db_path = Path(tmpdir) / "m34.db"
-    get_settings.cache_clear()
-    settings = get_settings()
-    monkeypatch.setattr(settings, "database_path", db_path, raising=True)
-    initialize_database()
-    yield db_path
-    get_settings.cache_clear()
 
 
 def _seed_user_session_message(

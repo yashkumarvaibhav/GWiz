@@ -14,31 +14,16 @@ proceed; the other gets HTTP 409.
 from __future__ import annotations
 
 import json
-import tempfile
 import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
-from backend.config.config import get_settings
 from backend.persistence.db import (
     claim_pending_confirmation,
     connect,
-    initialize_database,
 )
-
-
-@pytest.fixture
-def temp_db(monkeypatch: pytest.MonkeyPatch) -> Path:
-    tmpdir = tempfile.mkdtemp()
-    db_path = Path(tmpdir) / "fix2.db"
-    get_settings.cache_clear()
-    s = get_settings()
-    monkeypatch.setattr(s, "database_path", db_path, raising=True)
-    initialize_database()
-    yield db_path
-    get_settings.cache_clear()
 
 
 def _seed_pending_conf(

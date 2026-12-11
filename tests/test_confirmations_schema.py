@@ -12,7 +12,6 @@ M0.5. Verifies:
 from __future__ import annotations
 
 import sqlite3
-import tempfile
 from pathlib import Path
 
 import pytest
@@ -22,17 +21,17 @@ from backend.persistence.db import connect, initialize_database
 
 
 @pytest.fixture
-def temp_db(monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Point Settings.database_path at a fresh on-disk DB for this test."""
-    tmpdir = tempfile.mkdtemp()
-    db_path = Path(tmpdir) / "test_phase7.db"
-    # Force a fresh Settings instance and patch the database_path.
-    get_settings.cache_clear()
-    settings = get_settings()
-    monkeypatch.setattr(settings, "database_path", db_path, raising=True)
-    initialize_database()
-    yield db_path
-    get_settings.cache_clear()
+def temp_db(tmp_path: Path):
+    """Exercise schema initialization on an empty file in each schema test."""
+    db_path = tmp_path / "test_phase7.db"
+    try:
+        with pytest.MonkeyPatch.context() as env:
+            env.setenv("DATABASE_PATH", str(db_path))
+            get_settings.cache_clear()
+            initialize_database()
+            yield db_path
+    finally:
+        get_settings.cache_clear()
 
 
 def _insert_user_and_session(conn: sqlite3.Connection) -> tuple[str, str]:

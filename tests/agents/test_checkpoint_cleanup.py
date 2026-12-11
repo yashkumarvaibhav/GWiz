@@ -9,9 +9,7 @@ went away.
 
 from __future__ import annotations
 
-import tempfile
 from datetime import UTC, datetime
-from pathlib import Path
 from contextlib import contextmanager
 
 import pytest
@@ -21,31 +19,11 @@ from langgraph.types import interrupt
 
 import backend.agents.planner as planner_module
 from backend.agents.saver import (
-    _reset_for_tests,
     get_checkpointer,
     saver_lock,
-    setup_saver,
 )
-from backend.config.config import get_settings
-from backend.persistence.db import connect, initialize_database
+from backend.persistence.db import connect
 from backend.persistence.planner_runs import create_planner_run, update_status
-
-
-@pytest.fixture
-def temp_db_and_saver(monkeypatch: pytest.MonkeyPatch):
-    tmpdir = tempfile.mkdtemp()
-    db_path = Path(tmpdir) / "fix6.db"
-    get_settings.cache_clear()
-    s = get_settings()
-    monkeypatch.setattr(s, "database_path", db_path, raising=True)
-    initialize_database()
-    _reset_for_tests()
-    setup_saver()
-    planner_module._reset_for_tests()
-    yield s
-    planner_module._reset_for_tests()
-    _reset_for_tests()
-    get_settings.cache_clear()
 
 
 def _seed_session_with_pending_clarify(thread_id: str) -> None:

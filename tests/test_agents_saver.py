@@ -12,7 +12,6 @@ Phase 7 M2.1. Verifies:
 from __future__ import annotations
 
 import sqlite3
-import tempfile
 from pathlib import Path
 
 import pytest
@@ -31,16 +30,18 @@ from backend.config.config import get_settings
 
 
 @pytest.fixture
-def temp_db(monkeypatch: pytest.MonkeyPatch) -> Path:
-    tmpdir = tempfile.mkdtemp()
-    db_path = Path(tmpdir) / "saver_test.db"
-    get_settings.cache_clear()
-    settings = get_settings()
-    monkeypatch.setattr(settings, "database_path", db_path, raising=True)
+def temp_db(tmp_path: Path):
+    """Let the saver create its own tables in a new database."""
+    db_path = tmp_path / "saver_test.db"
     _reset_for_tests()
-    yield db_path
-    _reset_for_tests()
-    get_settings.cache_clear()
+    try:
+        with pytest.MonkeyPatch.context() as env:
+            env.setenv("DATABASE_PATH", str(db_path))
+            get_settings.cache_clear()
+            yield db_path
+    finally:
+        _reset_for_tests()
+        get_settings.cache_clear()
 
 
 def test_get_checkpointer_before_setup_raises(temp_db: Path) -> None:
@@ -133,10 +134,9 @@ def test_saver_lock_is_a_context_manager(temp_db: Path) -> None:
         pass  # can acquire again after release
 
 
-def test_setup_creates_db_parent_dirs(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_setup_creates_db_parent_dirs(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Setup must create missing parent directories for the DB path."""
-    tmpdir = tempfile.mkdtemp()
-    db_path = Path(tmpdir) / "nested" / "deeper" / "saver.db"
+    db_path = tmp_path / "nested" / "deeper" / "saver.db"
     assert not db_path.parent.exists()
     get_settings.cache_clear()
     settings = get_settings()

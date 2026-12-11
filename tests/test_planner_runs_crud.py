@@ -16,14 +16,12 @@ Phase 7 M0.6. Verifies:
 from __future__ import annotations
 
 import sqlite3
-import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
-from backend.config.config import get_settings
-from backend.persistence.db import connect, initialize_database
+from backend.persistence.db import connect
 from backend.persistence.planner_runs import (
     _ALL_STATUSES,
     _LEGAL_TRANSITIONS,
@@ -34,18 +32,6 @@ from backend.persistence.planner_runs import (
     list_runs_for_session,
     update_status,
 )
-
-
-@pytest.fixture
-def temp_db(monkeypatch: pytest.MonkeyPatch) -> Path:
-    tmpdir = tempfile.mkdtemp()
-    db_path = Path(tmpdir) / "planner_runs_test.db"
-    get_settings.cache_clear()
-    settings = get_settings()
-    monkeypatch.setattr(settings, "database_path", db_path, raising=True)
-    initialize_database()
-    yield db_path
-    get_settings.cache_clear()
 
 
 def _seed_user_session_message(conn: sqlite3.Connection) -> tuple[str, str, str]:

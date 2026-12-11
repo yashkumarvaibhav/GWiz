@@ -16,9 +16,7 @@ Phase 7 M4.1. Verifies end-to-end:
 from __future__ import annotations
 
 import threading
-import tempfile
 from datetime import UTC, datetime
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -34,29 +32,10 @@ from backend.agents.planner_graph import (
     PlanStepOutput,
     SynthesizeOutput,
 )
-from backend.agents.saver import _reset_for_tests as reset_saver
-from backend.agents.saver import setup_saver
 from backend.chat_engine import TurnResult
 from backend.config.config import get_settings
-from backend.persistence.db import connect, initialize_database
+from backend.persistence.db import connect
 from backend.persistence.planner_runs import create_planner_run, get_planner_run, update_status
-
-
-@pytest.fixture
-def temp_db_and_saver(monkeypatch: pytest.MonkeyPatch):
-    tmpdir = tempfile.mkdtemp()
-    db_path = Path(tmpdir) / "m41.db"
-    get_settings.cache_clear()
-    settings = get_settings()
-    monkeypatch.setattr(settings, "database_path", db_path, raising=True)
-    initialize_database()
-    reset_saver()
-    setup_saver()
-    planner_module._reset_for_tests()
-    yield settings
-    planner_module._reset_for_tests()
-    reset_saver()
-    get_settings.cache_clear()
 
 
 def _seed(user_id: str = "u_c", session_id: str = "s_c", msg_id: str = "m_c") -> None:

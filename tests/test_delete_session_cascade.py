@@ -8,31 +8,15 @@ deleted messages before planner_runs.
 
 from __future__ import annotations
 
-import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
-import pytest
 
-from backend.config.config import get_settings
 from backend.persistence.db import (
     connect,
     delete_chat_session,
-    initialize_database,
 )
 from backend.persistence.planner_runs import create_planner_run, get_planner_run
-
-
-@pytest.fixture
-def temp_db(monkeypatch: pytest.MonkeyPatch) -> Path:
-    tmpdir = tempfile.mkdtemp()
-    db_path = Path(tmpdir) / "fix3.db"
-    get_settings.cache_clear()
-    s = get_settings()
-    monkeypatch.setattr(s, "database_path", db_path, raising=True)
-    initialize_database()
-    yield db_path
-    get_settings.cache_clear()
 
 
 def _seed_session_with_message(

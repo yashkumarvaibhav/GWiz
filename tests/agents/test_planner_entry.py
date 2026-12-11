@@ -18,42 +18,19 @@ Phase 7 M2.3. Verifies:
 from __future__ import annotations
 
 import json
-import tempfile
 from datetime import UTC, datetime
-from pathlib import Path
 
 import pytest
 from langgraph.errors import GraphInterrupt
 
 import backend.agents.planner as planner_module
-from backend.agents import planner as planner_mod
-from backend.agents.saver import _reset_for_tests as reset_saver
-from backend.agents.saver import setup_saver
 from backend.chat_engine import TurnResult
-from backend.config.config import get_settings
-from backend.persistence.db import connect, initialize_database
+from backend.persistence.db import connect
 from backend.persistence.planner_runs import (
     create_planner_run,
     get_planner_run,
     update_status,
 )
-
-
-@pytest.fixture
-def temp_db_with_saver(monkeypatch: pytest.MonkeyPatch) -> Path:
-    tmpdir = tempfile.mkdtemp()
-    db_path = Path(tmpdir) / "planner_test.db"
-    get_settings.cache_clear()
-    settings = get_settings()
-    monkeypatch.setattr(settings, "database_path", db_path, raising=True)
-    initialize_database()
-    reset_saver()
-    setup_saver()
-    planner_mod._reset_for_tests()
-    yield db_path
-    planner_mod._reset_for_tests()
-    reset_saver()
-    get_settings.cache_clear()
 
 
 def _seed_user_session_message(
@@ -113,7 +90,7 @@ def _stub_handle_chat_turn(
 
 
 def test_bypass_creates_planner_run_and_calls_simple_loop(
-    temp_db_with_saver: Path, monkeypatch: pytest.MonkeyPatch
+    temp_db_and_saver, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _seed_user_session_message()
     call_log = _stub_handle_chat_turn(monkeypatch, assistant_content="hello from bypass")
@@ -146,7 +123,7 @@ def test_bypass_creates_planner_run_and_calls_simple_loop(
 
 
 def test_bypass_thread_id_matches_session_message_format(
-    temp_db_with_saver: Path, monkeypatch: pytest.MonkeyPatch
+    temp_db_and_saver, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _seed_user_session_message()
     _stub_handle_chat_turn(monkeypatch)
@@ -168,7 +145,7 @@ def test_bypass_thread_id_matches_session_message_format(
 
 
 def test_recursion_error_falls_back_to_simple_loop(
-    temp_db_with_saver: Path, monkeypatch: pytest.MonkeyPatch
+    temp_db_and_saver, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _seed_user_session_message()
     call_log = _stub_handle_chat_turn(monkeypatch, assistant_content="fallback ok")
@@ -195,7 +172,7 @@ def test_recursion_error_falls_back_to_simple_loop(
 
 
 def test_generic_exception_falls_back_to_simple_loop(
-    temp_db_with_saver: Path, monkeypatch: pytest.MonkeyPatch
+    temp_db_and_saver, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _seed_user_session_message()
     _stub_handle_chat_turn(monkeypatch, assistant_content="fallback")
@@ -222,7 +199,7 @@ def test_generic_exception_falls_back_to_simple_loop(
 
 
 def test_graph_interrupt_converted_to_turn_result_for_clarify(
-    temp_db_with_saver: Path, monkeypatch: pytest.MonkeyPatch
+    temp_db_and_saver, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """M4.1: process_turn catches GraphInterrupt and returns a TurnResult
     with structural metadata. api/sessions.py and the clarifications
@@ -279,7 +256,7 @@ def test_graph_interrupt_converted_to_turn_result_for_clarify(
 
 
 def test_new_turn_abandons_pending_interrupted_clarify(
-    temp_db_with_saver: Path, monkeypatch: pytest.MonkeyPatch
+    temp_db_and_saver, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _seed_user_session_message()
     # Add a second message for the new turn
@@ -320,7 +297,7 @@ def test_new_turn_abandons_pending_interrupted_clarify(
 
 
 def test_new_turn_does_NOT_abandon_pending_interrupted_confirm(
-    temp_db_with_saver: Path, monkeypatch: pytest.MonkeyPatch
+    temp_db_and_saver, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """PHASE-07.14: confirmations are NOT auto-cancelled by a new turn."""
     _seed_user_session_message()

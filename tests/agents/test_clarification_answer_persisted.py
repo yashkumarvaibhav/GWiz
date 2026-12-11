@@ -14,9 +14,7 @@ session reload the user saw both stacked.
 from __future__ import annotations
 
 import json
-import tempfile
 from datetime import UTC, datetime
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -32,29 +30,14 @@ from backend.agents.planner_graph import (
     PlanStepOutput,
     SynthesizeOutput,
 )
-from backend.agents.saver import _reset_for_tests as reset_saver
-from backend.agents.saver import setup_saver
 from backend.chat_engine import TurnResult
-from backend.config.config import get_settings
-from backend.persistence.db import connect, initialize_database
+from backend.persistence.db import connect
 
 
 @pytest.fixture
-def temp_db_and_saver(monkeypatch: pytest.MonkeyPatch):
-    tmpdir = tempfile.mkdtemp()
-    db_path = Path(tmpdir) / "fix89.db"
-    get_settings.cache_clear()
-    s = get_settings()
-    monkeypatch.setattr(s, "database_path", db_path, raising=True)
-    monkeypatch.setattr(s, "chat_planner_mode", "on", raising=True)
-    initialize_database()
-    reset_saver()
-    setup_saver()
-    planner_module._reset_for_tests()
-    yield s
-    planner_module._reset_for_tests()
-    reset_saver()
-    get_settings.cache_clear()
+def temp_db_and_saver(temp_db_and_saver, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(temp_db_and_saver, "chat_planner_mode", "on", raising=True)
+    return temp_db_and_saver
 
 
 def _seed() -> tuple[str, str]:

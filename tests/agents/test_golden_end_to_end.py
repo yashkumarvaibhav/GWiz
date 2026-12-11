@@ -20,9 +20,7 @@ patched to return canned TurnResults per step.
 
 from __future__ import annotations
 
-import tempfile
 from datetime import UTC, datetime
-from pathlib import Path
 
 import pytest
 
@@ -37,29 +35,9 @@ from backend.agents.planner_graph import (
     ProgressDecisionOutput,
     SynthesizeOutput,
 )
-from backend.agents.saver import _reset_for_tests as reset_saver
-from backend.agents.saver import setup_saver
 from backend.chat_engine import TurnResult, ToolExecution
-from backend.config.config import get_settings
-from backend.persistence.db import connect, initialize_database
+from backend.persistence.db import connect
 from backend.persistence.planner_runs import get_planner_run
-
-
-@pytest.fixture
-def temp_db_and_saver(monkeypatch: pytest.MonkeyPatch):
-    tmpdir = tempfile.mkdtemp()
-    db_path = Path(tmpdir) / "golden.db"
-    get_settings.cache_clear()
-    settings = get_settings()
-    monkeypatch.setattr(settings, "database_path", db_path, raising=True)
-    initialize_database()
-    reset_saver()
-    setup_saver()
-    planner_module._reset_for_tests()
-    yield settings
-    planner_module._reset_for_tests()
-    reset_saver()
-    get_settings.cache_clear()
 
 
 def _seed_user_session_message(message_id: str = "msg_golden") -> tuple[str, str, str]:

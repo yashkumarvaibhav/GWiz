@@ -122,30 +122,15 @@ def test_history_excerpt_empty_for_empty_history() -> None:
 
 
 def test_planner_state_carries_history_through_process_turn(
-    monkeypatch: pytest.MonkeyPatch,
+    temp_db_and_saver, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """End-to-end-ish: process_turn must seed PlannerState with the
     conversation_history it was given, so downstream nodes (especially
     decompose) can resolve pronoun references."""
     import backend.agents.planner as planner_module
-    import tempfile
     from datetime import UTC, datetime
-    from pathlib import Path
-    from backend.config.config import get_settings
-    from backend.persistence.db import connect, initialize_database
-    from backend.agents.saver import _reset_for_tests, setup_saver
+    from backend.persistence.db import connect
     from backend.agents.planner_graph import BypassDecision
-
-    # Set up DB + saver FIRST so _get_graph() can read the checkpointer
-    tmpdir = tempfile.mkdtemp()
-    db_path = Path(tmpdir) / "ctx.db"
-    get_settings.cache_clear()
-    s = get_settings()
-    monkeypatch.setattr(s, "database_path", db_path, raising=True)
-    initialize_database()
-    _reset_for_tests()
-    setup_saver()
-    planner_module._reset_for_tests()
 
     captured_state: dict[str, Any] = {}
 

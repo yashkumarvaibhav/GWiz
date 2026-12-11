@@ -13,8 +13,6 @@ The endpoint reads that and validates before resuming.
 from __future__ import annotations
 
 import json
-import tempfile
-from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
@@ -23,20 +21,6 @@ from backend.api.clarifications import (
     ClarificationAnswer,
     _validate_clarification_answer,
 )
-from backend.config.config import get_settings
-from backend.persistence.db import initialize_database
-
-
-@pytest.fixture
-def temp_db(monkeypatch: pytest.MonkeyPatch) -> Path:
-    tmpdir = tempfile.mkdtemp()
-    db_path = Path(tmpdir) / "fix7.db"
-    get_settings.cache_clear()
-    s = get_settings()
-    monkeypatch.setattr(s, "database_path", db_path, raising=True)
-    initialize_database()
-    yield db_path
-    get_settings.cache_clear()
 
 
 def _run_with_pending(meta: dict) -> dict:

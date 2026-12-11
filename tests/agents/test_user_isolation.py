@@ -14,20 +14,12 @@ behind WORKSPACE_AGENT_LEGACY_ENABLED.
 
 from __future__ import annotations
 
-import tempfile
 from datetime import UTC, datetime
-from pathlib import Path
 
-import pytest
 
-import backend.agents.planner as planner_module
-from backend.agents.saver import _reset_for_tests as reset_saver
-from backend.agents.saver import setup_saver
-from backend.config.config import get_settings
 from backend.persistence.db import (
     connect,
     get_or_create_confirmation_for_planner_step,
-    initialize_database,
     list_memory_entries,
     upsert_memory_entry,
 )
@@ -35,23 +27,6 @@ from backend.persistence.planner_runs import (
     create_planner_run,
     list_runs_for_session,
 )
-
-
-@pytest.fixture
-def temp_db_and_saver(monkeypatch: pytest.MonkeyPatch):
-    tmpdir = tempfile.mkdtemp()
-    db_path = Path(tmpdir) / "isolation.db"
-    get_settings.cache_clear()
-    settings = get_settings()
-    monkeypatch.setattr(settings, "database_path", db_path, raising=True)
-    initialize_database()
-    reset_saver()
-    setup_saver()
-    planner_module._reset_for_tests()
-    yield settings
-    planner_module._reset_for_tests()
-    reset_saver()
-    get_settings.cache_clear()
 
 
 def _seed_user(user_id: str, session_id: str, message_id: str) -> None:

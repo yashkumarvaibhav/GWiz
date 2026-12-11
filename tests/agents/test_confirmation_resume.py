@@ -15,9 +15,7 @@ Phase 7 M4.2. Verifies:
 
 from __future__ import annotations
 
-import tempfile
 from datetime import UTC, datetime
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -28,33 +26,12 @@ import backend.api.confirmations as confirmations_module
 from backend.agents.planner_graph import (
     SynthesizeOutput,
 )
-from backend.agents.saver import _reset_for_tests as reset_saver
-from backend.agents.saver import setup_saver
 from backend.chat_engine import TurnResult, ToolExecution
-from backend.config.config import get_settings
 from backend.persistence.db import (
     compute_confirmation_nonce,
     connect,
     get_or_create_confirmation_for_planner_step,
-    initialize_database,
 )
-
-
-@pytest.fixture
-def temp_db_and_saver(monkeypatch: pytest.MonkeyPatch):
-    tmpdir = tempfile.mkdtemp()
-    db_path = Path(tmpdir) / "m42.db"
-    get_settings.cache_clear()
-    settings = get_settings()
-    monkeypatch.setattr(settings, "database_path", db_path, raising=True)
-    initialize_database()
-    reset_saver()
-    setup_saver()
-    planner_module._reset_for_tests()
-    yield settings
-    planner_module._reset_for_tests()
-    reset_saver()
-    get_settings.cache_clear()
 
 
 def _seed(user_id: str = "u_r", session_id: str = "s_r", msg_id: str = "m_r") -> None:

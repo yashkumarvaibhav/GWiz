@@ -12,6 +12,7 @@ planner would silently double-write the user message on every step.
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 from unittest.mock import patch
 
@@ -141,3 +142,30 @@ def test_run_existing_turn_path_is_importable_from_chat_engine() -> None:
 def test_handle_chat_turn_is_importable_from_chat_engine() -> None:
     from backend.chat_engine import handle_chat_turn as direct
     assert callable(direct)
+
+
+def test_handle_chat_turn_logs_provider_failure_and_keeps_fallback_reply(caplog: pytest.LogCaptureFixture) -> None:
+    user_message = "Can you help with my private project outline?"
+    provider_error = RuntimeError("Provider unavailable")
+
+    with patch.object(chat_engine_module, "get_llm_provider") as get_provider:
+        provider = get_provider.return_value
+        provider.generate_content.side_effect = provider_error
+        result = chat_engine_module.handle_chat_turn(
+            user_id="u1",
+            user_email="u1@example.com",
+            granted_scopes=[],
+            user_message=user_message,
+            conversation_history=[{"role": "user", "content": user_message}],
+        )
+        provider.generate_content.assert_called_once()
+
+    assert result == TurnResult(
+        assistant_content="I could not reach the configured LLM planner right now. Please try again in a moment.",
+        tool_calls=[],
+    )
+    [record] = [record for record in caplog.records if record.name == chat_engine_module.__name__]
+    assert record.levelno == logging.ERROR
+    assert record.getMessage() == "LLM chat turn failed. Trying the read-only fallback."
+    assert record.exc_info is not None and record.exc_info[1] is provider_error
+    assert user_message not in caplog.text

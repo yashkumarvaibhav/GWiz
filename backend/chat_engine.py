@@ -7063,6 +7063,7 @@ def handle_chat_turn(
             return handle_read_only_turn(user_id=user_id, user_message=user_message)
         return llm_result
     except Exception:
+        logger.exception("LLM chat turn failed. Trying the read-only fallback.")
         try:
             fallback = handle_read_only_turn(user_id=user_id, user_message=user_message)
         except Exception as fallback_exc:

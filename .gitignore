@@ -15,6 +15,9 @@ env/
 
 # Node
 node_modules/
+frontend/test-results/
+frontend/playwright-report/
+frontend/e2e/.auth/
 .npm/
 .pnpm-store/
 

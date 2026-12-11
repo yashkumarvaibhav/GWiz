@@ -6,7 +6,10 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "build:static": "vite build && node -e \"const fs=require('node:fs');fs.rmSync('../backend/static',{recursive:true,force:true});fs.cpSync('dist','../backend/static',{recursive:true})\"",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p e2e/tsconfig.json",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@fontsource/newsreader": "^5.2.10",
@@ -21,6 +24,8 @@
     "zustand": "^4.5.5"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.0",
+    "@types/node": "^22.20.8",
     "@types/react": "^18.3.11",
     "@types/react-dom": "^18.3.0",
     "@vitejs/plugin-react": "^4.3.3",

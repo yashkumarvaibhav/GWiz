@@ -17,15 +17,42 @@
     <h2>Google data we access</h2>
     <p>Google Sign-In provides your Google account ID, email address, name, and profile picture. The Workspace permissions you grant and the permissions on your Google account determine what GWiz can access.</p>
     <ul>
-      <li><strong>Gmail</strong> — messages, threads, attachments, drafts, and labels for reading, organizing, drafting, and sending mail.</li>
-      <li><strong>Calendar and Meet</strong> — calendars, availability, events, attendees, and Meet links in Calendar events and Chat. GWiz can add a Meet link when you create a Calendar event.</li>
-      <li><strong>Drive, Docs, Sheets, and Slides</strong> — file metadata and contents, documents, spreadsheets, and presentations for finding, reading, creating, and editing files.</li>
-      <li><strong>Tasks and People</strong> — task lists and tasks, contacts, other contacts, and Workspace directory profiles for task management and looking up people.</li>
-      <li><strong>Chat</strong> — spaces, members, messages, reactions, custom emoji, read state, and space settings for using and managing Chat.</li>
-      <li><strong>Classroom and Forms</strong> — courses, announcements, coursework, materials, rosters, guardian links, profile information, submissions, topics, and Classroom notification settings where available. GWiz can also access form definitions and read responses.</li>
-      <li><strong>Workspace administration</strong> — the default permission bundle also requests Admin Directory permissions for organization, account, group, device, printer, role, and resource management. Google limits access to accounts with the required privileges.</li>
+      <li><strong>Gmail</strong> — messages, threads, attachments, drafts, and labels for reading, organizing, drafting, and sending mail. Removing mail uses Gmail Trash.</li>
+      <li><strong>Calendar</strong> — your calendar list, event details, attendees, and free/busy availability for scheduling and managing events. GWiz can add a Google Meet link to a Calendar event and display Meet links found in Calendar and Chat.</li>
+      <li><strong>Drive</strong> — accessible file metadata and contents for finding, reading, creating, editing, and organizing files. Drive permission also covers the files GWiz opens or edits through Docs, Sheets, and Slides.</li>
+      <li><strong>Tasks and People</strong> — task lists and tasks, contacts you save, other contacts, and Workspace directory profiles. GWiz can manage tasks and saved contacts, and read other contacts and directory profiles when looking up people.</li>
+      <li><strong>Chat</strong> — reading spaces, memberships, and messages, and sending messages you approve.</li>
+      <li><strong>Classroom</strong> — read access to courses, announcements, classwork materials, coursework and grades, submissions, rosters, and class members’ email addresses and profile photos. Google limits the records you can see based on your role in each class.</li>
     </ul>
-    <p>The default permission bundle requests no dedicated Meet or Apps Script API permission. Drive permissions can cover files associated with Apps Script projects.</p>
+    <details>
+      <summary>Exact Google OAuth permissions</summary>
+      <ul id="google-oauth-scopes">
+        <li><code>openid</code></li>
+        <li><code>email</code></li>
+        <li><code>profile</code></li>
+        <li><code>https://www.googleapis.com/auth/gmail.modify</code></li>
+        <li><code>https://www.googleapis.com/auth/calendar.events</code></li>
+        <li><code>https://www.googleapis.com/auth/calendar.calendarlist.readonly</code></li>
+        <li><code>https://www.googleapis.com/auth/calendar.events.freebusy</code></li>
+        <li><code>https://www.googleapis.com/auth/drive</code></li>
+        <li><code>https://www.googleapis.com/auth/tasks</code></li>
+        <li><code>https://www.googleapis.com/auth/contacts</code></li>
+        <li><code>https://www.googleapis.com/auth/contacts.other.readonly</code></li>
+        <li><code>https://www.googleapis.com/auth/directory.readonly</code></li>
+        <li><code>https://www.googleapis.com/auth/chat.spaces.readonly</code></li>
+        <li><code>https://www.googleapis.com/auth/chat.memberships.readonly</code></li>
+        <li><code>https://www.googleapis.com/auth/chat.messages.readonly</code></li>
+        <li><code>https://www.googleapis.com/auth/chat.messages.create</code></li>
+        <li><code>https://www.googleapis.com/auth/classroom.courses.readonly</code></li>
+        <li><code>https://www.googleapis.com/auth/classroom.announcements.readonly</code></li>
+        <li><code>https://www.googleapis.com/auth/classroom.courseworkmaterials.readonly</code></li>
+        <li><code>https://www.googleapis.com/auth/classroom.coursework.me.readonly</code></li>
+        <li><code>https://www.googleapis.com/auth/classroom.coursework.students.readonly</code></li>
+        <li><code>https://www.googleapis.com/auth/classroom.rosters.readonly</code></li>
+        <li><code>https://www.googleapis.com/auth/classroom.profile.emails</code></li>
+        <li><code>https://www.googleapis.com/auth/classroom.profile.photos</code></li>
+      </ul>
+    </details>
     <p>GWiz uses Google user data to show you your information and do what you ask. When the assistant proposes a send, creation, deletion, or other change, it waits for your confirmation. When you act directly in a Workspace panel, the control you choose authorizes that action. The Actions view can also read recent Gmail threads to surface items that need your attention.</p>
 
     <h2>What GWiz stores</h2>
@@ -34,7 +61,7 @@
       <li>Chat messages and context, tool requests and results, previews and decisions, execution records, action items, and planner state. These records can include Google data retrieved during your tasks.</li>
       <li>Your settings, preferences, and facts you save or ask the assistant to remember.</li>
       <li>Files you attach for use by the assistant, plus metadata such as names, sizes, and upload status. Staged files expire after 24 hours and are removed from disk during cleanup. A file you send to Google is also stored there.</li>
-      <li>NASA-TLX workload ratings you submit, including optional notes, and research telemetry and evaluation records such as task timings, review decisions, and interaction events. These help evaluate the workload and operation of the assistant.</li>
+      <li>NASA-TLX workload ratings you submit, including optional notes, and research telemetry and evaluation records such as task timings, review decisions, and interaction events. These help evaluate the workload and operation of the assistant. We associate submitted ratings and feedback with your signed-in account and session. Authorized operators can read the research records.</li>
     </ul>
 
     <h2>Where data is processed</h2>

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 from functools import lru_cache
 from pathlib import Path
 
@@ -18,64 +20,40 @@ except Exception:  # noqa: S110  Early dotenv loading is optional. Pydantic can 
 
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
-WORKSPACE_CLI_SCOPE_BUNDLE = [
-    "openid",
-    "email",
-    "profile",
-    "https://mail.google.com/",
-    "https://www.googleapis.com/auth/calendar",
+SIGN_IN_SCOPES = ("openid", "email", "profile")
+SIGN_IN_SCOPE_ALIASES = {
+    "https://www.googleapis.com/auth/userinfo.email": "email",
+    "https://www.googleapis.com/auth/userinfo.profile": "profile",
+}
+WORKSPACE_CLI_SCOPE_BUNDLE = (
+    *SIGN_IN_SCOPES,
+    "https://www.googleapis.com/auth/gmail.modify",
+    "https://www.googleapis.com/auth/calendar.events",
+    "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+    "https://www.googleapis.com/auth/calendar.events.freebusy",
     "https://www.googleapis.com/auth/drive",
-    "https://www.googleapis.com/auth/documents",
-    "https://www.googleapis.com/auth/spreadsheets",
-    "https://www.googleapis.com/auth/presentations",
     "https://www.googleapis.com/auth/tasks",
     "https://www.googleapis.com/auth/contacts",
     "https://www.googleapis.com/auth/contacts.other.readonly",
     "https://www.googleapis.com/auth/directory.readonly",
-    "https://www.googleapis.com/auth/forms.body",
-    "https://www.googleapis.com/auth/forms.responses.readonly",
-    "https://www.googleapis.com/auth/chat.spaces",
-    "https://www.googleapis.com/auth/chat.memberships",
-    "https://www.googleapis.com/auth/chat.messages",
+    "https://www.googleapis.com/auth/chat.spaces.readonly",
+    "https://www.googleapis.com/auth/chat.memberships.readonly",
+    "https://www.googleapis.com/auth/chat.messages.readonly",
     "https://www.googleapis.com/auth/chat.messages.create",
-    "https://www.googleapis.com/auth/chat.messages.reactions",
-    "https://www.googleapis.com/auth/chat.users.readstate",
-    "https://www.googleapis.com/auth/chat.users.sections",
-    "https://www.googleapis.com/auth/chat.users.spacesettings",
-    "https://www.googleapis.com/auth/chat.customemojis",
-    "https://www.googleapis.com/auth/chat.delete",
-    "https://www.googleapis.com/auth/chat.import",
-    "https://www.googleapis.com/auth/classroom.announcements",
-    "https://www.googleapis.com/auth/classroom.courses",
-    "https://www.googleapis.com/auth/classroom.courseworkmaterials",
-    "https://www.googleapis.com/auth/classroom.coursework.me",
-    "https://www.googleapis.com/auth/classroom.coursework.students",
-    "https://www.googleapis.com/auth/classroom.guardianlinks.students",
+    "https://www.googleapis.com/auth/classroom.courses.readonly",
+    "https://www.googleapis.com/auth/classroom.announcements.readonly",
+    "https://www.googleapis.com/auth/classroom.courseworkmaterials.readonly",
+    "https://www.googleapis.com/auth/classroom.coursework.me.readonly",
+    "https://www.googleapis.com/auth/classroom.coursework.students.readonly",
+    "https://www.googleapis.com/auth/classroom.rosters.readonly",
     "https://www.googleapis.com/auth/classroom.profile.emails",
     "https://www.googleapis.com/auth/classroom.profile.photos",
-    "https://www.googleapis.com/auth/classroom.push-notifications",
-    "https://www.googleapis.com/auth/classroom.rosters",
-    "https://www.googleapis.com/auth/classroom.student-submissions.me.readonly",
-    "https://www.googleapis.com/auth/classroom.student-submissions.students.readonly",
-    "https://www.googleapis.com/auth/classroom.topics",
-    "https://www.googleapis.com/auth/admin.chrome.printers",
-    "https://www.googleapis.com/auth/admin.directory.customer",
-    "https://www.googleapis.com/auth/admin.directory.device.chromeos",
-    "https://www.googleapis.com/auth/admin.directory.device.mobile",
-    "https://www.googleapis.com/auth/admin.directory.device.mobile.action",
-    "https://www.googleapis.com/auth/admin.directory.domain",
-    "https://www.googleapis.com/auth/admin.directory.group",
-    "https://www.googleapis.com/auth/admin.directory.group.member",
-    "https://www.googleapis.com/auth/admin.directory.orgunit",
-    "https://www.googleapis.com/auth/admin.directory.resource.calendar",
-    "https://www.googleapis.com/auth/admin.directory.rolemanagement",
-    "https://www.googleapis.com/auth/admin.directory.user",
-    "https://www.googleapis.com/auth/admin.directory.user.alias",
-    "https://www.googleapis.com/auth/admin.directory.user.security",
-    "https://www.googleapis.com/auth/admin.directory.userschema",
-]
-DEFAULT_SCOPES = " ".join(WORKSPACE_CLI_SCOPE_BUNDLE)
+)
 DEFAULT_SESSION_SECRET = "change-this-session-secret"  # noqa: S105  Default placeholder for local development.
+
+
+def normalize_google_scopes(scopes: Iterable[str]) -> set[str]:
+    return {SIGN_IN_SCOPE_ALIASES.get(scope, scope) for scope in scopes if scope}
 
 
 class Settings(BaseSettings):
@@ -96,7 +74,6 @@ class Settings(BaseSettings):
     oauth_state_cookie_name: str = "workspace_chat_oauth_state"
     google_client_id: str = Field("", env="GOOGLE_OAUTH_CLIENT_ID")
     google_client_secret: str = Field("", env="GOOGLE_OAUTH_CLIENT_SECRET")
-    google_oauth_scopes: str = DEFAULT_SCOPES
     app_token_key: str = ""
     app_session_secret: str = DEFAULT_SESSION_SECRET
     gemini_api_key: str = ""
@@ -166,7 +143,7 @@ class Settings(BaseSettings):
 
     @property
     def base_scopes(self) -> list[str]:
-        return [scope for scope in self.google_oauth_scopes.split() if scope]
+        return list(WORKSPACE_CLI_SCOPE_BUNDLE)
 
     @property
     def is_secure_cookie(self) -> bool:

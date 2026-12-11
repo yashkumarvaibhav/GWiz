@@ -5,7 +5,7 @@ import sqlite3
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from backend.config.config import get_settings
+from backend.config.config import get_settings, normalize_google_scopes
 from backend.persistence.crypto import encrypt_token
 from backend.persistence.ids import new_ulid
 
@@ -467,13 +467,15 @@ def upsert_user_with_tokens(
             )
 
         existing_tokens = connection.execute(
-            "SELECT refresh_token_enc FROM user_tokens WHERE user_id = ?",
+            "SELECT refresh_token_enc, scopes_csv FROM user_tokens WHERE user_id = ?",
             (user_id,),
         ).fetchone()
 
         if refresh_token:
             refresh_token_blob = encrypt_token(refresh_token)
         elif existing_tokens:
+            if not normalize_google_scopes(existing_tokens["scopes_csv"].split(",")) <= normalize_google_scopes(scopes):
+                raise ValueError("Google must issue a fresh refresh token for the narrowed permissions.")
             refresh_token_blob = existing_tokens["refresh_token_enc"]
         else:
             raise ValueError("Google did not return a refresh token")

@@ -4,7 +4,7 @@ from urllib.parse import urlencode
 
 import httpx
 
-from backend.config.config import get_settings
+from backend.config.config import SIGN_IN_SCOPES, get_settings, normalize_google_scopes
 
 
 GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -20,15 +20,18 @@ def build_google_auth_url(
     redirect_uri: str | None = None,
 ) -> str:
     settings = get_settings()
-    scopes = requested_scopes or settings.base_scopes
+    scopes = set(settings.base_scopes)
+    if requested_scopes is not None:
+        scopes.intersection_update(normalize_google_scopes(requested_scopes))
+        scopes.update(SIGN_IN_SCOPES)
     params = {
         "client_id": settings.google_client_id,
         "redirect_uri": redirect_uri or settings.google_redirect_uri,
         "response_type": "code",
-        "scope": " ".join(sorted(set(scopes))),
+        "scope": " ".join(sorted(scopes)),
         "state": state,
         "access_type": "offline",
-        "include_granted_scopes": "true",
+        "include_granted_scopes": "false",
         "prompt": "consent",
     }
     return f"{GOOGLE_AUTH_URL}?{urlencode(params)}"

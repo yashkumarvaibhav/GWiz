@@ -2312,23 +2312,32 @@ function genericPanelCollectionId(service: GenericPanelService, item: GenericPan
 
 const SESSION_PAGE_SIZE = 20;
 const GMAIL_PAGE_SIZE = 50;
-const MAIL_GOOGLE_SCOPE = "https://mail.google.com/";
 const GMAIL_MODIFY_SCOPE = "https://www.googleapis.com/auth/gmail.modify";
-const CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar";
+const CALENDAR_EVENT_SCOPE = "https://www.googleapis.com/auth/calendar.events";
+const CALENDAR_SCOPES = [
+  CALENDAR_EVENT_SCOPE,
+  "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+  "https://www.googleapis.com/auth/calendar.events.freebusy",
+];
 const CALENDAR_READ_SCOPE = "https://www.googleapis.com/auth/calendar.readonly";
 const DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file";
 const DRIVE_FULL_SCOPE = "https://www.googleapis.com/auth/drive";
 const CONTACTS_SCOPE = "https://www.googleapis.com/auth/contacts";
 const CONTACTS_READ_SCOPE = "https://www.googleapis.com/auth/contacts.readonly";
-const CLASSROOM_COURSES_SCOPE = "https://www.googleapis.com/auth/classroom.courses";
+const CLASSROOM_COURSES_SCOPE = "https://www.googleapis.com/auth/classroom.courses.readonly";
 const CLASSROOM_TEACHER_SCOPES = [
-  "https://www.googleapis.com/auth/classroom.coursework.students",
-  "https://www.googleapis.com/auth/classroom.rosters",
-  "https://www.googleapis.com/auth/classroom.student-submissions.students.readonly",
+  "https://www.googleapis.com/auth/classroom.coursework.students.readonly",
+  "https://www.googleapis.com/auth/classroom.rosters.readonly",
   "https://www.googleapis.com/auth/classroom.profile.emails",
   "https://www.googleapis.com/auth/classroom.profile.photos",
 ];
-const CHAT_SPACES_SCOPE = "https://www.googleapis.com/auth/chat.spaces";
+const CHAT_SPACES_SCOPE = "https://www.googleapis.com/auth/chat.spaces.readonly";
+const CHAT_SCOPES = [
+  CHAT_SPACES_SCOPE,
+  "https://www.googleapis.com/auth/chat.memberships.readonly",
+  "https://www.googleapis.com/auth/chat.messages.readonly",
+  "https://www.googleapis.com/auth/chat.messages.create",
+];
 const TASKS_SCOPE = "https://www.googleapis.com/auth/tasks";
 const SCOPE_ALIAS_GROUPS: string[][] = [
   ["email", "https://www.googleapis.com/auth/userinfo.email"],
@@ -5697,10 +5706,9 @@ export default function App() {
         <p>{emptyCopy}</p>
       </div>
     );
-  const hasGmailFullAccess = grantedScopes.includes(MAIL_GOOGLE_SCOPE);
-  const hasGmailAccess = hasGmailFullAccess || grantedScopes.includes(GMAIL_MODIFY_SCOPE);
-  const hasCalendarFullAccess = grantedScopes.includes(CALENDAR_SCOPE);
-  const hasCalendarAccess = hasCalendarFullAccess || grantedScopes.includes(CALENDAR_READ_SCOPE);
+  const hasGmailAccess = grantedScopes.includes(GMAIL_MODIFY_SCOPE);
+  const canEditCalendar = grantedScopes.includes(CALENDAR_EVENT_SCOPE);
+  const hasCalendarAccess = canEditCalendar || grantedScopes.includes(CALENDAR_READ_SCOPE);
   const hasDriveFileAccess = grantedScopes.includes(DRIVE_FILE_SCOPE);
   const hasDriveFullAccess = grantedScopes.includes(DRIVE_FULL_SCOPE);
   const hasPeopleAccess = grantedScopes.includes(CONTACTS_SCOPE) || grantedScopes.includes(CONTACTS_READ_SCOPE);
@@ -5710,50 +5718,43 @@ export default function App() {
   const hasChatAccess = grantedScopes.includes(CHAT_SPACES_SCOPE);
   const hasTasksAccess = grantedScopes.includes(TASKS_SCOPE);
   const missingRecommendedScopes = recommendedScopes.filter((scope) => !isScopeGranted(scope, grantedScopes));
-  const fullWorkspaceScopeNotice = missingRecommendedScopes.length > 0
+  const needsScopeReconnect = recommendedScopes.length > 0
+    && grantedScopes.some((scope) => !isScopeGranted(scope, recommendedScopes));
+  const workspaceScopeNotice = needsScopeReconnect
     ? {
-        title: "Full Workspace CLI access is still limited",
-        detail: `This account is missing ${missingRecommendedScopes.length} recommended permission${missingRecommendedScopes.length === 1 ? "" : "s"} for the broader gws CLI surface. Current Gmail, Calendar, or Drive features may still work, but wider Workspace commands can fail until the missing access is granted.`,
-        buttonLabel: "Grant full Workspace CLI access",
-        scopes: missingRecommendedScopes,
+        title: "Reconnect Google Workspace",
+        detail: "GWiz now requests fewer Google permissions. Reconnect to continue using Google Workspace features.",
+        buttonLabel: "Reconnect Google Workspace",
+        scopes: recommendedScopes,
       }
-    : null;
+    : missingRecommendedScopes.length > 0
+      ? {
+          title: "Google Workspace permissions are incomplete",
+          detail: "Grant the remaining permissions to use all connected Workspace features.",
+          buttonLabel: "Grant remaining Workspace access",
+          scopes: missingRecommendedScopes,
+        }
+      : null;
   const activeServiceScopeNotice = activeService === "gmail"
     ? !hasGmailAccess
       ? {
           tone: "missing",
           title: "Gmail access is missing",
-          detail: "Grant full Gmail access to browse mailbox threads here and keep the wider gws CLI Gmail command surface available.",
+          detail: "Grant Gmail access to read, organize, and send mail from GWiz.",
           buttonLabel: "Grant Gmail access",
-          scopes: [MAIL_GOOGLE_SCOPE],
+          scopes: [GMAIL_MODIFY_SCOPE],
         }
-      : !hasGmailFullAccess
-        ? {
-            tone: "advisory",
-            title: "Gmail access is limited",
-            detail: "Basic mailbox actions can still work, but the full gws CLI Gmail surface is more reliable with complete Gmail permission.",
-            buttonLabel: "Grant broader Gmail access",
-            scopes: [MAIL_GOOGLE_SCOPE],
-          }
-        : null
+      : null
     : activeService === "calendar"
       ? !hasCalendarAccess
         ? {
             tone: "missing",
             title: "Calendar access is missing",
-            detail: "Grant full Calendar access to load events in the panel and keep the wider gws CLI scheduling surface available.",
+            detail: "Grant access to list your calendars, check availability, and manage events.",
             buttonLabel: "Grant Calendar access",
-            scopes: [CALENDAR_SCOPE],
+            scopes: CALENDAR_SCOPES,
           }
-        : !hasCalendarFullAccess
-          ? {
-              tone: "advisory",
-              title: "Calendar access is limited",
-              detail: "Event browsing can still work, but the full gws CLI Calendar surface is more reliable with complete Calendar permission.",
-              buttonLabel: "Grant broader Calendar access",
-              scopes: [CALENDAR_SCOPE],
-            }
-          : null
+        : null
     : activeService === "drive"
       ? !hasDriveFileAccess && !hasDriveFullAccess
         ? {
@@ -5809,7 +5810,7 @@ export default function App() {
                 title: "Chat access is missing",
                 detail: "Grant Chat spaces access to browse spaces in the panel and use those selections as chat context.",
                 buttonLabel: "Grant Chat access",
-                scopes: [CHAT_SPACES_SCOPE],
+                scopes: CHAT_SCOPES,
               }
             : null
         : activeGenericPanelService && genericPanelNeedsDriveScope(activeGenericPanelService) && !hasDriveFullAccess
@@ -6379,28 +6380,28 @@ export default function App() {
                 </div>
               </DismissibleBanner>
             ) : null}
-            {fullWorkspaceScopeNotice && !dismissedBanners.has("full-workspace-scope") ? (
+            {workspaceScopeNotice && !dismissedBanners.has("full-workspace-scope") ? (
               <DismissibleBanner
                 className="info-banner scope-upgrade-banner advisory"
                 onDismiss={() => dismissBanner("full-workspace-scope")}
               >
                 <div className="scope-upgrade-copy">
-                  <strong>{fullWorkspaceScopeNotice.title}</strong>
-                  <p className="panel-copy">{fullWorkspaceScopeNotice.detail}</p>
+                  <strong>{workspaceScopeNotice.title}</strong>
+                  <p className="panel-copy">{workspaceScopeNotice.detail}</p>
                 </div>
                 <div className="scope-upgrade-actions">
                   <button
                     className="primary-button compact-button"
                     disabled={scopeUpgradeBusy}
-                    onClick={() => void requestServiceScopeUpgrade(fullWorkspaceScopeNotice.scopes)}
+                    onClick={() => void requestServiceScopeUpgrade(workspaceScopeNotice.scopes)}
                     type="button"
                   >
-                    {scopeUpgradeBusy ? "Redirecting..." : fullWorkspaceScopeNotice.buttonLabel}
+                    {scopeUpgradeBusy ? "Redirecting..." : workspaceScopeNotice.buttonLabel}
                   </button>
                 </div>
               </DismissibleBanner>
             ) : null}
-            {activeServiceScopeNotice && !dismissedBanners.has(`active-scope:${activeGenericPanelService ?? ""}`) ? (
+            {!needsScopeReconnect && activeServiceScopeNotice && !dismissedBanners.has(`active-scope:${activeGenericPanelService ?? ""}`) ? (
               <DismissibleBanner
                 className={`info-banner scope-upgrade-banner ${activeServiceScopeNotice.tone === "advisory" ? "advisory" : "missing"}`}
                 onDismiss={() => dismissBanner(`active-scope:${activeGenericPanelService ?? ""}`)}
@@ -7772,7 +7773,7 @@ export default function App() {
                       <div className="cal-body">
                         {calendarRailVisible ? (
                         <aside className={`cal-rail ${servicePaneWidth < 620 ? "overlay" : ""}`}>
-                          {hasCalendarFullAccess ? (
+                          {canEditCalendar ? (
                             <button className="cal-create-button" onClick={() => openCalendarCreate()} type="button">
                               <Plus aria-hidden="true" size={18} />
                               <span>Create</span>
@@ -7847,7 +7848,7 @@ export default function App() {
                                       className={`cal-month-cell ${outsideMonth ? "outside" : ""}`}
                                       key={localDayKey(cell.date)}
                                       onClick={(clickEvent) => {
-                                        if (hasCalendarFullAccess && clickEvent.target === clickEvent.currentTarget) {
+                                        if (canEditCalendar && clickEvent.target === clickEvent.currentTarget) {
                                           openCalendarCreate(cell.date, true);
                                         }
                                       }}
@@ -7995,7 +7996,7 @@ export default function App() {
                                       className="cal-day-col"
                                       key={localDayKey(day)}
                                       onClick={(clickEvent) => {
-                                        if (!hasCalendarFullAccess || clickEvent.target !== clickEvent.currentTarget) {
+                                        if (!canEditCalendar || clickEvent.target !== clickEvent.currentTarget) {
                                           return;
                                         }
                                         const bounds = clickEvent.currentTarget.getBoundingClientRect();
@@ -8062,7 +8063,7 @@ export default function App() {
                             style={{ left: calendarPopoverPosition.x, top: calendarPopoverPosition.y }}
                           >
                             <div className="cal-popover-actions">
-                              {hasCalendarFullAccess && activeCalendarEvent ? (
+                              {canEditCalendar && activeCalendarEvent ? (
                                 calendarDeleteArmed ? (
                                   <button
                                     className="cal-delete-confirm"
@@ -8192,7 +8193,7 @@ export default function App() {
                                       activeCalendarEvent.calendar_id}
                                   </span>
                                 </div>
-                                {hasCalendarFullAccess && activeCalendarEvent.attendees.some((attendee) => attendee.self) ? (
+                                {canEditCalendar && activeCalendarEvent.attendees.some((attendee) => attendee.self) ? (
                                   <div className="cal-rsvp-row">
                                     <span className="cal-rsvp-label">Going?</span>
                                     {(

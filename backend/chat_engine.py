@@ -21,7 +21,7 @@ import httpx
 from google import genai  # noqa: F401  (re-exported; tests patch chat_engine.genai)
 from google.genai import types
 
-from backend.config.config import get_settings
+from backend.config.config import get_settings, normalize_google_scopes
 from backend.core.markdown_table_detector import contains_markdown_table
 from backend.core.present_table import validate_present_table
 from backend.persistence.crypto import decrypt_token
@@ -553,6 +553,9 @@ def _current_access_token(user_id: str) -> str:
     if row is None:
         raise ValueError("No Google access token is available for this user. Sign in again and retry.")
 
+    if not normalize_google_scopes(row["scopes_csv"].split(",")) <= set(get_settings().base_scopes):
+        raise ValueError("Reconnect Google Workspace to grant the current GWiz permissions.")
+
     if row["access_token"] and not _token_expires_soon(row):
         return decrypt_token(row["access_token"])
 
@@ -602,6 +605,8 @@ def _refresh_access_token(user_id: str, row: Mapping[str, Any]) -> str:
 
     scopes = refreshed.get("scope")
     scope_list = str(scopes).split() if scopes else None
+    if scope_list and not normalize_google_scopes(scope_list) <= set(get_settings().base_scopes):
+        raise ValueError("Reconnect Google Workspace to grant the current GWiz permissions.")
     update_user_access_token(
         user_id=user_id,
         access_token=str(access_token),

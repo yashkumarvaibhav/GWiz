@@ -507,68 +507,9 @@ If you see *"Caller does not have required permission to use project hai-workspa
 
 ### OAuth scopes the app requests
 
-The full bundle (canonical source: `WORKSPACE_CLI_SCOPE_BUNDLE` in [backend/config/config.py](backend/config/config.py)). Paste these into your OAuth consent screen.
+Use the `WORKSPACE_CLI_SCOPE_BUNDLE` list in [backend/config/config.py](backend/config/config.py) when configuring the OAuth consent screen. [The privacy policy](backend/legal/privacy.html) lists the same permissions and what they support. The app reads its scope list from code. Existing accounts with older grants can reconnect Google Workspace from the app.
 
-<details><summary><b>Click to expand the 56-scope list</b></summary>
 
-```
-openid
-email
-profile
-https://mail.google.com/
-https://www.googleapis.com/auth/calendar
-https://www.googleapis.com/auth/drive
-https://www.googleapis.com/auth/documents
-https://www.googleapis.com/auth/spreadsheets
-https://www.googleapis.com/auth/presentations
-https://www.googleapis.com/auth/tasks
-https://www.googleapis.com/auth/contacts
-https://www.googleapis.com/auth/contacts.other.readonly
-https://www.googleapis.com/auth/directory.readonly
-https://www.googleapis.com/auth/forms.body
-https://www.googleapis.com/auth/forms.responses.readonly
-https://www.googleapis.com/auth/chat.spaces
-https://www.googleapis.com/auth/chat.memberships
-https://www.googleapis.com/auth/chat.messages
-https://www.googleapis.com/auth/chat.messages.create
-https://www.googleapis.com/auth/chat.messages.reactions
-https://www.googleapis.com/auth/chat.users.readstate
-https://www.googleapis.com/auth/chat.users.sections
-https://www.googleapis.com/auth/chat.users.spacesettings
-https://www.googleapis.com/auth/chat.customemojis
-https://www.googleapis.com/auth/chat.delete
-https://www.googleapis.com/auth/chat.import
-https://www.googleapis.com/auth/classroom.announcements
-https://www.googleapis.com/auth/classroom.courses
-https://www.googleapis.com/auth/classroom.courseworkmaterials
-https://www.googleapis.com/auth/classroom.coursework.me
-https://www.googleapis.com/auth/classroom.coursework.students
-https://www.googleapis.com/auth/classroom.guardianlinks.students
-https://www.googleapis.com/auth/classroom.profile.emails
-https://www.googleapis.com/auth/classroom.profile.photos
-https://www.googleapis.com/auth/classroom.push-notifications
-https://www.googleapis.com/auth/classroom.rosters
-https://www.googleapis.com/auth/classroom.student-submissions.me.readonly
-https://www.googleapis.com/auth/classroom.student-submissions.students.readonly
-https://www.googleapis.com/auth/classroom.topics
-https://www.googleapis.com/auth/admin.chrome.printers
-https://www.googleapis.com/auth/admin.directory.customer
-https://www.googleapis.com/auth/admin.directory.device.chromeos
-https://www.googleapis.com/auth/admin.directory.device.mobile
-https://www.googleapis.com/auth/admin.directory.device.mobile.action
-https://www.googleapis.com/auth/admin.directory.domain
-https://www.googleapis.com/auth/admin.directory.group
-https://www.googleapis.com/auth/admin.directory.group.member
-https://www.googleapis.com/auth/admin.directory.orgunit
-https://www.googleapis.com/auth/admin.directory.resource.calendar
-https://www.googleapis.com/auth/admin.directory.rolemanagement
-https://www.googleapis.com/auth/admin.directory.user
-https://www.googleapis.com/auth/admin.directory.user.alias
-https://www.googleapis.com/auth/admin.directory.user.security
-https://www.googleapis.com/auth/admin.directory.userschema
-```
-
-</details>
 
 > Some scopes (Gmail full access, Chat import, Admin Directory) are flagged "restricted" by Google. For testing-mode OAuth clients, you can omit them and the app still works for the common chat / Gmail / Calendar flows.
 
@@ -620,11 +561,12 @@ Tracing of chat turns is **off by default** and never affects the chat path when
 |---|---|---|
 | `CHAT_PLANNER_MODE` | optional | `off` \| `on`. Default `off`. Wiring is in place from M2; planner behavior turns on with M3. Until then, `on` is wire-compatible with `off` (planner span emits but always bypasses to the simple loop). |
 
-### Legacy AgentController routes (`/agent/respond`, `/agent/execute`, `/agent/review`, `/agent/langchain`)
+### Legacy agent routes and research access
 
 | Variable | Required | Description |
 |---|---|---|
-| `WORKSPACE_AGENT_LEGACY_ENABLED` | optional | `false` (default) returns HTTP 410 for the four AgentController-backed routes. `/agent/transcribe` (Whisper) is never gated. Set to `true` only if you need the partner's agent surface. When enabled, install the optional `partner-agent` extra: `pip install -e .[partner-agent]` (provides `langchain-openai`). |
+| `WORKSPACE_AGENT_LEGACY_ENABLED` | optional | `false` (default) returns HTTP 410 for `/agent/*`, `/parse`, `/plan`, and `/documents/summarize`. With the flag enabled, a signed-in session is required. The AgentController also uses the optional `partner-agent` extra. |
+| `OPERATOR_EMAILS` | optional | Comma-separated Google account emails that can read research evaluation and telemetry. An empty list denies all research reads. Signed-in users can submit their own ratings and feedback. |
 
 ---
 
@@ -789,7 +731,7 @@ hai-workspace-assistant/
 
 ## API surface
 
-Quick reference. See OpenAPI docs at `http://localhost:8000/docs` once the backend is running.
+Quick reference. Open the API docs at `/docs` in a signed-in browser.
 
 | Family | Methods + paths | Auth | Source |
 |---|---|---|---|

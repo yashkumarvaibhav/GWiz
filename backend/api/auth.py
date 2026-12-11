@@ -7,13 +7,13 @@ from urllib.parse import urlsplit
 
 import httpx
 from cryptography.exceptions import InvalidTag
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
 
 from backend.api.actions import invalidate_gmail_insights
 from backend.api.panels import invalidate_gmail_cache
-from backend.config.config import get_settings
+from backend.config.config import get_settings, normalize_google_scopes
 from backend.persistence.accounts import delete_user_account
 from backend.persistence.crypto import decrypt_token
 from backend.persistence.db import create_web_session, delete_web_session, upsert_user_with_tokens
@@ -45,14 +45,6 @@ def _ensure_google_oauth_settings() -> None:
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Google OAuth is not configured",
         )
-
-
-def _parse_extra_scopes(raw_scope: str | None) -> list[str]:
-    if not raw_scope:
-        return []
-
-    normalized = raw_scope.replace(",", " ")
-    return [scope for scope in normalized.split() if scope]
 
 
 def _redirect_to_frontend(path: str = "/") -> str:
@@ -130,13 +122,11 @@ def _clear_oauth_flow_cookies(response: Response) -> None:
 
 
 @public_router.get("/google/login")
-async def google_login(request: Request, scope: str | None = Query(default=None)) -> RedirectResponse:
+async def google_login(request: Request) -> RedirectResponse:
     _ensure_google_oauth_settings()
-    settings = get_settings()
     state = secrets.token_urlsafe(32)
-    requested_scopes = sorted(set(settings.base_scopes + _parse_extra_scopes(scope)))
     redirect_uri = _oauth_callback_url(request)
-    auth_url = build_google_auth_url(state=state, requested_scopes=requested_scopes, redirect_uri=redirect_uri)
+    auth_url = build_google_auth_url(state=state, redirect_uri=redirect_uri)
     response = RedirectResponse(auth_url, status_code=status.HTTP_302_FOUND)
     _set_oauth_flow_cookies(
         response,
@@ -185,13 +175,21 @@ async def google_callback(
 
     granted_scopes = token_payload.get("scope", "")
     scope_list = [scope for scope in granted_scopes.split() if scope] or settings.base_scopes
-    user_id = upsert_user_with_tokens(
-        profile=profile,
-        refresh_token=token_payload.get("refresh_token"),
-        access_token=access_token,
-        expires_in=token_payload.get("expires_in"),
-        scopes=scope_list,
-    )
+    try:
+        if not normalize_google_scopes(scope_list) <= set(settings.base_scopes):
+            raise ValueError("Google returned permissions outside the GWiz scope list.")
+        user_id = upsert_user_with_tokens(
+            profile=profile,
+            refresh_token=token_payload.get("refresh_token"),
+            access_token=access_token,
+            expires_in=token_payload.get("expires_in"),
+            scopes=scope_list,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Remove GWiz access in your Google Account, then reconnect to grant the current permissions.",
+        ) from exc
     session_id = create_web_session(user_id)
 
     response = RedirectResponse(_redirect_to_frontend_for_request(request, "/?login=success"), status_code=status.HTTP_302_FOUND)
@@ -231,7 +229,7 @@ def scope_upgrade(
 ) -> ScopeUpgradeResponse:
     _ensure_google_oauth_settings()
     state = secrets.token_urlsafe(32)
-    requested_scopes = sorted(set(current_user.scopes + payload.scopes))
+    requested_scopes = current_user.scopes + payload.scopes
     redirect_uri = _oauth_callback_url(request)
     auth_url = build_google_auth_url(state=state, requested_scopes=requested_scopes, redirect_uri=redirect_uri)
     _set_oauth_flow_cookies(

@@ -763,11 +763,6 @@ hai-workspace-assistant/
 ├── requirements.txt        alternative pip install path
 ├── uv.lock                 reproducible env (uv lockfile)
 ├── .env.example            template — copy to .env
-├── FEATURE_CHECKLIST.md    partner's running feature inventory
-├── PARTNER_FEATURES_TRIAGE.md  per-module classification for the workspace-chat merge
-├── PARTNER_UI_TODO.md      endpoints lacking React UI
-├── MERGE_LOG.md            phase-by-phase merge record
-├── tlx_manager.py          CLI helper to export/clean NASA-TLX entries
 └── README.md
 ```
 
@@ -803,7 +798,7 @@ Quick reference. See OpenAPI docs at `http://localhost:8000/docs` once the backe
 pytest -q
 ```
 
-You should see something like `155 passed, 13 failed, 2 skipped`. The 13 failures are documented adapter-shape mismatches in partner-ported tests (see [`MERGE_LOG.md`](MERGE_LOG.md) phase 6). They don't reflect feature regressions — they're test-infrastructure debt waiting on follow-up work.
+All tests should pass (about 760; 2 live-integration tests are skipped unless real credentials are configured). The full suite takes several minutes.
 
 Compile-check:
 
@@ -859,16 +854,18 @@ Make sure you ran `pip install -e .[dev]` (not just `pip install -e .`) so `pyte
 - Work on a feature branch off `master`.
 - Open a PR against `master`. Include `pytest` output in the description.
 - For research / study features (telemetry, evaluation, NASA-TLX), keep the data shape backward-compatible — the SQLite schema has `ALTER TABLE … ADD COLUMN` shims for safe upgrades.
-- Reference docs:
-    - [`PARTNER_FEATURES_TRIAGE.md`](PARTNER_FEATURES_TRIAGE.md) — module classification from the workspace-chat ↔ master merge
-    - [`PARTNER_UI_TODO.md`](PARTNER_UI_TODO.md) — endpoints awaiting React UI + suggested components
-    - [`MERGE_LOG.md`](MERGE_LOG.md) — phase-by-phase merge record
 
 ---
 
 ## Acknowledgments
 
 Built at **IIIT Delhi Research Platform**.
+
+GWiz is a ground-up rewrite by Yash Kumar Vaibhav of an earlier team prototype, `hai-workspace-assistant`, built by
+Vaibhav Tripathi ([vvtrip](https://github.com/vvtrip)) and Harshit ([Hacksbya](https://github.com/Hacksbya)).
+Several features were ported from that prototype: NASA-TLX evaluation and telemetry, voice transcription, email
+parsing, intent extraction, document summarisation, the legacy agent routes and the Windows start/stop scripts. The
+ported modules say so in their headers ("Ported from partner's …").
 
 Workspace integration sits on top of the **`gws` Google Workspace CLI**.
 

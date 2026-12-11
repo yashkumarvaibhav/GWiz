@@ -55,39 +55,38 @@ def _oauth_return_to_cookie_name() -> str:
     return f"{settings.oauth_state_cookie_name}{OAUTH_RETURN_TO_COOKIE_SUFFIX}"
 
 
-def _request_origin(request: Request) -> str:
-    forwarded_proto = request.headers.get("x-forwarded-proto")
-    if forwarded_proto:
-        forwarded_proto = forwarded_proto.split(",", 1)[0].strip()
+def _origin_of(url: str) -> str:
+    parsed = urlsplit(url.strip())
+    if parsed.scheme in {"http", "https"} and parsed.netloc:
+        return f"{parsed.scheme}://{parsed.netloc}".lower()
+    return ""
 
-    forwarded_host = request.headers.get("x-forwarded-host")
-    if forwarded_host:
-        forwarded_host = forwarded_host.split(",", 1)[0].strip()
 
-    if forwarded_proto and forwarded_host:
-        return f"{forwarded_proto}://{forwarded_host}".rstrip("/")
-    return str(request.base_url).rstrip("/")
+def _configured_origins() -> set[str]:
+    """Origins this deployment serves: the app, the frontend and the CORS list."""
+    settings = get_settings()
+    origins = {_origin_of(settings.app_base_url), _origin_of(settings.frontend_base_url)}
+    origins.update(_origin_of(origin) for origin in settings.cors_origin_list)
+    origins.discard("")
+    return origins
 
 
 def _oauth_callback_url(request: Request) -> str:
-    callback_origin = _frontend_origin_from_request(request)
-    if not callback_origin:
-        callback_origin = _request_origin(request)
-    return f"{callback_origin.rstrip('/')}/auth/google/callback"
+    # Origin/Referer are client-controlled, so they only pick between configured
+    # origins (e.g. the Vite dev proxy vs the backend); otherwise use APP_BASE_URL.
+    settings = get_settings()
+    callback_origin = _frontend_origin_from_request(request) or _origin_of(settings.app_base_url)
+    return f"{callback_origin}/auth/google/callback"
 
 
 def _frontend_origin_from_request(request: Request) -> str:
-    candidate = request.headers.get("origin") or request.headers.get("referer") or ""
-    if candidate:
-        parsed = urlsplit(candidate)
-        if parsed.scheme and parsed.netloc:
-            return f"{parsed.scheme}://{parsed.netloc}"
-    return ""
+    candidate = _origin_of(request.headers.get("origin") or request.headers.get("referer") or "")
+    return candidate if candidate in _configured_origins() else ""
 
 
 def _redirect_to_frontend_for_request(request: Request, path: str = "/") -> str:
     return_to = request.cookies.get(_oauth_return_to_cookie_name())
-    if return_to:
+    if return_to and _origin_of(return_to) in _configured_origins():
         return f"{return_to.rstrip('/')}" + path
     frontend_origin = _frontend_origin_from_request(request)
     if frontend_origin:

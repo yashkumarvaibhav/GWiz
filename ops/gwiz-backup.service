@@ -1,0 +1,14 @@
+[Unit]
+Description=Snapshot the GWiz SQLite database
+
+[Service]
+Type=oneshot
+User=gwiz
+Group=gwiz
+ExecStart=/opt/gwiz/bin/backup-db.sh
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/opt/gwiz/data /opt/gwiz/backups

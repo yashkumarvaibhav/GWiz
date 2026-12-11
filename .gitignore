@@ -20,6 +20,7 @@ node_modules/
 
 # Build outputs
 dist/
+dist-release/
 build/
 *.tsbuildinfo
 backend/static
@@ -49,8 +50,17 @@ Thumbs.db
 *.tmp
 .cache/
 
-# Internal planning docs — keep out of GitHub
+# Internal planning docs — keep out of GitHub (they live outside the repo)
 docs/planning/
+*_PLAN*.md
+*-PLAN*.md
+DECISIONS_LOG.md
+FEATURE_CHECKLIST.md
+MERGE_*.md
+PARTNER_*.md
+HANDOFF*.md
+chat-claude-*.md
+chatDiscussion-*.md
 MERGE_PLAN.md
 MERGE_RECON.md
 PHASE_*_PLAN.md

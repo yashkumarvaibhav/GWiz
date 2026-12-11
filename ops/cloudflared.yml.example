@@ -1,0 +1,10 @@
+# Copy to /etc/cloudflared/gwiz.yml (owned root:cloudflared, mode 0640)
+# Replace TUNNEL_ID with the id from `cloudflared tunnel create gwiz`, and copy
+# that tunnel's credentials JSON to /etc/cloudflared/TUNNEL_ID.json.
+tunnel: TUNNEL_ID
+credentials-file: /etc/cloudflared/TUNNEL_ID.json
+
+ingress:
+  - hostname: trygwiz.live
+    service: http://127.0.0.1:8002
+  - service: http_status:404

@@ -13,6 +13,7 @@ export default defineConfig(({ mode }) => {
     ".localhost",
     ".trycloudflare.com",
     "gwiz.yashkumarvaibhav.me",
+    "trygwiz.live",
     ".ngrok-free.app",
     ".ngrok.io",
     ".loca.lt",

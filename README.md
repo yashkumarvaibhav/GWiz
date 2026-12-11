@@ -717,6 +717,21 @@ The container expects the `gws` CLI to be installed inside the image; the defaul
 
 ---
 
+## Deployment (Linux server + Cloudflare Tunnel)
+
+The live site runs from `ops/` on a small Ubuntu VM: no Docker, no open ports. Only runtime files go to the server.
+
+1. On your machine: `./ops/build-release.sh` builds the frontend, locks the Python deps (with hashes), fetches a
+   checksum-verified `gws`, and writes `dist-release/gwiz-<commit>.tar.gz`.
+2. On the server: create `/etc/gwiz/gwiz.env` from `ops/gwiz.env.example` and `/etc/cloudflared/gwiz.yml` from
+   `ops/cloudflared.yml.example`, unpack the tarball, and run `sudo ./gwiz-<commit>/ops/install.sh`.
+
+`install.sh` is idempotent. It installs the code read-only under `/opt/gwiz`, a venv, and systemd units: the app
+on `127.0.0.1:8002`, the tunnel, and a daily SQLite snapshot. All of them start on boot and restart on failure. The
+Google OAuth client must list `<APP_BASE_URL>/auth/google/callback` as an authorized redirect URI.
+
+---
+
 ## Folder structure
 
 ```

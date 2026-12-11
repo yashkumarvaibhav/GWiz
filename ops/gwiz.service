@@ -1,0 +1,36 @@
+[Unit]
+Description=GWiz backend (uvicorn on 127.0.0.1:8002, also serves the built SPA)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=gwiz
+Group=gwiz
+WorkingDirectory=/opt/gwiz/app
+EnvironmentFile=/etc/gwiz/gwiz.env
+Environment=HOME=/opt/gwiz/home PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+ExecStart=/opt/gwiz/venv/bin/uvicorn backend.main:app --app-dir /opt/gwiz/app --host 127.0.0.1 --port 8002 --proxy-headers --forwarded-allow-ips 127.0.0.1
+Restart=always
+RestartSec=5
+TimeoutStopSec=20
+
+# Small VM: restart the app rather than let it starve the tunnel or sshd.
+MemoryHigh=550M
+MemoryMax=700M
+
+# Hardening: code is read-only, only data/ and home/ are writable.
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/opt/gwiz/data /opt/gwiz/home
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

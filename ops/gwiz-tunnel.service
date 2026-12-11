@@ -1,0 +1,21 @@
+[Unit]
+Description=Cloudflare Tunnel: trygwiz.live -> GWiz (127.0.0.1:8002)
+After=network-online.target gwiz.service
+Wants=network-online.target
+
+[Service]
+Type=notify
+User=cloudflared
+Group=cloudflared
+ExecStart=/usr/bin/cloudflared --no-autoupdate --config /etc/cloudflared/gwiz.yml tunnel run
+Restart=always
+RestartSec=5
+TimeoutStartSec=0
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

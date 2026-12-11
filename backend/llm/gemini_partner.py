@@ -6,8 +6,11 @@ import json
 import os
 from typing import Any
 from collections.abc import Callable
-from urllib import error, parse, request
+from urllib import error, request
 
+from backend.config.config import get_settings
+from backend.llm.gemini_pool import MODELS_WITHOUT_SAMPLING, configured_gemini_quota, log_model_call
+from backend.llm.gemini_quota import GeminiQuotaUnavailable, estimate_input_tokens
 from backend.models.agent_models import ParsedIntent
 from backend.llm.openai_intent import SYSTEM_PROMPT as INTENT_SYSTEM_PROMPT
 
@@ -137,17 +140,52 @@ def _parse_candidate_json(response_json: dict[str, Any]) -> dict[str, Any]:
 
 
 def _default_transport(body: dict[str, Any], api_key: str, model: str) -> dict[str, Any]:
-    encoded = json.dumps(body).encode("utf-8")
-    q = parse.urlencode({"key": api_key})
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?{q}"
-    req = request.Request(  # noqa: S310  Fixed HTTPS Google Gemini endpoint.
-        url=url,
-        data=encoded,
-        method="POST",
-        headers={"Content-Type": "application/json"},
-    )
-    with request.urlopen(req, timeout=60) as resp:  # noqa: S310  Fixed HTTPS Google Gemini endpoint.
-        return json.loads(resp.read().decode("utf-8"))
+    # Legacy endpoints are opt-in. Share quota with the normal SDK callers
+    # so the same Google project cannot bypass admission through these routes.
+    quota = configured_gemini_quota(get_settings(), model=model or None)
+    for candidate in quota.limits:
+        wire_body = body
+        if candidate in MODELS_WITHOUT_SAMPLING:
+            generation = {key: value for key, value in body["generationConfig"].items() if key != "temperature"}
+            wire_body = {**body, "generationConfig": generation}
+        try:
+            reservation = quota.reserve(candidate, estimate_input_tokens(wire_body))
+        except GeminiQuotaUnavailable:
+            continue
+
+        req = request.Request(  # noqa: S310  Fixed HTTPS Gemini endpoint and validated model IDs.
+            url=f"https://generativelanguage.googleapis.com/v1beta/models/{candidate}:generateContent",
+            data=json.dumps(wire_body).encode(),
+            method="POST",
+            headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
+        )
+        outcome = "error"
+        try:
+            with request.urlopen(req, timeout=60) as response:  # noqa: S310  Fixed HTTPS Gemini endpoint.
+                result = json.load(response)
+                outcome = "response"
+        except error.HTTPError as exc:
+            try:
+                payload = json.load(exc)
+            except ValueError:
+                payload = {}
+            detail = payload.get("error") if isinstance(payload, dict) else None
+            detail = detail if isinstance(detail, dict) else {}
+            if exc.code != 429 and detail.get("status") != "RESOURCE_EXHAUSTED":
+                raise
+            outcome = "limited"
+            quota.apply_rate_limit(candidate, detail, exc.headers.get("Retry-After", "") if exc.headers else "")
+            continue
+        finally:
+            log_model_call("Gemini", candidate, outcome)
+
+        usage = result.get("usageMetadata") or {}
+        quota.record_usage(
+            reservation, input_tokens=usage.get("promptTokenCount"), total_tokens=usage.get("totalTokenCount"),
+        )
+        return result
+
+    raise ValueError("Gemini API has no model with quota headroom")
 
 
 class GeminiIntentExtractor:
@@ -158,7 +196,7 @@ class GeminiIntentExtractor:
         transport: GeminiTransport | None = None,
     ) -> None:
         self.api_key = api_key if api_key is not None else gemini_api_key()
-        self.model = model if model is not None else gemini_model()
+        self.model = model if model is not None else (gemini_model() if transport else "")
         self._transport = transport or _default_transport
 
     def is_configured(self) -> bool:
@@ -221,7 +259,7 @@ def gemini_plan_email(
     key = api_key if api_key is not None else gemini_api_key()
     if not key:
         return None
-    m = model if model is not None else gemini_model()
+    m = model if model is not None else (gemini_model() if transport else "")
     tr = transport or _default_transport
     user_message = (
         f"Email text:\n{email_text}\n\n"

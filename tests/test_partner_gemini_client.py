@@ -84,3 +84,32 @@ class GeminiClientTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_legacy_gemini_transport_shares_the_sdk_quota(monkeypatch):
+    from io import BytesIO
+    from unittest.mock import Mock
+
+    import pytest
+
+    from backend.config.config import get_settings
+    from backend.llm import gemini_partner
+    from backend.llm.gemini_pool import configured_gemini_quota
+
+    model = "gemini-3.6-flash"
+    settings = get_settings()
+    monkeypatch.setattr(settings, "gemini_model", model)
+    monkeypatch.setattr(settings, "gemini_models", "")
+    monkeypatch.setattr(settings, "gemini_model_limits", '{"gemini-3.6-flash":{"rpm":2,"tpm":1000,"rpd":1}}')
+    send = Mock(return_value=BytesIO(b'{"usageMetadata":{"promptTokenCount":15,"totalTokenCount":33}}'))
+    monkeypatch.setattr(gemini_partner.request, "urlopen", send)
+    request_body = {"generationConfig": {"temperature": 0}, "contents": [{"parts": [{"text": "Example"}]}]}
+
+    gemini_partner._default_transport(request_body, "fake-key", "")
+    [usage] = configured_gemini_quota(settings).snapshot()["models"]
+    assert usage["model"] == model
+    assert usage["used"] == {"rpm": 1, "tpm": 15, "rpd": 1}
+    assert usage["observed_total_tokens_last_minute"] == 33
+    with pytest.raises(ValueError, match="no model with quota headroom"):
+        gemini_partner._default_transport(request_body, "fake-key", "")
+    send.assert_called_once()

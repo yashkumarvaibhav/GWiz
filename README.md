@@ -525,11 +525,13 @@ Copy `.env.example` to `.env` and fill in. **Required** fields are marked.
 | `GOOGLE_CLIENT_SECRET` | ✅ | OAuth client secret |
 | `APP_TOKEN_KEY` | ✅ | Base64-encoded 32-byte key for AES-256-GCM token encryption. Generate with `python -c "import base64,os; print(base64.b64encode(os.urandom(32)).decode())"` |
 | `APP_SESSION_SECRET` | ✅ | Long random string for signed session cookies. Generate with `python -c "import secrets; print(secrets.token_urlsafe(48))"` |
-| `GEMINI_API_KEY` | recommended | From [Google AI Studio](https://aistudio.google.com/apikey). Free tier covers normal use. |
+| `GEMINI_API_KEY` | optional | Gemini Developer API key from [Google AI Studio](https://aistudio.google.com/apikey). |
 | `OPENAI_API_KEY` | optional | Enables OpenAI structured-output intent extraction, document summaries, Whisper |
 | `OPENAI_INTENT_MODEL` | optional | Defaults to `gpt-4o-mini` |
 | `VERTEX_API_KEY` | optional | Vertex AI express-mode key (AQ.*). When set, a Vertex-backed Gemini provider is placed first in the chain. |
-| `GEMINI_MODEL` | optional | Defaults to `gemini-3.5-flash` |
+| `GEMINI_MODELS` | optional | Comma-separated Gemini Developer API model IDs, most preferred first. |
+| `GEMINI_MODEL` | optional | Selects a one-model pool when `GEMINI_MODELS` is empty. |
+| `GEMINI_MODEL_LIMITS` | see dashboard | JSON object keyed by model ID. Each value has positive integer `rpm`, `tpm` (input), and `rpd` from the [project’s quota dashboard](https://aistudio.google.com/rate-limit). Models without quota values are skipped. |
 | `OPENROUTER_API_KEY` | optional | Alternative LLM provider |
 | `OPENROUTER_MODEL` | optional | e.g. `openai/gpt-4o-mini` |
 | `GROQ_API_KEY` | optional | Alternative LLM provider (very fast) |
@@ -754,6 +756,11 @@ hai-workspace-assistant/
 ## API surface
 
 Quick reference. Open the API docs at `/docs` in a signed-in browser.
+
+The Gemini Developer API uses the configured model order, then OpenRouter and Groq.
+Operators in `OPERATOR_EMAILS` can inspect model usage, cooldowns, and missing limits at
+`GET /telemetry/gemini-quota`. Counters reflect requests made by this GWiz instance.
+Google enforces quotas across the whole project, including other applications using it.
 
 | Family | Methods + paths | Auth | Source |
 |---|---|---|---|

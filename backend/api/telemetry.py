@@ -11,8 +11,11 @@ from typing import Any
 
 from fastapi import APIRouter, Depends
 
+from backend.config.config import get_settings
 from backend.core.telemetry import get_telemetry
 from backend.dependencies import require_operator
+from backend.llm.gemini_pool import configured_gemini_quota, preferred_gemini_models
+from backend.llm.gemini_quota import QUOTA_DASHBOARD, RATE_LIMIT_SOURCE
 
 
 router = APIRouter(prefix="/telemetry", tags=["telemetry"], dependencies=[Depends(require_operator)])
@@ -41,3 +44,16 @@ def telemetry_summary() -> dict[str, int]:
 @router.get("/tasks", response_model=None)
 def telemetry_tasks() -> list[dict[str, Any]]:
     return get_telemetry().summarize_tasks()
+
+
+@router.get("/gemini-quota", response_model=None)
+def gemini_quota_status() -> dict[str, Any]:
+    settings = get_settings()
+    quota = configured_gemini_quota(settings)
+    return {
+        "developer_api_configured": bool(settings.gemini_api_key),
+        "models_missing_limits": [model for model in preferred_gemini_models(settings) if model not in quota.limits],
+        "rate_limit_docs": RATE_LIMIT_SOURCE,
+        "quota_dashboard": QUOTA_DASHBOARD,
+        **quota.snapshot(),
+    }

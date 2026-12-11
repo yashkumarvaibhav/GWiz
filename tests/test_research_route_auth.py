@@ -17,7 +17,7 @@ from backend.session import sign_session_id
 READS = (
     "/evaluation/feedback", "/evaluation/summary", "/evaluation/session-metrics",
     "/evaluation/nasa-tlx", "/evaluation/nasa-tlx/summary",
-    "/telemetry", "/telemetry/summary", "/telemetry/tasks",
+    "/telemetry", "/telemetry/summary", "/telemetry/tasks", "/telemetry/gemini-quota",
 )
 FEEDBACK = {
     "task_id": "shared-task", "ease_of_use": 4, "trust": 5, "productivity_gain": 3,
@@ -119,3 +119,24 @@ def test_feedback_migrates_older_stores_without_losing_data() -> None:
     old, = store.list_feedback()
     assert (old.task_id, old.notes, old.user_id, old.session_id) == ("old-task", "old-note", "", "")
     assert evaluation.EvaluationStore().list_feedback() == [old]
+
+
+def test_gemini_quota_view_reports_project_usage_without_request_content(monkeypatch):
+    from backend.llm.gemini_pool import configured_gemini_quota
+
+    operator, _ = _signed_in("quota-operator")
+    settings = get_settings()
+    monkeypatch.setattr(settings, "operator_emails", "quota-operator@example.com")
+    monkeypatch.setattr(settings, "gemini_models", "gemini-3.8-flash")
+    monkeypatch.setattr(settings, "gemini_model_limits", '{"gemini-3.8-flash":{"rpm":3,"tpm":50,"rpd":4}}')
+    quota = configured_gemini_quota(settings)
+    quota.reserve("gemini-3.8-flash", 25)
+
+    response = operator.get("/telemetry/gemini-quota")
+
+    assert response.status_code == 200
+    [model] = response.json()["models"]
+    assert model["model"] == "gemini-3.8-flash"
+    assert model["used"] == {"rpm": 1, "tpm": 25, "rpd": 1}
+    assert model["remaining"] == {"rpm": 2, "tpm": 25, "rpd": 3}
+    assert set(model) == {"model", "limits", "used", "remaining", "observed_total_tokens_last_minute", "cooldown_seconds"}

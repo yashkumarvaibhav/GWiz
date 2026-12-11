@@ -9,6 +9,7 @@ from backend.config.config import get_settings
 
 GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"  # noqa: S105  Public Google OAuth endpoint URL.
+GOOGLE_REVOKE_URL = "https://oauth2.googleapis.com/revoke"
 GOOGLE_USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
 
 
@@ -68,3 +69,9 @@ async def fetch_google_userinfo(access_token: str) -> dict:
         response = await client.get(GOOGLE_USERINFO_URL, headers=headers)
         response.raise_for_status()
         return response.json()
+
+
+def revoke_google_token(token: str) -> None:
+    with httpx.Client(timeout=5.0) as client:
+        response = client.post(GOOGLE_REVOKE_URL, data={"token": token})
+        response.raise_for_status()

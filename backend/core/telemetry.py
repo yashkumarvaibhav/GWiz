@@ -21,7 +21,6 @@ class TelemetryLogger:
     """SQLite-backed event log used by the partner-ported planner/agent flows."""
 
     def __init__(self, db_path: str | Path | None = None) -> None:
-        self._events: list[TelemetryEvent] = []
         if db_path is None:
             db_path = get_settings().database_path
         self._db_path = Path(db_path)
@@ -48,7 +47,6 @@ class TelemetryLogger:
 
     def log(self, name: str, **details: Any) -> TelemetryEvent:
         event = TelemetryEvent(name=name, timestamp=datetime.now(UTC), details=dict(details))
-        self._events.append(event)
         with closing(self._connect()) as connection:
             connection.execute(
                 "INSERT INTO telemetry_events (name, timestamp, details_json) VALUES (?, ?, ?)",

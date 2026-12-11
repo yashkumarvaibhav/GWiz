@@ -2,16 +2,26 @@ from __future__ import annotations
 
 import logging
 import secrets
+from typing import Literal
 from urllib.parse import urlsplit
 
 import httpx
+from cryptography.exceptions import InvalidTag
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import RedirectResponse
+from pydantic import BaseModel
 
 from backend.config.config import get_settings
+from backend.persistence.accounts import delete_user_account
+from backend.persistence.crypto import decrypt_token
 from backend.persistence.db import create_web_session, delete_web_session, upsert_user_with_tokens
 from backend.dependencies import CurrentUser, get_current_user
-from backend.services.google_oauth import build_google_auth_url, exchange_code_for_tokens, fetch_google_userinfo
+from backend.services.google_oauth import (
+    build_google_auth_url,
+    exchange_code_for_tokens,
+    fetch_google_userinfo,
+    revoke_google_token,
+)
 from backend.models.schemas import AuthMeResponse, ScopeUpgradeRequest, ScopeUpgradeResponse, UserProfile
 from backend.session import sign_session_id, unsign_session_id
 
@@ -243,4 +253,37 @@ def logout(request: Request) -> Response:
 
     response = Response(status_code=status.HTTP_204_NO_CONTENT)
     response.delete_cookie(settings.session_cookie_name)
+    return response
+
+
+class DeleteAccountRequest(BaseModel):
+    confirmation: Literal["DELETE"]
+
+
+@router.post("/account/delete", status_code=status.HTTP_204_NO_CONTENT)
+def delete_account(
+    payload: DeleteAccountRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> Response:
+    tokens = delete_user_account(current_user.id)
+    if tokens is not None:
+        try:
+            try:
+                token = decrypt_token(tokens["refresh_token_enc"])
+            except (InvalidTag, ValueError):
+                # A damaged refresh token should not prevent revocation
+                # using an available access token.
+                if not tokens["access_token"]:
+                    raise
+                token = decrypt_token(tokens["access_token"])
+            revoke_google_token(token)
+        except (httpx.HTTPError, InvalidTag, ValueError):
+            logger.warning("Google OAuth revocation failed after local account deletion")
+
+    settings = get_settings()
+    response = Response(status_code=status.HTTP_204_NO_CONTENT)
+    response.delete_cookie(
+        settings.session_cookie_name, httponly=True, secure=settings.is_secure_cookie, samesite="lax"
+    )
+    _clear_oauth_flow_cookies(response)
     return response

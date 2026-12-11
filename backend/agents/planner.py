@@ -181,6 +181,8 @@ def process_turn(
     graph = _get_graph()
     try:
         with saver_lock():
+            if get_planner_run(planner_run["id"]) is None:
+                raise LookupError("Planner run was removed before execution")
             result = graph.invoke(initial_state, config=invoke_config)
     except GraphInterrupt as interrupt_exc:
         # Direct-raise path (rarer in langgraph 1.x; usually surfaces via
@@ -510,6 +512,8 @@ def resume_with_confirmation_decision(
     }
     try:
         with saver_lock():
+            if get_planner_run(planner_run_id) is None:
+                raise LookupError("Planner run was removed before execution")
             result = graph.invoke(Command(resume=resume_payload), config=config)
     except GraphInterrupt as interrupt_exc:
         return _handle_interrupt(run, _extract_interrupt_payload(interrupt_exc))
@@ -610,6 +614,8 @@ def resume_with_clarification_answer(
     }
     try:
         with saver_lock():
+            if get_planner_run(planner_run_id) is None:
+                raise LookupError("Planner run was removed before execution")
             result = graph.invoke(Command(resume=answer), config=config)
     except GraphInterrupt as interrupt_exc:
         return _handle_interrupt(run, _extract_interrupt_payload(interrupt_exc))

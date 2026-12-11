@@ -2,7 +2,7 @@ import os
 import tempfile
 import unittest
 
-from backend.core.evaluation import EvaluationFeedback, EvaluationStore, NasaTlxRating
+from backend.core.evaluation import EvaluationFeedback, EvaluationStore
 
 
 class EvaluationStoreTests(unittest.TestCase):

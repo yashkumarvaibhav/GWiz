@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from dataclasses import asdict, is_dataclass
 from datetime import date, datetime
-from typing import Any, Callable
+from typing import Any
+from collections.abc import Callable
 
 from backend.services.email_parser import parse_email
 from backend.models.agent_models import ParsedIntent

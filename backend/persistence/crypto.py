@@ -29,7 +29,7 @@ def get_token_key() -> bytes:
     if settings.app_token_key:
         return _decode_base64_key(settings.app_token_key)
 
-    return hashlib.sha256(f"{settings.app_session_secret}:token".encode("utf-8")).digest()
+    return hashlib.sha256(f"{settings.app_session_secret}:token".encode()).digest()
 
 
 def encrypt_refresh_token(refresh_token: str) -> bytes:

@@ -6,7 +6,7 @@ import shutil
 import subprocess
 from base64 import urlsafe_b64encode
 from pathlib import Path
-from typing import Callable
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from backend.models.agent_models import CommandResult
@@ -40,7 +40,7 @@ class WorkspaceCLIWrapper:
         executor: Executor | None = None,
         fallback_handler: FallbackHandler | None = None,
     ) -> None:
-        print(f"[DEBUG] WorkspaceCLIWrapper initialized")
+        print("[DEBUG] WorkspaceCLIWrapper initialized")
         self._executor = executor or self._default_executor
         self._fallback_handler = fallback_handler
         self._cli_executable = self._resolve_gws_binary()
@@ -59,7 +59,7 @@ class WorkspaceCLIWrapper:
             try:
                 oauth_path = os.getenv("WORKSPACE_OAUTH_TOKEN_PATH", "").strip()
                 if oauth_path and os.path.exists(oauth_path):
-                    with open(oauth_path, "r", encoding="utf-8") as f:
+                    with open(oauth_path, encoding="utf-8") as f:
                         data = json.load(f)
                         if data.get("access_token"):
                             return self._fallback_handler(action, params)
@@ -462,8 +462,10 @@ class WorkspaceCLIWrapper:
         if parser_name == "calendar_events":
             items = payload.get("events") or payload.get("items") or []
             def get_dt(dt_obj):
-                if not dt_obj: return None
-                if isinstance(dt_obj, str): return dt_obj
+                if not dt_obj:
+                    return None
+                if isinstance(dt_obj, str):
+                    return dt_obj
                 return dt_obj.get("dateTime") or dt_obj.get("date")
 
             return [

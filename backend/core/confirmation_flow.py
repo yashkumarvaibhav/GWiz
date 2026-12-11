@@ -9,7 +9,7 @@ chat engine makes that call.
 from __future__ import annotations
 
 import re
-from typing import Sequence
+from collections.abc import Sequence
 
 
 READ_ONLY_VERBS = {

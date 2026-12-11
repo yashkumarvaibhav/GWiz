@@ -49,3 +49,19 @@ include = ["backend*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+extend-exclude = ["frontend", "backend/static"]
+
+[tool.ruff.lint]
+# Pyflakes + core pycodestyle errors, bugbear and pyupgrade.
+select = ["E4", "E7", "E9", "F", "B", "UP"]
+
+[tool.ruff.lint.flake8-bugbear]
+# FastAPI dependency/parameter markers are meant to be called in defaults.
+extend-immutable-calls = [
+  "fastapi.Depends", "fastapi.Query", "fastapi.Path", "fastapi.Body", "fastapi.Header",
+  "fastapi.Cookie", "fastapi.Form", "fastapi.File", "fastapi.Security",
+]

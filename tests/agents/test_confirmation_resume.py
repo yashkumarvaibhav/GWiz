@@ -15,7 +15,6 @@ Phase 7 M4.2. Verifies:
 
 from __future__ import annotations
 
-import json
 import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -27,10 +26,6 @@ import backend.agents.planner as planner_module
 import backend.agents.planner_graph as planner_graph_module
 import backend.api.confirmations as confirmations_module
 from backend.agents.planner_graph import (
-    DecomposeIntent,
-    DecomposeOutput,
-    PlanOutput,
-    PlanStepOutput,
     SynthesizeOutput,
 )
 from backend.agents.saver import _reset_for_tests as reset_saver
@@ -43,7 +38,6 @@ from backend.persistence.db import (
     get_or_create_confirmation_for_planner_step,
     initialize_database,
 )
-from backend.persistence.planner_runs import get_planner_run
 
 
 @pytest.fixture
@@ -277,7 +271,6 @@ def test_cancel_passes_denied_decision_to_planner(
     update_status(run_id="m_r", next_status="interrupted_confirm",
                   pending_kind="confirm", pending_confirmation_id=None)
 
-    from langgraph.types import Command
     captured_commands: list = []
     def fake_invoke(cmd, config=None):
         captured_commands.append(cmd)

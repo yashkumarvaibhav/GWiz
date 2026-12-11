@@ -14,7 +14,6 @@ proceed; the other gets HTTP 409.
 from __future__ import annotations
 
 import json
-import sqlite3
 import tempfile
 import threading
 from datetime import UTC, datetime

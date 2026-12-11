@@ -85,3 +85,6 @@ gws/
 temp/
 *.csv
 *venv*
+.coverage
+coverage.xml
+htmlcov/

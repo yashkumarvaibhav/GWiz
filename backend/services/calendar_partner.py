@@ -10,7 +10,7 @@ so langsmith is genuinely optional. Imports fixed per the triage doc.
 from __future__ import annotations
 
 import os
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone, UTC
 
 try:
     from langsmith import traceable
@@ -68,10 +68,6 @@ class CalendarService(WorkspaceServiceBase):
         preferred_hour_end: int = 17,
         calendar: str = "primary",
     ) -> tuple[list[AvailabilityBlock] | None, str, str]:
-        today = date.today()
-        local_tz = datetime.now().astimezone().tzinfo
-        window_start = datetime.combine(today, time(0, 0), tzinfo=local_tz)
-        window_end = datetime.combine(today + timedelta(days=max(days_ahead, 1)), time(23, 59, 59), tzinfo=local_tz)
         use_langsmith = os.getenv("LANGSMITH_TRACE", "0") in ("1", "true", "True")
         if use_langsmith:
             from langsmith import traceable
@@ -180,14 +176,14 @@ class CalendarService(WorkspaceServiceBase):
 
     @staticmethod
     def _normalize_event_window(start: str, end: str) -> tuple[str, str, str]:
-        local_tz = datetime.now().astimezone().tzinfo or timezone.utc
+        local_tz = datetime.now().astimezone().tzinfo or UTC
         start_dt = CalendarService._parse_input_datetime(start, local_tz)
         end_dt = CalendarService._parse_input_datetime(end, local_tz)
         time_zone = CalendarService._resolve_timezone_name(local_tz)
 
         if time_zone == "UTC":
-            start_dt = start_dt.astimezone(timezone.utc)
-            end_dt = end_dt.astimezone(timezone.utc)
+            start_dt = start_dt.astimezone(UTC)
+            end_dt = end_dt.astimezone(UTC)
 
         return start_dt.isoformat(), end_dt.isoformat(), time_zone
 

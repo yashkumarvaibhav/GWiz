@@ -37,7 +37,6 @@ from backend.core.memory import SharedMemoryStore
 from backend.core.preferences import PreferencesStore
 from backend.core.telemetry import get_telemetry
 from backend.langchain.langchain_agent import get_langchain_capabilities
-from backend.models.agent_models import UserPreferences
 from backend.services.whisper import transcribe_audio
 
 
@@ -120,7 +119,7 @@ async def transcribe_audio_endpoint(file: UploadFile = File(...)) -> dict[str, s
         text = await transcribe_audio(file)
         return {"text": text}
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc))
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
 @router.get("/langchain", response_model=None, dependencies=[Depends(_require_legacy_agent_enabled)])

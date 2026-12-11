@@ -14,6 +14,9 @@ from backend.chat_engine import (
     validate_confirmation_argv_recipients,
     validate_recipient_email_addresses,
 )
+from backend.dependencies import CurrentUser, get_current_user
+from backend.api.sessions import _serialize_confirmation, _serialize_message, _serialize_session, _serialize_tool_call
+from backend.models.schemas import ConfirmationRecord, EditConfirmationRequest, ResolveConfirmationResponse, ToolCallRecord
 from backend.persistence.db import append_message, claim_pending_confirmation, create_execution, create_tool_call, get_chat_session, get_confirmation, update_confirmation
 
 
@@ -67,8 +70,9 @@ def _build_action_receipt(preview: dict, original_preview: dict, was_edited: boo
         formatter = _fmt_calendar
     else:
         # Unknown kind — fall back to a generic dump of the preview minus kind
-        action_label = f"Executed action"
-        formatter = lambda p: [f"- **{k}:** {v}" for k, v in p.items() if k != "kind"]
+        action_label = "Executed action"
+        def formatter(p: dict[str, Any]) -> list[str]:
+            return [f"- **{k}:** {v}" for k, v in p.items() if k != "kind"]
 
     sent_lines = formatter(preview)
     sections = [f"**{action_label}:**", *sent_lines] if sent_lines else [f"**{action_label}.**"]
@@ -86,9 +90,6 @@ def _build_action_receipt(preview: dict, original_preview: dict, was_edited: boo
                 *draft_lines,
             ]
     return "\n".join(sections)
-from backend.dependencies import CurrentUser, get_current_user
-from backend.api.sessions import _serialize_confirmation, _serialize_message, _serialize_session, _serialize_tool_call
-from backend.models.schemas import ConfirmationRecord, EditConfirmationRequest, ResolveConfirmationResponse, ToolCallRecord
 
 
 router = APIRouter(prefix="/confirmations", tags=["confirmations"])

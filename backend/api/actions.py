@@ -45,7 +45,7 @@ _READ_KINDS = {"announcement", "bulk_digest"}
 # Small in-memory cache of Gmail thread insights, keyed by (user_id, thread_id),
 # invalidated when the thread's message count changes — avoids an LLM call every
 # time the reader re-opens the same thread.
-_INSIGHT_CACHE: dict[tuple[str, str], tuple[int, "GmailInsightResponse"]] = {}
+_INSIGHT_CACHE: dict[tuple[str, str], tuple[int, GmailInsightResponse]] = {}
 _INSIGHT_CACHE_MAX = 200
 
 
@@ -225,8 +225,8 @@ def refine_action(
             current_draft=current_body,
             instruction=payload.instruction,
         )
-    except ActionClassifierUnavailable:
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="No language model is configured.")
+    except ActionClassifierUnavailable as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="No language model is configured.") from exc
     store.append_chat(action_id, role="user", content=payload.instruction)
     store.append_chat(action_id, role="assistant", content=new_body)
     updated = store.set_refined_draft(action_id, ai_draft=new_body, draft={**draft, "body": new_body})
@@ -338,8 +338,8 @@ def gmail_insight(
     )
     try:
         insight = summarize_thread(subject=detail.subject, thread_excerpt=excerpt)
-    except ActionClassifierUnavailable:
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="No language model is configured.")
+    except ActionClassifierUnavailable as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="No language model is configured.") from exc
     response = GmailInsightResponse(summary=insight.summary, suggestion=insight.suggestion)
     _INSIGHT_CACHE[key] = (len(detail.messages), response)
     if len(_INSIGHT_CACHE) > _INSIGHT_CACHE_MAX:

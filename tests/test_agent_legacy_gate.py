@@ -13,7 +13,6 @@ Phase 7 M0.7. Verifies:
 from __future__ import annotations
 
 import io
-from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient

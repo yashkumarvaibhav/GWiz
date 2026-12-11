@@ -21,7 +21,6 @@ import backend.chat_engine as chat_engine_module
 from backend.chat_engine import (
     TurnResult,
     _run_existing_turn_path,
-    handle_chat_turn,
 )
 
 

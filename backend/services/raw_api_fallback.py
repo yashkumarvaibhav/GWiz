@@ -47,7 +47,7 @@ class RawWorkspaceAPIClient:
                 oauth_path = os.getenv("WORKSPACE_OAUTH_TOKEN_PATH", "").strip()
                 if oauth_path and os.path.exists(oauth_path):
                     import json
-                    with open(oauth_path, "r", encoding="utf-8") as f:
+                    with open(oauth_path, encoding="utf-8") as f:
                         data = json.load(f)
                         return data.get("access_token")
         except Exception:

@@ -93,7 +93,7 @@ class _FakeStructuredProvider:
             parsed = json.loads(next_item)
             return schema.model_validate(parsed)
         except Exception as exc:
-            raise PlannerStructuredOutputError(str(exc))
+            raise PlannerStructuredOutputError(str(exc)) from exc
 
     # Stub for the other protocol method (chain may call generate_content
     # elsewhere; not needed by these tests).

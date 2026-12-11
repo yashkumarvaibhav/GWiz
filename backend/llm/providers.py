@@ -10,7 +10,8 @@ import logging
 import re
 from dataclasses import dataclass, field
 from functools import lru_cache
-from typing import Any, Mapping, Protocol, Sequence
+from typing import Any, Protocol
+from collections.abc import Mapping, Sequence
 
 import httpx
 from google import genai
@@ -284,7 +285,7 @@ class GeminiProvider:
                 raise PlannerStructuredOutputError(
                     f"Gemini structured output failed validation after repair: "
                     f"{last_validation_error}"
-                )
+                ) from exc
 
         # Unreachable — both attempts either succeed or raise above.
         raise PlannerStructuredOutputError("Gemini structured output: exhausted retries")
@@ -512,7 +513,7 @@ class OpenAICompatibleProvider:
                 raise PlannerStructuredOutputError(
                     f"{self._name} structured output failed validation after repair: "
                     f"{last_validation_error}"
-                )
+                ) from exc
 
         raise PlannerStructuredOutputError(f"{self._name} structured output: exhausted retries")
 

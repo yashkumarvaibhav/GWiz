@@ -217,7 +217,6 @@ def scope_upgrade(
     current_user: CurrentUser = Depends(get_current_user),
 ) -> ScopeUpgradeResponse:
     _ensure_google_oauth_settings()
-    settings = get_settings()
     state = secrets.token_urlsafe(32)
     requested_scopes = sorted(set(current_user.scopes + payload.scopes))
     redirect_uri = _oauth_callback_url(request)

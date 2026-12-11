@@ -11,12 +11,13 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
 from email.utils import parseaddr
-from functools import lru_cache
-from typing import Any, Mapping, Protocol, Sequence
+from collections.abc import Mapping, Sequence
+from functools import lru_cache  # noqa: F401  (re-exported)
+from typing import Any, Protocol  # noqa: F401  (Protocol re-exported)
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
-from google import genai
+from google import genai  # noqa: F401  (re-exported; tests patch chat_engine.genai)
 from google.genai import types
 
 from backend.config.config import get_settings
@@ -31,7 +32,7 @@ from backend.persistence.db import (
     update_user_access_token,
     upsert_memory_entry,
 )
-from backend.services.gws import ExecutionOutcome, execute_workspace_argv, resolve_gws_binary, run_gws
+from backend.services.gws import ExecutionOutcome, execute_workspace_argv, resolve_gws_binary, run_gws  # noqa: F401
 from backend.services.gws_compose import execute_compose as _execute_compose, known_composer_keys
 from backend.services.google_oauth import refresh_google_access_token
 from backend.services.uploads_store import (
@@ -44,7 +45,8 @@ from backend.services.uploads_store import (
 
 # Verb sets + risk classification moved to backend.core.confirmation_flow in
 # phase 4b; re-imported here to keep the previously-public symbol names.
-from backend.core.confirmation_flow import (
+# Several names below are re-exported: tests and older callers import or patch them via backend.chat_engine.
+from backend.core.confirmation_flow import (  # noqa: F401
     DESTRUCTIVE_VERBS,
     MUTATION_VERBS,
     READ_ONLY_VERBS,
@@ -54,7 +56,7 @@ from backend.core.confirmation_flow import (
 )
 
 # LLM provider abstractions moved to backend.llm.providers in phase 4b.
-from backend.llm.providers import (
+from backend.llm.providers import (  # noqa: F401
     GeminiProvider,
     LLMFunctionCallRequest,
     LLMProvider,
@@ -1572,7 +1574,7 @@ def _tool_error(tool: str, argv: list[str], message: str) -> ToolExecution:
 def _dispatch_tool(
     function_call: types.FunctionCall | LLMFunctionCallRequest,
     user_id: str,
-    context: "RecipientProvenanceContext | None" = None,
+    context: RecipientProvenanceContext | None = None,
     *,
     tool_calls_so_far: Sequence[ToolExecution] = (),
 ) -> ToolExecution:
@@ -2084,7 +2086,7 @@ def gws_schema(method: str) -> ToolExecution:
 
 
 def gws_exec(
-    argv: list[str], user_id: str, context: "RecipientProvenanceContext | None" = None
+    argv: list[str], user_id: str, context: RecipientProvenanceContext | None = None
 ) -> ToolExecution:
     with tool_span(tool="gws_exec", argv=argv) as _span:
         if not argv or _argv_operation(argv) is None:
@@ -2784,7 +2786,7 @@ class RecipientProvenanceContext:
     allowed: set[str] = field(default_factory=set)
 
     @classmethod
-    def for_turn(cls, user_message: str) -> "RecipientProvenanceContext":
+    def for_turn(cls, user_message: str) -> RecipientProvenanceContext:
         return cls(allowed=_emails_in_text(user_message))
 
     def add(self, emails: object) -> None:
@@ -3463,7 +3465,7 @@ def _calendar_notification_is_opaque(argv: list[str], body: Mapping[str, Any], a
 
 def _validate_mutation_argv(
     argv: list[str],
-    context: "RecipientProvenanceContext | None" = None,
+    context: RecipientProvenanceContext | None = None,
     *,
     allow_opaque_calendar_notifications: bool = False,
 ) -> None:
@@ -3600,7 +3602,7 @@ def _preview_authorizes_opaque_calendar_notification(argv: list[str], preview: M
 
 
 def _harvest_provenance_from_read(
-    context: "RecipientProvenanceContext", argv: list[str], payload: object
+    context: RecipientProvenanceContext, argv: list[str], payload: object
 ) -> None:
     """Add addresses surfaced by trusted read-only Workspace calls to the turn's allowed set.
 

@@ -50,7 +50,7 @@ class ClarificationAnswer(BaseModel):
     free_text: str | None = None
 
 
-def _validate_clarification_answer(planner_run: dict, payload: "ClarificationAnswer") -> None:
+def _validate_clarification_answer(planner_run: dict, payload: ClarificationAnswer) -> None:
     """Codex #7: enforce the option-ID allowlist + kind-specific rules.
 
     Reads the pending_clarification block we stashed into
@@ -66,11 +66,11 @@ def _validate_clarification_answer(planner_run: dict, payload: "ClarificationAns
         return
     try:
         meta = json.loads(str(raw_meta))
-    except (json.JSONDecodeError, TypeError):
+    except (json.JSONDecodeError, TypeError) as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Pending clarification metadata is invalid; please retry the request.",
-        )
+        ) from exc
     if not isinstance(meta, dict):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -228,7 +228,7 @@ class ClarificationResumeResponse(BaseModel):
 
 
 def _format_answer_for_transcript(
-    answer: "ClarificationAnswer",
+    answer: ClarificationAnswer,
     planner_run: dict | None = None,
 ) -> str:
     """Turn the typed answer payload into a short text line suitable for

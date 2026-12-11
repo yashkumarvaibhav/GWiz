@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 from typing import Any
 
@@ -47,7 +47,7 @@ class TelemetryLogger:
             connection.commit()
 
     def log(self, name: str, **details: Any) -> TelemetryEvent:
-        event = TelemetryEvent(name=name, timestamp=datetime.now(timezone.utc), details=dict(details))
+        event = TelemetryEvent(name=name, timestamp=datetime.now(UTC), details=dict(details))
         self._events.append(event)
         with closing(self._connect()) as connection:
             connection.execute(

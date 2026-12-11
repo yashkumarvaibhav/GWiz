@@ -892,7 +892,7 @@ def clarify(state: PlannerState) -> dict[str, Any]:
     # that are stable across replays.
     planner_run_id = state.get("user_message_id", "")
     ambiguity_count = len(state.get("scratchpad", {}).get("clarification_answers", []))
-    id_seed = f"{planner_run_id}|{first.ambiguity_id}|{ambiguity_count}".encode("utf-8")
+    id_seed = f"{planner_run_id}|{first.ambiguity_id}|{ambiguity_count}".encode()
     clarification_id = f"clar_{hashlib.sha256(id_seed).hexdigest()[:16]}"
 
     # Build the typed payload the frontend will render.
@@ -1465,7 +1465,7 @@ def _flatten_blocks(blocks_by_step: dict[str, list[dict[str, Any]]]) -> list[dic
     return out
 
 
-def _synthesize_fallback(step_results: list["StepResult"]) -> dict[str, Any]:
+def _synthesize_fallback(step_results: list[StepResult]) -> dict[str, Any]:
     """Deterministic last-resort response — used when no LLM provider is
     available and when the synthesize call raises.
 
@@ -1544,7 +1544,7 @@ def _synthesize_with_markdown_gate(
     contents: list[types.Content],
     sampling: SamplingParams | None,
     blocks_by_step: dict[str, list[dict[str, Any]]],
-) -> "SynthesizeOutput":
+) -> SynthesizeOutput:
     """Call synthesize; if response_prose violates EITHER the
     no-Markdown-tables rule OR the numbers-must-be-grounded rule,
     retry ONCE with an explicit override. Caller still verifies the

@@ -27,7 +27,6 @@ from backend.persistence.db import connect, initialize_database
 from backend.persistence.planner_runs import (
     _ALL_STATUSES,
     _LEGAL_TRANSITIONS,
-    PlannerRun,
     create_planner_run,
     get_planner_run,
     get_run_by_thread,

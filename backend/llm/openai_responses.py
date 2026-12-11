@@ -7,7 +7,8 @@ No internal-backend imports — pure standard-library helpers, so no fixes neede
 from __future__ import annotations
 
 import json
-from typing import Any, Callable
+from typing import Any
+from collections.abc import Callable
 from urllib import request
 
 ResponseTransport = Callable[[dict[str, Any], str], dict[str, Any]]

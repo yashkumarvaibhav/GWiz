@@ -12,7 +12,6 @@ import backend.config.env_loader  # noqa: F401
 
 import json
 import os
-from dataclasses import asdict
 from typing import Any
 from urllib import error
 

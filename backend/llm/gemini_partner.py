@@ -4,7 +4,8 @@ import backend.config.env_loader  # noqa: F401
 
 import json
 import os
-from typing import Any, Callable
+from typing import Any
+from collections.abc import Callable
 from urllib import error, parse, request
 
 from backend.models.agent_models import ParsedIntent

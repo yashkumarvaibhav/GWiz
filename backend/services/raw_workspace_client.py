@@ -23,7 +23,8 @@ import base64
 import json
 from dataclasses import dataclass
 from email.message import EmailMessage
-from typing import Any, Callable, Literal
+from typing import Any, Literal
+from collections.abc import Callable
 
 import httpx
 

@@ -1,7 +1,7 @@
 import json
 import subprocess
 import unittest
-from datetime import date, datetime, timedelta
+from datetime import datetime
 
 from backend.utils.api_wrapper import WorkspaceCLIWrapper
 from backend.services.calendar_partner import CalendarService

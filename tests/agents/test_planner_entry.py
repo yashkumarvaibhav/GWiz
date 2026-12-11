@@ -18,7 +18,6 @@ Phase 7 M2.3. Verifies:
 from __future__ import annotations
 
 import json
-import sqlite3
 import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -36,7 +35,6 @@ from backend.persistence.db import connect, initialize_database
 from backend.persistence.planner_runs import (
     create_planner_run,
     get_planner_run,
-    list_runs_for_session,
     update_status,
 )
 

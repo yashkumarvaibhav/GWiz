@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -134,8 +134,8 @@ def test_calendar_availability_selection_continues_previous_ambiguous_query() ->
 
 
 def test_calendar_availability_selected_contact_checks_freebusy(monkeypatch: pytest.MonkeyPatch) -> None:
-    start_at = datetime(2026, 5, 11, 9, 0, tzinfo=timezone.utc)
-    end_at = datetime(2026, 5, 11, 18, 0, tzinfo=timezone.utc)
+    start_at = datetime(2026, 5, 11, 9, 0, tzinfo=UTC)
+    end_at = datetime(2026, 5, 11, 18, 0, tzinfo=UTC)
     email = "vaibhav25006@iiitd.ac.in"
     history = [
         {
@@ -219,7 +219,7 @@ def test_calendar_invite_argv_uses_ist_time_zone(monkeypatch: pytest.MonkeyPatch
 
 
 def test_calendar_invite_is_blocked_when_attendee_is_busy(monkeypatch: pytest.MonkeyPatch) -> None:
-    start_at = datetime(2026, 5, 11, 16, 0, tzinfo=timezone.utc)
+    start_at = datetime(2026, 5, 11, 16, 0, tzinfo=UTC)
     end_at = start_at + timedelta(hours=1)
     email = "deepankar@example.com"
     busy_start = start_at + timedelta(minutes=15)
@@ -258,7 +258,7 @@ def test_calendar_invite_is_blocked_when_attendee_is_busy(monkeypatch: pytest.Mo
 
 
 def test_calendar_invite_ambiguity_does_not_run_freebusy(monkeypatch: pytest.MonkeyPatch) -> None:
-    start_at = datetime(2026, 5, 11, 16, 0, tzinfo=timezone.utc)
+    start_at = datetime(2026, 5, 11, 16, 0, tzinfo=UTC)
     end_at = start_at + timedelta(hours=1)
     matches = [("Deepankar A", "a@example.com"), ("Deepankar B", "b@example.com")]
 
@@ -282,7 +282,7 @@ def test_calendar_invite_ambiguity_does_not_run_freebusy(monkeypatch: pytest.Mon
 
 
 def test_calendar_invite_approval_rechecks_manually_entered_email(monkeypatch: pytest.MonkeyPatch) -> None:
-    start_at = datetime(2026, 5, 11, 16, 0, tzinfo=timezone.utc)
+    start_at = datetime(2026, 5, 11, 16, 0, tzinfo=UTC)
     end_at = start_at + timedelta(hours=1)
     email = "manual@example.com"
     preview = ce._calendar_invite_preview(

@@ -76,15 +76,19 @@ def find_common_slots(
         if matches:
             h = int(matches[0].group(1))
             period = matches[0].group(2)
-            if period == 'pm' and h != 12: h += 12
-            elif period == 'am' and h == 12: h = 0
+            if period == 'pm' and h != 12:
+                h += 12
+            elif period == 'am' and h == 12:
+                h = 0
             target_hour = h
             
             if len(matches) >= 2:
                 h2 = int(matches[1].group(1))
                 period2 = matches[1].group(2)
-                if period2 == 'pm' and h2 != 12: h2 += 12
-                elif period2 == 'am' and h2 == 12: h2 = 0
+                if period2 == 'pm' and h2 != 12:
+                    h2 += 12
+                elif period2 == 'am' and h2 == 12:
+                    h2 = 0
                 
                 if h2 > target_hour:
                     duration = timedelta(hours=(h2 - target_hour))

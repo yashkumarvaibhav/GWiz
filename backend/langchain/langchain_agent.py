@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import os
-from typing import Any, Callable
+from typing import Any
+from collections.abc import Callable
 
 from backend.llm.gemini_partner import gemini_api_key, gemini_plan_email
 

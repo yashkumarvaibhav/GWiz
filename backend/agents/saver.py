@@ -33,7 +33,6 @@ import sqlite3
 import threading
 from contextlib import contextmanager
 from collections.abc import Iterator
-from typing import Any
 
 from langgraph.checkpoint.sqlite import SqliteSaver
 

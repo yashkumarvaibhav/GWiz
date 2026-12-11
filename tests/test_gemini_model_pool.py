@@ -1,5 +1,6 @@
 import json
 from datetime import datetime
+from functools import partial
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -10,7 +11,7 @@ from pydantic import BaseModel
 
 from backend import chat_engine as chat
 from backend.config.config import Settings
-from backend.llm import providers
+from backend.llm import gemini_pool, providers
 from backend.llm.gemini_pool import configured_gemini_quota
 from backend.llm.gemini_quota import GeminiLimits, GeminiQuota, GeminiQuotaUnavailable
 
@@ -81,6 +82,64 @@ def rate_error(*, daily=False, code=429, delay="31.5s"):
     return errors.APIError(code, {"error": {"status": "RESOURCE_EXHAUSTED", "details": details}})
 
 
+def test_empty_quota_override_enables_the_default_pool(monkeypatch):
+    for key in ("GEMINI_MODELS", "GEMINI_MODEL", "GEMINI_MODEL_LIMITS"):
+        monkeypatch.setenv(key, "")
+    settings = Settings(
+        _env_file=None, gemini_api_key="fake-sdk-key", vertex_api_key="", openrouter_api_key="", groq_api_key=""
+    )
+    expected = [
+        ("gemini-4-hydrogen", 5, 250_000, 20),
+        ("gemini-3.8-flash", 5, 250_000, 20),
+        ("gemini-3.6-flash", 5, 250_000, 20),
+        ("gemini-3-flash-preview", 5, 250_000, 20),
+        ("gemini-3.5-flash-lite", 15, 250_000, 500),
+        ("gemini-3.1-flash-lite", 15, 250_000, 500),
+        ("gemini-2.5-flash-lite", 10, 250_000, 20),
+    ]
+    quota = configured_gemini_quota(settings)
+    assert [(model, limits.rpm, limits.tpm, limits.rpd) for model, limits in quota.limits.items()] == expected
+
+    sdk = Mock()
+    generate = sdk.return_value.models.generate_content
+    generate.return_value = response(types.Part(text="Gemini served the call."))
+    monkeypatch.setattr(providers.genai, "Client", sdk)
+    monkeypatch.setattr(providers, "get_settings", lambda: settings)
+    providers.get_llm_provider.cache_clear()
+    try:
+        provider = providers.get_llm_provider()
+        result = provider.generate_content(contents=[], system_instruction="Answer", function_declarations=[])
+    finally:
+        providers.get_llm_provider.cache_clear()
+
+    assert result.text == "Gemini served the call."
+    generate.assert_called_once()
+    assert generate.call_args.kwargs["model"] == expected[0][0]
+
+
+@pytest.mark.parametrize(
+    ("alias", "target"),
+    [("gemini-3.7-flash", "gemini-3.8-flash"), ("gemini-3.5-flash", "gemini-3.6-flash")],
+)
+def test_redirect_alias_and_target_share_the_same_quota(alias, target, monkeypatch, clock):
+    monkeypatch.setattr(gemini_pool, "GeminiQuota", partial(GeminiQuota, clock=clock))
+    settings = Settings(_env_file=None, gemini_models="", gemini_model=alias, gemini_model_limits="")
+    alias_quota = configured_gemini_quota(settings)
+    [alias_model] = alias_quota.limits
+    alias_quota.reserve(alias_model, 10)
+
+    settings.gemini_models = f"{target},models/{alias}"
+    target_quota = configured_gemini_quota(settings)
+    assert list(target_quota.limits) == [target]
+    for _ in range(4):
+        target_quota.reserve(target, 10)
+
+    for quota in (alias_quota, target_quota):
+        assert quota.snapshot()["models"][0]["used"] == {"rpm": 5, "tpm": 50, "rpd": 5}
+        with pytest.raises(GeminiQuotaUnavailable):
+            quota.reserve(target, 1)
+
+
 def test_config_uses_explicit_order_and_does_not_double_count_redirected_aliases():
     settings = Settings(
         gemini_model="gemini-3.1-pro-preview",
@@ -93,6 +152,7 @@ def test_config_uses_explicit_order_and_does_not_double_count_redirected_aliases
         ),
     )
     assert list(configured_gemini_quota(settings).limits) == [SECOND, FIRST]
+    assert configured_gemini_quota(settings).limits[FIRST] == GeminiLimits(rpm=5, tpm=10_000, rpd=10)
 
     settings.gemini_models = ""
     settings.gemini_model = "gemini-3.7-flash"

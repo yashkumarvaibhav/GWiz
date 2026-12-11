@@ -12,17 +12,19 @@ from backend.llm.gemini_quota import GeminiLimits, GeminiQuota
 
 logger = logging.getLogger("uvicorn.error")
 
-# Free standard text generation and model capabilities checked 2026-12-12.
-# https://ai.google.dev/gemini-api/docs/models
-# https://ai.google.dev/gemini-api/docs/pricing
-DEFAULT_MODELS = (
-    "gemini-4-hydrogen",
-    "gemini-3.8-flash",
-    "gemini-3.6-flash",
-    "gemini-3-flash-preview",
-    "gemini-3.5-flash-lite",
-    "gemini-3.1-flash-lite",
-)
+# Project Free tier in Google AI Studio, checked by the owner on 2026-12-12.
+# https://aistudio.google.com/rate-limit
+# Dict order is the default preference order. TPM counts input tokens.
+DEFAULT_LIMITS = {
+    "gemini-4-hydrogen": GeminiLimits(rpm=5, tpm=250_000, rpd=20),
+    "gemini-3.8-flash": GeminiLimits(rpm=5, tpm=250_000, rpd=20),
+    "gemini-3.6-flash": GeminiLimits(rpm=5, tpm=250_000, rpd=20),
+    "gemini-3-flash-preview": GeminiLimits(rpm=5, tpm=250_000, rpd=20),
+    "gemini-3.5-flash-lite": GeminiLimits(rpm=15, tpm=250_000, rpd=500),
+    "gemini-3.1-flash-lite": GeminiLimits(rpm=15, tpm=250_000, rpd=500),
+    "gemini-2.5-flash-lite": GeminiLimits(rpm=10, tpm=250_000, rpd=20),
+}
+DEFAULT_MODELS = tuple(DEFAULT_LIMITS)
 
 # Retired names still serve traffic via their replacements. Account for the
 # destination once, even if an override lists an alias and its replacement.
@@ -40,10 +42,6 @@ MODELS_WITHOUT_SAMPLING = frozenset(
 )
 _LIMITS_ADAPTER = TypeAdapter(dict[str, GeminiLimits])
 _MODEL_ID = re.compile(r"gemini-[a-z0-9][a-z0-9.-]*")
-
-# Google's current rate-limit docs defer interactive text quotas to the
-# project's signed-in dashboard. Add defaults here only with verified limits.
-DEFAULT_LIMITS: dict[str, GeminiLimits] = {}
 
 
 def _model_id(name: str) -> str:

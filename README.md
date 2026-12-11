@@ -531,7 +531,7 @@ Copy `.env.example` to `.env` and fill in. **Required** fields are marked.
 | `VERTEX_API_KEY` | optional | Vertex AI express-mode key (AQ.*). When set, a Vertex-backed Gemini provider is placed first in the chain. |
 | `GEMINI_MODELS` | optional | Comma-separated Gemini Developer API model IDs, most preferred first. |
 | `GEMINI_MODEL` | optional | Selects a one-model pool when `GEMINI_MODELS` is empty. |
-| `GEMINI_MODEL_LIMITS` | see dashboard | JSON object keyed by model ID. Each value has positive integer `rpm`, `tpm` (input), and `rpd` from the [project’s quota dashboard](https://aistudio.google.com/rate-limit). Models without quota values are skipped. |
+| `GEMINI_MODEL_LIMITS` | optional | Defaults to the Free-tier limits checked on 2026-12-12. Override individual models with a JSON object keyed by model ID. Each value has positive integer `rpm`, `tpm` (input), and `rpd` from the [project’s quota dashboard](https://aistudio.google.com/rate-limit). |
 | `OPENROUTER_API_KEY` | optional | Alternative LLM provider |
 | `OPENROUTER_MODEL` | optional | e.g. `openai/gpt-4o-mini` |
 | `GROQ_API_KEY` | optional | Alternative LLM provider (very fast) |

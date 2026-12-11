@@ -3,18 +3,12 @@
 Includes /agent/transcribe (phase 5d), /agent/respond, /agent/execute,
 /agent/review (phase 5g), and /agent/langchain (phase 5g).
 
-LEGACY GATING (Phase 7 M0.7, DECISIONS_LOG PHASE-07.21):
-- /agent/respond, /agent/execute, /agent/review, /agent/langchain are
-  gated behind WORKSPACE_AGENT_LEGACY_ENABLED. When the flag is false
-  (default), they return HTTP 410 Gone. The flag exists so the partner's
-  AgentController surface can still be enabled if needed, while keeping
-  Phase 7 planner work isolated from the synthetic AGENT_DEFAULT_USER.
-- /agent/transcribe (Whisper) is NEVER gated. It is a standalone feature
-  with no AgentController dependency and no AGENT_DEFAULT_USER touch.
+These endpoints require a session when WORKSPACE_AGENT_LEGACY_ENABLED is
+enabled. By default the legacy router returns HTTP 410 Gone.
 
 AGENT_DEFAULT_USER status: this synthetic user (declared in
 backend/core/memory.py and backend/core/preferences.py) is used ONLY by
-the four gated routes when the legacy flag is enabled. The Phase 7
+the AgentController routes when the legacy flag is enabled. The Phase 7
 planner will read and write per the authenticated user. Removal of
 AGENT_DEFAULT_USER from the planner path happens in M4.4.
 
@@ -28,10 +22,9 @@ from __future__ import annotations
 from dataclasses import asdict, is_dataclass
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, File, HTTPException, UploadFile
 from pydantic import BaseModel
 
-from backend.config.config import get_settings
 from backend.core.agent_controller import AgentController
 from backend.core.memory import SharedMemoryStore
 from backend.core.preferences import PreferencesStore
@@ -41,24 +34,6 @@ from backend.services.whisper import transcribe_audio
 
 
 router = APIRouter(prefix="/agent", tags=["agent"])
-
-
-def _require_legacy_agent_enabled() -> None:
-    """Dependency for the four AgentController-backed routes.
-
-    Returns HTTP 410 Gone when WORKSPACE_AGENT_LEGACY_ENABLED is false
-    (the default). Does NOT apply to /agent/transcribe.
-    """
-    if not get_settings().workspace_agent_legacy_enabled:
-        raise HTTPException(
-            status_code=status.HTTP_410_GONE,
-            detail=(
-                "This endpoint is part of the legacy partner AgentController surface, "
-                "which is disabled by default in Phase 7. Set "
-                "WORKSPACE_AGENT_LEGACY_ENABLED=true to re-enable; you'll also need "
-                "the partner-agent install extra (langchain-openai)."
-            ),
-        )
 
 
 def _serialize(value: Any) -> Any:
@@ -122,12 +97,12 @@ async def transcribe_audio_endpoint(file: UploadFile = File(...)) -> dict[str, s
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
-@router.get("/langchain", response_model=None, dependencies=[Depends(_require_legacy_agent_enabled)])
+@router.get("/langchain", response_model=None)
 def langchain_capabilities() -> dict[str, Any]:
     return get_langchain_capabilities()
 
 
-@router.post("/respond", response_model=None, dependencies=[Depends(_require_legacy_agent_enabled)])
+@router.post("/respond", response_model=None)
 def agent_respond(request: AgentRespondRequest) -> dict[str, Any]:
     """Run partner's email-respond flow: parse intent → plan → draft reply."""
     core_text = request.text
@@ -156,12 +131,12 @@ def agent_respond(request: AgentRespondRequest) -> dict[str, Any]:
     )
 
 
-@router.post("/execute", response_model=None, dependencies=[Depends(_require_legacy_agent_enabled)])
+@router.post("/execute", response_model=None)
 def agent_execute(request: ExecuteRequest) -> dict[str, Any]:
     return _serialize(_controller().execute_suggestion(request.action_type, request.payload))
 
 
-@router.post("/review", response_model=None, dependencies=[Depends(_require_legacy_agent_enabled)])
+@router.post("/review", response_model=None)
 def agent_review(request: ReviewRequest) -> dict[str, Any]:
     return _serialize(
         _controller().log_review_action(

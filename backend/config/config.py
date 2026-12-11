@@ -92,6 +92,7 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:5173"
     database_path: Path = ROOT_DIR / "data" / "workspace-chat.db"
     session_cookie_name: str = "workspace_chat_session"
+    operator_emails: str = ""
     oauth_state_cookie_name: str = "workspace_chat_oauth_state"
     google_client_id: str = Field("", env="GOOGLE_OAUTH_CLIENT_ID")
     google_client_secret: str = Field("", env="GOOGLE_OAUTH_CLIENT_SECRET")
@@ -130,9 +131,8 @@ class Settings(BaseSettings):
     # APP_ENV=development, otherwise 'redacted'. Hard secret blocklist
     # always applies regardless. See PHASE_7_PLAN_V3.md §H.2.
     trace_content: str = ""
-    # Legacy partner /agent/respond, /execute, /review, /langchain routes
-    # are gated by this flag. When false (default), those four routes
-    # return HTTP 410. /agent/transcribe is always enabled (PHASE-07.21).
+    # Legacy partner agent, transcription, parsing, planning and document
+    # summarization endpoints return HTTP 410 by default.
     workspace_agent_legacy_enabled: bool = False
     # Phase 7 planner mode. 'off' (default) → existing simple loop only.
     # 'on' → planner.process_turn is invoked; with M2's always-bypass stub
@@ -151,6 +151,10 @@ class Settings(BaseSettings):
     # Default 30 s. Codex amendment #8 binds the invariant to
     # "freshness + same-turn-scope"; the exact number is configurable.
     panel_snapshot_max_age_seconds: int = 30
+
+    @property
+    def operator_email_set(self) -> set[str]:
+        return {email.strip().casefold() for email in self.operator_emails.split(",") if email.strip()}
 
     @property
     def cors_origin_list(self) -> list[str]:

@@ -6284,9 +6284,7 @@ export default function App() {
             <NasaTlxModal
               onClose={() => setTlxPrompt(null)}
               open={Boolean(tlxPrompt)}
-              sessionId={activeSession?.session.id ?? ""}
               taskId={tlxPrompt?.taskId ?? ""}
-              userId={user.email}
             />
             <button
               className="tlx-dock-button"

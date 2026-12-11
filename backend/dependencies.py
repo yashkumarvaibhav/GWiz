@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from pydantic import BaseModel, Field
-from fastapi import HTTPException, Request, status
+from fastapi import Depends, HTTPException, Request, status
 
 from backend.config.config import get_settings
 from backend.persistence.db import get_session_user
@@ -41,3 +41,16 @@ def get_current_user(request: Request) -> CurrentUser:
         picture_url=row["picture_url"],
         scopes=scopes,
     )
+
+
+def require_operator(user: CurrentUser = Depends(get_current_user)) -> None:
+    if user.email.casefold() not in get_settings().operator_email_set:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Operator access required")
+
+
+def require_legacy_agent_enabled() -> None:
+    if not get_settings().workspace_agent_legacy_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_410_GONE,
+            detail="This legacy endpoint is disabled. Set WORKSPACE_AGENT_LEGACY_ENABLED=true to enable it.",
+        )

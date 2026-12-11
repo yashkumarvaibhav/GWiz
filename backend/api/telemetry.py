@@ -9,12 +9,13 @@ from __future__ import annotations
 from dataclasses import asdict, is_dataclass
 from typing import Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
 from backend.core.telemetry import get_telemetry
+from backend.dependencies import require_operator
 
 
-router = APIRouter(prefix="/telemetry", tags=["telemetry"])
+router = APIRouter(prefix="/telemetry", tags=["telemetry"], dependencies=[Depends(require_operator)])
 
 
 def _serialize(value: Any) -> Any:

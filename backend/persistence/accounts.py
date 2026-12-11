@@ -39,6 +39,7 @@ def _delete_research_rows(
             INSERT OR IGNORE INTO account_record_keys
             SELECT task_id FROM nasa_tlx_ratings
             WHERE user_id IN (:user, :email, :sub) AND task_id NOT IN ('', 'manual')
+              AND coalesce(session_id, '') NOT GLOB 'ws_*'
               AND task_id NOT IN (
                   SELECT task_id FROM nasa_tlx_ratings
                   WHERE coalesce(user_id, '') <> '' AND user_id NOT IN (:user, :email, :sub)
@@ -57,7 +58,17 @@ def _delete_research_rows(
             identity,
         )
     if "evaluation_feedback" in tables:
-        connection.execute("DELETE FROM evaluation_feedback WHERE task_id IN account_record_keys")
+        columns = {row["name"] for row in connection.execute("PRAGMA table_info(evaluation_feedback)")}
+        if "user_id" in columns:
+            connection.execute(
+                """
+                DELETE FROM evaluation_feedback
+                WHERE user_id = :user OR (coalesce(user_id, '') = '' AND task_id IN account_record_keys)
+                """,
+                identity,
+            )
+        else:
+            connection.execute("DELETE FROM evaluation_feedback WHERE task_id IN account_record_keys")
     if "telemetry_events" in tables:
         connection.execute(
             """

@@ -26,6 +26,8 @@ class EvaluationFeedback:
     effort: int
     frustration: int
     notes: str = ""
+    user_id: str = ""
+    session_id: str = ""
 
 
 @dataclass(slots=True)
@@ -59,6 +61,7 @@ class EvaluationStore:
     def _initialize(self) -> None:
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
         with closing(self._connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
             connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS evaluation_feedback (
@@ -70,10 +73,17 @@ class EvaluationStore:
                     mental_demand INTEGER NOT NULL,
                     effort INTEGER NOT NULL,
                     frustration INTEGER NOT NULL,
-                    notes TEXT NOT NULL
+                    notes TEXT NOT NULL,
+                    user_id TEXT,
+                    session_id TEXT
                 )
                 """
             )
+            feedback_columns = {row[1] for row in connection.execute("PRAGMA table_info(evaluation_feedback)")}
+            if "user_id" not in feedback_columns:
+                connection.execute("ALTER TABLE evaluation_feedback ADD COLUMN user_id TEXT")
+            if "session_id" not in feedback_columns:
+                connection.execute("ALTER TABLE evaluation_feedback ADD COLUMN session_id TEXT")
             connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS nasa_tlx_ratings (
@@ -106,14 +116,25 @@ class EvaluationStore:
                     pass
             connection.commit()
 
-    def add_feedback(self, feedback: EvaluationFeedback) -> EvaluationFeedback:
+    @staticmethod
+    def _check_session(connection: sqlite3.Connection, user_id: str, session_id: str) -> None:
+        # Serialize the session check and insert against logout and account deletion.
+        connection.execute("BEGIN IMMEDIATE")
+        if connection.execute(
+            "SELECT 1 FROM web_sessions WHERE id = ? AND user_id = ?", (session_id, user_id)
+        ).fetchone() is None:
+            raise LookupError("Session expired")
+
+    def add_feedback(self, feedback: EvaluationFeedback, *, require_session: bool = False) -> EvaluationFeedback:
         with closing(self._connect()) as connection:
+            if require_session:
+                self._check_session(connection, feedback.user_id, feedback.session_id)
             connection.execute(
                 """
                 INSERT INTO evaluation_feedback (
                     task_id, ease_of_use, trust, productivity_gain,
-                    mental_demand, effort, frustration, notes
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    mental_demand, effort, frustration, notes, user_id, session_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     feedback.task_id,
@@ -124,6 +145,8 @@ class EvaluationStore:
                     feedback.effort,
                     feedback.frustration,
                     feedback.notes,
+                    feedback.user_id,
+                    feedback.session_id,
                 ),
             )
             connection.commit()
@@ -134,7 +157,7 @@ class EvaluationStore:
             rows = connection.execute(
                 """
                 SELECT task_id, ease_of_use, trust, productivity_gain,
-                       mental_demand, effort, frustration, notes
+                       mental_demand, effort, frustration, notes, user_id, session_id
                 FROM evaluation_feedback
                 ORDER BY id ASC
                 """
@@ -149,6 +172,8 @@ class EvaluationStore:
                 effort=int(row[5]),
                 frustration=int(row[6]),
                 notes=row[7],
+                user_id=row[8] or "",
+                session_id=row[9] or "",
             )
             for row in rows
         ]
@@ -183,8 +208,10 @@ class EvaluationStore:
             },
         }
 
-    def add_nasa_tlx(self, rating: NasaTlxRating) -> NasaTlxRating:
+    def add_nasa_tlx(self, rating: NasaTlxRating, *, require_session: bool = False) -> NasaTlxRating:
         with closing(self._connect()) as connection:
+            if require_session:
+                self._check_session(connection, rating.user_id, rating.session_id)
             connection.execute(
                 """
                 INSERT INTO nasa_tlx_ratings (

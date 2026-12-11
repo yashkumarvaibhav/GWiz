@@ -409,9 +409,6 @@ export type UpsertMemoryRequest = {
 // backend enforces ge=0/le=100 on every axis.
 export type NasaTlxSubmission = {
   task_id: string;
-  user_id?: string;
-  session_id?: string;
-  timestamp?: string;
   mental_demand: number;
   physical_demand: number;
   context_switching: number;

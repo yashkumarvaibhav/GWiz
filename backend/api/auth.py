@@ -29,6 +29,7 @@ from backend.session import sign_session_id, unsign_session_id
 
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+public_router = APIRouter(prefix="/auth", tags=["auth"])
 logger = logging.getLogger(__name__)
 
 
@@ -128,7 +129,7 @@ def _clear_oauth_flow_cookies(response: Response) -> None:
     response.delete_cookie(_oauth_return_to_cookie_name())
 
 
-@router.get("/google/login")
+@public_router.get("/google/login")
 async def google_login(request: Request, scope: str | None = Query(default=None)) -> RedirectResponse:
     _ensure_google_oauth_settings()
     settings = get_settings()
@@ -147,7 +148,7 @@ async def google_login(request: Request, scope: str | None = Query(default=None)
     return response
 
 
-@router.get("/google/callback")
+@public_router.get("/google/callback")
 async def google_callback(
     request: Request,
     code: str | None = None,
@@ -243,7 +244,7 @@ def scope_upgrade(
     return ScopeUpgradeResponse(auth_url=auth_url)
 
 
-@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+@public_router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 def logout(request: Request) -> Response:
     settings = get_settings()
     signed_session = request.cookies.get(settings.session_cookie_name)

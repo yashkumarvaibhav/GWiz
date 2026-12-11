@@ -3,7 +3,8 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import APIRouter, Depends, FastAPI
+from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html, get_swagger_ui_oauth2_redirect_html
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 
@@ -11,7 +12,7 @@ from backend.config.config import DEFAULT_SESSION_SECRET, get_settings
 from backend.persistence.crypto import decode_token_key
 from backend.persistence.db import initialize_database
 from backend.agents.saver import setup_saver, teardown_saver
-from backend.api.auth import router as auth_router
+from backend.api.auth import public_router as public_auth_router, router as auth_router
 from backend.api.clarifications import router as clarifications_router
 from backend.api.confirmations import router as confirmations_router
 from backend.api.health import router as health_router
@@ -27,6 +28,7 @@ from backend.api.parse_plan import router as parse_plan_router
 from backend.api.inbox import router as inbox_router
 from backend.api.uploads import router as uploads_router
 from backend.api.actions import router as actions_router
+from backend.dependencies import get_current_user, require_legacy_agent_enabled
 from backend.services.uploads_store import purge_expired_uploads
 
 
@@ -36,7 +38,7 @@ legal_dir = Path(__file__).resolve().parent / "legal"
 reserved_prefixes = {
     "auth", "confirmations", "health", "panels", "preferences", "memory",
     "sessions", "system", "telemetry", "evaluation", "agent",
-    "parse", "plan", "documents", "inbox", "uploads", "actions",
+    "parse", "plan", "documents", "inbox", "uploads", "actions", "docs", "redoc", "openapi.json",
 }
 
 
@@ -75,7 +77,7 @@ async def lifespan(_: FastAPI):
         teardown_saver()
 
 
-app = FastAPI(title=settings.app_name, lifespan=lifespan)
+app = FastAPI(title=settings.app_name, lifespan=lifespan, openapi_url=None)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list,
@@ -84,21 +86,47 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.include_router(health_router)
-app.include_router(auth_router)
-app.include_router(confirmations_router)
-app.include_router(panels_router)
-app.include_router(memory_router)
-app.include_router(preferences_router)
-app.include_router(sessions_router)
-app.include_router(clarifications_router)  # M4.1: planner clarification answers
-app.include_router(system_router)
-app.include_router(telemetry_router)
-app.include_router(evaluation_router)
-app.include_router(agent_router)
-app.include_router(parse_plan_router)
-app.include_router(inbox_router)
-app.include_router(uploads_router)
-app.include_router(actions_router)
+app.include_router(public_auth_router)
+
+api_router = APIRouter(dependencies=[Depends(get_current_user)])
+for router in (
+    auth_router, confirmations_router, panels_router, memory_router, preferences_router,
+    sessions_router, clarifications_router, system_router, telemetry_router, evaluation_router,
+    inbox_router, uploads_router, actions_router,
+):
+    api_router.include_router(router)
+
+legacy_router = APIRouter(dependencies=[Depends(require_legacy_agent_enabled), Depends(get_current_user)])
+legacy_router.include_router(agent_router)
+legacy_router.include_router(parse_plan_router)
+app.include_router(legacy_router)
+
+
+@api_router.get("/openapi.json", include_in_schema=False)
+def openapi_schema():
+    return app.openapi()
+
+
+@api_router.get("/docs", include_in_schema=False)
+def swagger_ui():
+    return get_swagger_ui_html(
+        openapi_url="/openapi.json",
+        title=f"{app.title} - Swagger UI",
+        oauth2_redirect_url="/docs/oauth2-redirect",
+    )
+
+
+@api_router.get("/docs/oauth2-redirect", include_in_schema=False)
+def swagger_oauth2_redirect():
+    return get_swagger_ui_oauth2_redirect_html()
+
+
+@api_router.get("/redoc", include_in_schema=False)
+def redoc():
+    return get_redoc_html(openapi_url="/openapi.json", title=f"{app.title} - ReDoc")
+
+
+app.include_router(api_router)
 
 
 @app.get("/", response_model=None)
@@ -140,7 +168,9 @@ def spa_fallback(full_path: str):
     if not frontend_dist.exists():
         return JSONResponse({"detail": "Not Found"}, status_code=404)
 
-    requested_path = frontend_dist / full_path
+    requested_path = (frontend_dist / full_path).resolve()
+    if not requested_path.is_relative_to(frontend_dist.resolve()):
+        return JSONResponse({"detail": "Not Found"}, status_code=404)
     if requested_path.exists() and requested_path.is_file():
         return FileResponse(requested_path)
 

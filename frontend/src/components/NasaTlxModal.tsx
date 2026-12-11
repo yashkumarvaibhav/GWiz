@@ -92,12 +92,10 @@ function defaultRatings(): Record<TlxAxisKey, number> {
 type NasaTlxModalProps = {
   open: boolean;
   taskId: string;
-  userId: string;
-  sessionId: string;
   onClose: () => void;
 };
 
-export function NasaTlxModal({ open, taskId, userId, sessionId, onClose }: NasaTlxModalProps) {
+export function NasaTlxModal({ open, taskId, onClose }: NasaTlxModalProps) {
   const [ratings, setRatings] = useState<Record<TlxAxisKey, number>>(() => defaultRatings());
   const [notes, setNotes] = useState("");
   const [busy, setBusy] = useState(false);
@@ -128,9 +126,6 @@ export function NasaTlxModal({ open, taskId, userId, sessionId, onClose }: NasaT
     try {
       const payload: NasaTlxSubmission = {
         task_id: taskId,
-        user_id: userId,
-        session_id: sessionId,
-        timestamp: new Date().toISOString(),
         ...ratings,
         notes: notes.trim(),
       };

@@ -103,3 +103,23 @@ test.describe("older Workspace permissions", () => {
     expect(google.searchParams.get("include_granted_scopes")).toBe("false");
   });
 });
+
+test.describe("stored aliases for current Workspace permissions", () => {
+  test.use({ storageState: "e2e/.auth/scope-alias.json" });
+
+  test("opens Gmail without a reconnect or missing-permission notice", async ({ page }, info) => {
+    const mailbox = page.waitForResponse((response) =>
+      new URL(response.url()).pathname === "/panels/gmail/threads",
+    );
+    await page.goto("/");
+    expect((await mailbox).status()).toBe(200);
+    const me = await page.request.get("/auth/me");
+    expect(me.status()).toBe(200);
+    const { scopes, recommended_scopes } = await me.json();
+    expect([...scopes].sort()).toEqual([...recommended_scopes].sort());
+    await expect(page.getByRole("button", { name: "Reconnect Google Workspace" })).toHaveCount(0);
+    await expect(page.getByText("Google Workspace permissions are incomplete", { exact: true })).toHaveCount(0);
+    await expect(page.getByText("Gmail access is missing", { exact: true })).toHaveCount(0);
+    await screenshot(page, info, "canonical-permissions");
+  });
+});

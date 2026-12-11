@@ -20,6 +20,7 @@ import os
 import secrets
 import sys
 import tempfile
+from contextlib import closing
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -89,7 +90,7 @@ def install_fake_llm() -> None:
 
 def seed_sessions(auth_dir: Path) -> None:
     from backend.config.config import get_settings
-    from backend.persistence.db import create_web_session, initialize_database, upsert_user_with_tokens
+    from backend.persistence.db import connect, create_web_session, initialize_database, upsert_user_with_tokens
     from backend.session import sign_session_id
 
     settings = get_settings()
@@ -127,6 +128,17 @@ def seed_sessions(auth_dir: Path) -> None:
         scopes=["openid", "email", "profile", "https://mail.google.com/"],
     )
     write_state("legacy-scope.json", legacy_id)
+
+    alias_id = seed_user(
+        {"sub": "scope-alias", "email": "scope-alias@example.com", "name": "Workspace Tester", "picture": ""},
+    )
+    # Bypass the canonicalizing writer to represent a database created before the fix.
+    stored_scopes = ",".join(settings.base_scopes).replace(
+        "classroom.coursework.me.readonly", "classroom.student-submissions.me.readonly"
+    ).replace("classroom.coursework.students.readonly", "classroom.student-submissions.students.readonly")
+    with closing(connect()) as connection, connection:
+        connection.execute("UPDATE user_tokens SET scopes_csv = ? WHERE user_id = ?", (stored_scopes, alias_id))
+    write_state("scope-alias.json", alias_id)
 
     for project in ("desktop-1280", "mobile-360"):
         for retry in range(2):

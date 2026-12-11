@@ -2044,6 +2044,8 @@ def gws_help(path: str) -> ToolExecution:
         check=False,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     duration_ms = int((time.perf_counter() - started) * 1000)
     result_json = {"text": completed.stdout.strip() or completed.stderr.strip()}
@@ -2067,6 +2069,8 @@ def gws_schema(method: str) -> ToolExecution:
         check=False,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     duration_ms = int((time.perf_counter() - started) * 1000)
     result_json = _parse_json_payload(completed.stdout) or {"raw": completed.stderr.strip()}

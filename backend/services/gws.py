@@ -42,6 +42,8 @@ def gws_version() -> str | None:
             check=False,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=5,
         )
     except (subprocess.TimeoutExpired, OSError):
@@ -66,6 +68,8 @@ def run_gws(argv: list[str], access_token: str | None = None) -> subprocess.Comp
         check=False,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         env=environment,
     )
 

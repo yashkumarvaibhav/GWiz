@@ -208,7 +208,8 @@ class GeminiProvider:
         if vertexai:
             self._client = genai.Client(vertexai=True, api_key=api_key)
         else:
-            self._client = genai.Client(api_key=api_key)
+            # SDK 3 defaults to v1, where some configured aliases and preview models are absent.
+            self._client = genai.Client(api_key=api_key, http_options=types.HttpOptions(api_version="v1beta"))
         self._name = "Gemini/vertex" if vertexai else "Gemini"
         self._vertexai = vertexai
         self._model = model

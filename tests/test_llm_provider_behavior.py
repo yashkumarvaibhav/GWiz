@@ -81,7 +81,9 @@ def test_gemini_preserves_model_turn_and_only_sanitizes_vertex_tool_results(sdk,
     )
 
     assert sdk.call_args == (
-        call(vertexai=True, api_key="fake-gemini-key") if vertex else call(api_key="fake-gemini-key")
+        call(vertexai=True, api_key="fake-gemini-key")
+        if vertex
+        else call(api_key="fake-gemini-key", http_options=types.HttpOptions(api_version="v1beta"))
     )
     sent = generate.call_args.kwargs
     assert sent["model"] == "fake-model"

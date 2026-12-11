@@ -112,7 +112,8 @@ def _snapshot() -> dict[str, list[tuple]]:
     with closing(connect()) as connection:
         tables = {
             row["name"] for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
-        } - {"sqlite_sequence", "help_cache"}
+        # Gemini quota rows are project-wide counters with no account data.
+        } - {"sqlite_sequence", "help_cache", "gemini_quota_requests", "gemini_quota_cooldowns"}
         assert tables == ACCOUNT_TABLES
         return {table: [tuple(row) for row in connection.execute(f"SELECT * FROM {table} ORDER BY rowid")]
                 for table in tables}

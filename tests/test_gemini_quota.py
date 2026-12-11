@@ -125,3 +125,14 @@ def test_google_retry_headers_and_daily_quota_apply_only_to_the_rejected_model()
     clock.advance(1)
     restarted.reserve(MODEL, 1)
     assert restarted.snapshot()["models"][0]["remaining"]["rpd"] == 14
+
+
+def test_daily_error_without_retry_delay_resets_at_midnight():
+    clock = Clock("2026-12-12T07:59:59+00:00")
+    quota = GeminiQuota({MODEL: GeminiLimits(rpm=2, tpm=10, rpd=1)}, clock=clock)
+    quota.apply_rate_limit(MODEL, {"message": "Daily project quota exceeded"})
+    with pytest.raises(GeminiQuotaUnavailable):
+        quota.reserve(MODEL, 1)
+
+    clock.advance(1)
+    quota.reserve(MODEL, 1)

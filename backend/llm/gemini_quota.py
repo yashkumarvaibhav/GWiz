@@ -86,7 +86,7 @@ def _server_limit(error: Mapping[str, Any], retry_after: str, now: float) -> tup
             else:
                 daily_fields.append(json.dumps(detail))
     daily = any(re.search(r"per[\s_-]*day|\bdaily\b|\brpd\b", field, re.I) for field in daily_fields)
-    return max((delay for delay in delays if delay is not None), default=60), daily
+    return max((delay for delay in delays if delay is not None), default=0 if daily else 60), daily
 
 
 class GeminiQuota:
@@ -123,6 +123,8 @@ class GeminiQuota:
             return cursor.lastrowid
 
     def record_usage(self, reservation: int, *, input_tokens: int | None, total_tokens: int | None) -> None:
+        input_tokens = input_tokens if type(input_tokens) is int and input_tokens >= 0 else None
+        total_tokens = total_tokens if type(total_tokens) is int and total_tokens >= 0 else None
         if input_tokens is None and total_tokens is None:
             return
         with closing(connect()) as db, db:

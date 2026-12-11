@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import secrets
 from urllib.parse import urlsplit
 
@@ -16,6 +17,7 @@ from backend.session import sign_session_id, unsign_session_id
 
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+logger = logging.getLogger(__name__)
 
 
 OAUTH_REDIRECT_URI_COOKIE_SUFFIX = "_redirect_uri"
@@ -145,11 +147,19 @@ async def google_callback(
     redirect_uri = request.cookies.get(_oauth_redirect_cookie_name()) or _oauth_callback_url(request)
 
     if error:
+        logger.warning("Google OAuth returned an error: %s", error)
         response = RedirectResponse(_redirect_to_frontend_for_request(request, f"/?auth_error={error}"), status_code=status.HTTP_302_FOUND)
         _clear_oauth_flow_cookies(response)
         return response
 
     if not code or not state or not cookie_state or state != cookie_state:
+        logger.warning(
+            "OAuth state check failed: code=%s state=%s state_cookie=%s match=%s",
+            bool(code),
+            bool(state),
+            bool(cookie_state),
+            bool(state and cookie_state and state == cookie_state),
+        )
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="OAuth state validation failed")
 
     try:
@@ -157,6 +167,7 @@ async def google_callback(
         access_token = token_payload["access_token"]
         profile = await fetch_google_userinfo(access_token)
     except httpx.HTTPError as exc:
+        logger.warning("Google OAuth code exchange or profile lookup failed (redirect_uri=%s): %s", redirect_uri, exc)
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Google OAuth exchange failed") from exc
 
     granted_scopes = token_payload.get("scope", "")

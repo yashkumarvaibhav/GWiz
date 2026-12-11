@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -41,6 +42,20 @@ reserved_prefixes = {
     "sessions", "system", "telemetry", "evaluation", "agent",
     "parse", "plan", "documents", "inbox", "uploads", "actions", "docs", "redoc", "openapi.json",
 }
+
+
+class _PathOnlyAccessLog(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        # Uvicorn's h11 and httptools access records both pass
+        # (client, method, request target, HTTP version, status).
+        args = record.args
+        if isinstance(args, tuple) and len(args) == 5 and isinstance(args[2], str):
+            client, method, target, version, status_code = args
+            record.args = (client, method, target.partition("?")[0], version, status_code)
+        return True
+
+
+logging.getLogger("uvicorn.access").addFilter(_PathOnlyAccessLog())
 
 
 def _validate_production_config() -> None:

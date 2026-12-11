@@ -174,4 +174,7 @@ def spa_fallback(full_path: str):
     if requested_path.exists() and requested_path.is_file():
         return FileResponse(requested_path)
 
+    if top_level == "assets":
+        return JSONResponse({"detail": "Not Found"}, status_code=404)
+
     return FileResponse(frontend_dist / "index.html")

@@ -66,3 +66,25 @@ def test_public_routes_work_and_spa_does_not_serve_private_api_paths(monkeypatch
     assert client.get("/system/status").status_code == 401
     assert client.get("/evaluation/not-a-route").status_code == 404
     assert main.spa_fallback("../outside-static").status_code == 404
+
+
+def test_vite_assets_return_a_file_or_404_and_chat_links_get_the_spa(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(main, "frontend_dist", tmp_path)
+    (tmp_path / "index.html").write_text("<html>SPA shell</html>")
+    assets = tmp_path / "assets"
+    assets.mkdir()
+    (assets / "index-abcd.js").write_text("export {};")
+    client = TestClient(main.app)
+
+    asset = client.get("/assets/index-abcd.js")
+    assert asset.status_code == 200
+    assert asset.text == "export {};"
+    assert asset.headers["content-type"].split(";")[0] in ("text/javascript", "application/javascript")
+
+    missing = client.get("/assets/index-old.js")
+    assert missing.status_code == 404
+    assert missing.json() == {"detail": "Not Found"}
+
+    chat = client.get("/chat/x")
+    assert chat.status_code == 200
+    assert chat.text == "<html>SPA shell</html>"

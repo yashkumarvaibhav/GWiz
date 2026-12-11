@@ -32,14 +32,14 @@ def get_token_key() -> bytes:
     return hashlib.sha256(f"{settings.app_session_secret}:token".encode()).digest()
 
 
-def encrypt_refresh_token(refresh_token: str) -> bytes:
+def encrypt_token(token: str) -> bytes:
     cipher = AESGCM(get_token_key())
     nonce = os.urandom(12)
-    ciphertext = cipher.encrypt(nonce, refresh_token.encode("utf-8"), None)
+    ciphertext = cipher.encrypt(nonce, token.encode("utf-8"), None)
     return nonce + ciphertext
 
 
-def decrypt_refresh_token(payload: bytes) -> str:
+def decrypt_token(payload: bytes) -> str:
     if len(payload) < 13:
         raise ValueError("Encrypted token payload is malformed")
 

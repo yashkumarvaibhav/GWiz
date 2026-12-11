@@ -24,7 +24,7 @@ from google.genai import types
 from backend.config.config import get_settings
 from backend.core.markdown_table_detector import contains_markdown_table
 from backend.core.present_table import validate_present_table
-from backend.persistence.crypto import decrypt_refresh_token
+from backend.persistence.crypto import decrypt_token
 from backend.persistence.db import (
     get_user_identity,
     get_user_preferences,
@@ -554,7 +554,7 @@ def _current_access_token(user_id: str) -> str:
         raise ValueError("No Google access token is available for this user. Sign in again and retry.")
 
     if row["access_token"] and not _token_expires_soon(row):
-        return str(row["access_token"])
+        return decrypt_token(row["access_token"])
 
     return _refresh_access_token(user_id, row)
 
@@ -594,7 +594,7 @@ def _refresh_access_token(user_id: str, row: Mapping[str, Any]) -> str:
     if not refresh_token_enc:
         raise ValueError("No Google refresh token is available for this user. Sign in again and retry.")
 
-    refresh_token = decrypt_refresh_token(bytes(refresh_token_enc))
+    refresh_token = decrypt_token(bytes(refresh_token_enc))
     refreshed = refresh_google_access_token(refresh_token)
     access_token = refreshed.get("access_token")
     if not access_token:

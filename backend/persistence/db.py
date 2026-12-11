@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from backend.config.config import get_settings
-from backend.persistence.crypto import encrypt_refresh_token
+from backend.persistence.crypto import encrypt_token
 from backend.persistence.ids import new_ulid
 
 
@@ -37,7 +37,7 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE TABLE IF NOT EXISTS user_tokens (
     user_id TEXT PRIMARY KEY REFERENCES users(id),
     refresh_token_enc BLOB NOT NULL,
-    access_token TEXT,
+    access_token BLOB,
     access_token_expires_at TEXT,
     scopes_csv TEXT NOT NULL,
     key_version INTEGER NOT NULL,
@@ -403,6 +403,15 @@ def initialize_database() -> None:
                 WHERE planner_confirmation_nonce IS NOT NULL
             """
         )
+        # Older SQLite schemas used TEXT affinity. SQLite still preserves
+        # the type of a BLOB written to that column.
+        for row in connection.execute(
+            "SELECT user_id, access_token FROM user_tokens WHERE typeof(access_token) = 'text'"
+        ).fetchall():
+            connection.execute(
+                "UPDATE user_tokens SET access_token = ? WHERE user_id = ?",
+                (encrypt_token(row["access_token"]), row["user_id"]),
+            )
         connection.commit()
 
 
@@ -463,7 +472,7 @@ def upsert_user_with_tokens(
         ).fetchone()
 
         if refresh_token:
-            refresh_token_blob = sqlite3.Binary(encrypt_refresh_token(refresh_token))
+            refresh_token_blob = encrypt_token(refresh_token)
         elif existing_tokens:
             refresh_token_blob = existing_tokens["refresh_token_enc"]
         else:
@@ -492,7 +501,7 @@ def upsert_user_with_tokens(
             (
                 user_id,
                 refresh_token_blob,
-                access_token,
+                encrypt_token(access_token),
                 expires_at,
                 ",".join(sorted(set(scopes))),
                 1,
@@ -860,6 +869,7 @@ def update_user_access_token(
 ) -> None:
     now = utc_now()
     expires_at = (datetime.now(UTC) + timedelta(seconds=expires_in or 3600)).isoformat()
+    encrypted = encrypt_token(access_token)
 
     with connect() as connection:
         if scopes is None:
@@ -869,7 +879,7 @@ def update_user_access_token(
                 SET access_token = ?, access_token_expires_at = ?, updated_at = ?
                 WHERE user_id = ?
                 """,
-                (access_token, expires_at, now, user_id),
+                (encrypted, expires_at, now, user_id),
             )
         else:
             cursor = connection.execute(
@@ -878,7 +888,7 @@ def update_user_access_token(
                 SET access_token = ?, access_token_expires_at = ?, scopes_csv = ?, updated_at = ?
                 WHERE user_id = ?
                 """,
-                (access_token, expires_at, ",".join(sorted(set(scopes))), now, user_id),
+                (encrypted, expires_at, ",".join(sorted(set(scopes))), now, user_id),
             )
 
         if cursor.rowcount != 1:

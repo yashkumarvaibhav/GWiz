@@ -67,8 +67,13 @@ line-length = 120
 extend-exclude = ["frontend", "backend/static"]
 
 [tool.ruff.lint]
-# Pyflakes + core pycodestyle errors, bugbear and pyupgrade.
-select = ["E4", "E7", "E9", "F", "B", "UP"]
+# Pyflakes + core pycodestyle errors, bugbear, pyupgrade and Bandit.
+select = ["E4", "E7", "E9", "F", "B", "UP", "S"]
+# Asserts only narrow types after inserts or updates. The app never runs with python -O.
+ignore = ["S101"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S"]
 
 [tool.ruff.lint.flake8-bugbear]
 # FastAPI dependency/parameter markers are meant to be called in defaults.

@@ -25,7 +25,7 @@ def default_openai_transport(payload: dict[str, Any], api_key: str) -> dict[str,
             "Content-Type": "application/json",
         },
     )
-    with request.urlopen(req, timeout=30) as response:
+    with request.urlopen(req, timeout=30) as response:  # noqa: S310  Fixed HTTPS OpenAI Responses endpoint.
         return json.loads(response.read().decode("utf-8"))
 
 

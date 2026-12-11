@@ -86,7 +86,7 @@ def split_argv(argv: list[str]) -> tuple[tuple[str, ...], dict[str, Any]]:
                 params.update(parsed)
             i += 2
             continue
-        if token == "--format" and i + 1 < len(argv):
+        if token == "--format" and i + 1 < len(argv):  # noqa: S105  CLI argument flag.
             i += 2
             continue
         path.append(token)

@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import sqlite3
 import threading
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from collections.abc import Iterator
 
 from langgraph.checkpoint.sqlite import SqliteSaver
@@ -137,9 +137,7 @@ def _reset_for_tests() -> None:
     global _conn, _saver
     with _saver_lock:
         if _conn is not None:
-            try:
+            with suppress(sqlite3.Error):
                 _conn.close()
-            except Exception:
-                pass
         _conn = None
         _saver = None

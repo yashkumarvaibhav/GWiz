@@ -195,7 +195,8 @@ def list_action_items(
     )
     with connect() as connection:
         rows = connection.execute(
-            f"SELECT * FROM action_items WHERE {where}{order}", params
+            f"SELECT * FROM action_items WHERE {where}{order}",  # noqa: S608  Fixed WHERE/ORDER clauses. Values are bound.
+            params,
         ).fetchall()
     return [_row_to_item(r) for r in rows]
 
@@ -604,7 +605,7 @@ def release_scan(
     params.extend([user_id, source, lease_started_at])
     with connect() as connection:
         cursor = connection.execute(
-            f"UPDATE action_scans SET {', '.join(sets)}"
+            f"UPDATE action_scans SET {', '.join(sets)}"  # noqa: S608  Fixed SET clauses. All values are bound.
             " WHERE user_id = ? AND source = ? AND status = 'running' AND started_at = ?",
             params,
         )

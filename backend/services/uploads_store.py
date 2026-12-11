@@ -26,6 +26,8 @@ Quotas:
 from __future__ import annotations
 
 import hashlib
+import sqlite3
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -156,10 +158,8 @@ def stage_upload(user_id: str, filename: str, mime_type: str, data: bytes) -> di
         row = connection.execute("SELECT * FROM uploads WHERE id = ?", (upload_id,)).fetchone()
         connection.execute("COMMIT")
     except Exception:
-        try:
+        with suppress(sqlite3.Error):
             connection.execute("ROLLBACK")
-        except Exception:
-            pass
         stored_path.unlink(missing_ok=True)
         raise
     finally:
@@ -234,7 +234,7 @@ def authoritative_batch_size(user_id: str, upload_ids: list[str]) -> tuple[int, 
     placeholders = ",".join("?" for _ in ids)
     with connect() as connection:
         row = connection.execute(
-            f"SELECT COALESCE(SUM(size_bytes), 0) AS total FROM uploads"
+            f"SELECT COALESCE(SUM(size_bytes), 0) AS total FROM uploads"  # noqa: S608  Only '?' placeholders. Values are bound.
             f" WHERE user_id = ? AND id IN ({placeholders})",
             (user_id, *ids),
         ).fetchone()

@@ -70,7 +70,10 @@ def _delete_checkpoint_rows_for_thread(connection: Any, thread_id: str) -> None:
     connection.execute("DELETE FROM checkpoints WHERE thread_id = ?", (thread_id,))
     for table in ("writes", "checkpoint_writes"):
         try:
-            connection.execute(f"DELETE FROM {table} WHERE thread_id = ?", (thread_id,))
+            connection.execute(
+                f"DELETE FROM {table} WHERE thread_id = ?",  # noqa: S608  Fixed table names. All values are bound.
+                (thread_id,),
+            )
         except sqlite3.OperationalError as exc:
             if "no such table" not in str(exc).lower():
                 raise

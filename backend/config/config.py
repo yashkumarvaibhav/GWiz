@@ -13,9 +13,7 @@ try:
     # parent.parent = backend/config -> backend -> project root
     _PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
     load_dotenv(_PROJECT_ROOT / ".env")
-except Exception:
-    # If python-dotenv is not available or loading fails, continue; pydantic
-    # may still read env_file based on SettingsConfigDict.
+except Exception:  # noqa: S110  Early dotenv loading is optional. Pydantic can still read env_file.
     pass
 
 
@@ -98,7 +96,7 @@ class Settings(BaseSettings):
     google_client_secret: str = Field("", env="GOOGLE_OAUTH_CLIENT_SECRET")
     google_oauth_scopes: str = DEFAULT_SCOPES
     app_token_key: str = ""
-    app_session_secret: str = "change-this-session-secret"
+    app_session_secret: str = "change-this-session-secret"  # noqa: S105  Default placeholder for local development.
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.5-flash"
     # Vertex AI express-mode key (AQ.* format, not interchangeable with the

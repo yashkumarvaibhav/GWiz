@@ -178,6 +178,5 @@ def emit_grounding_telemetry(
                     "response_excerpt": assistant_content[:280],
                 },
             )
-    except Exception:
-        # Telemetry must never break chat (invariant I4).
+    except Exception:  # noqa: S110  Telemetry must never break chat (invariant I4).
         pass

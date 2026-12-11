@@ -140,13 +140,13 @@ def _default_transport(body: dict[str, Any], api_key: str, model: str) -> dict[s
     encoded = json.dumps(body).encode("utf-8")
     q = parse.urlencode({"key": api_key})
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?{q}"
-    req = request.Request(
+    req = request.Request(  # noqa: S310  Fixed HTTPS Google Gemini endpoint.
         url=url,
         data=encoded,
         method="POST",
         headers={"Content-Type": "application/json"},
     )
-    with request.urlopen(req, timeout=60) as resp:
+    with request.urlopen(req, timeout=60) as resp:  # noqa: S310  Fixed HTTPS Google Gemini endpoint.
         return json.loads(resp.read().decode("utf-8"))
 
 

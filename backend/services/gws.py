@@ -37,7 +37,7 @@ def gws_version() -> str | None:
     if not binary:
         return None
     try:
-        completed = subprocess.run(
+        completed = subprocess.run(  # noqa: S603  Configured gws binary with an argv list and no shell.
             [binary, "--version"],
             check=False,
             capture_output=True,
@@ -63,7 +63,7 @@ def run_gws(argv: list[str], access_token: str | None = None) -> subprocess.Comp
     if access_token:
         environment["GOOGLE_WORKSPACE_CLI_TOKEN"] = access_token
 
-    return subprocess.run(
+    return subprocess.run(  # noqa: S603  Configured gws binary with an argv list and no shell.
         [binary, *argv, "--format", "json"],
         check=False,
         capture_output=True,

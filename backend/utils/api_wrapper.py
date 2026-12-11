@@ -61,9 +61,9 @@ class WorkspaceCLIWrapper:
                 if oauth_path and os.path.exists(oauth_path):
                     with open(oauth_path, encoding="utf-8") as f:
                         data = json.load(f)
-                        if data.get("access_token"):
+                        if isinstance(data, dict) and data.get("access_token"):
                             return self._fallback_handler(action, params)
-            except Exception:
+            except (OSError, ValueError):
                 pass
 
         command = self._build_command(action, params)
@@ -392,7 +392,9 @@ class WorkspaceCLIWrapper:
             value = env.get(key, "")
             if value.startswith("http://127.0.0.1:9") or value.startswith("https://127.0.0.1:9"):
                 env.pop(key, None)
-        return subprocess.run(command, capture_output=True, text=True, encoding="utf-8", check=False, timeout=15, env=env)
+        return subprocess.run(  # noqa: S603  Configured or locally resolved gws binary, argv list, no shell.
+            command, capture_output=True, text=True, encoding="utf-8", check=False, timeout=15, env=env
+        )
 
     @staticmethod
     def _parse_output(action: str, stdout: str | None) -> object | None:

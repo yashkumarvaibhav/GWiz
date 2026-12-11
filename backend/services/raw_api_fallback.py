@@ -49,8 +49,9 @@ class RawWorkspaceAPIClient:
                     import json
                     with open(oauth_path, encoding="utf-8") as f:
                         data = json.load(f)
-                        return data.get("access_token")
-        except Exception:
+                        if isinstance(data, dict):
+                            return data.get("access_token")
+        except (OSError, ValueError):
             pass
             
         return None
@@ -128,8 +129,10 @@ class RawWorkspaceAPIClient:
         if data is not None:
             headers["Content-Type"] = "application/json"
 
-        req = request.Request(url=url, method=spec.method, headers=headers, data=data)
-        with request.urlopen(req, timeout=self._timeout_seconds) as response:
+        req = request.Request(  # noqa: S310  Fixed HTTPS Google endpoints from API_SPECS.
+            url=url, method=spec.method, headers=headers, data=data
+        )
+        with request.urlopen(req, timeout=self._timeout_seconds) as response:  # noqa: S310  Fixed HTTPS Google endpoints.
             payload = response.read().decode("utf-8")
         return json.loads(payload) if payload else {}
 

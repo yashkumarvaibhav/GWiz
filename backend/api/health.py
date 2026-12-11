@@ -14,7 +14,10 @@ router = APIRouter(tags=["health"])
 def health() -> HealthResponse:
     settings = get_settings()
     oauth_configured = bool(settings.google_client_id and settings.google_client_secret)
-    session_secret_configured = bool(settings.app_session_secret.strip()) and settings.app_session_secret != "change-this-session-secret"
+    session_secret_configured = (
+        bool(settings.app_session_secret.strip())
+        and settings.app_session_secret != "change-this-session-secret"  # noqa: S105  Checks for the default placeholder.
+    )
 
     return HealthResponse(
         status="ok",

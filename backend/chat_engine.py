@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import html
 import json
+import logging
 import re
 import subprocess
 import time
@@ -81,6 +82,9 @@ from backend.utils.text import (
 from backend.observability.langsmith_helpers import emit_event, tool_span
 
 
+logger = logging.getLogger(__name__)
+
+
 MAX_LLM_HISTORY_MESSAGES = 12
 MAX_LLM_TOOL_STEPS = 8
 # HALLUCINATION_MITIGATION_PLAN.md §5 R1: when the verification-intent gate
@@ -149,7 +153,7 @@ MAX_MARKDOWN_TABLE_RETRIES = 1
 MAX_PRESENT_TABLE_FAILURES = 2
 FALLBACK_ONLY_PREFIX = "This M4 preview currently supports"
 DEFAULT_CALENDAR_TIME_ZONE = "Asia/Kolkata"
-TIME_TOKEN_PATTERN = r"\d{1,2}(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)?"
+TIME_TOKEN_PATTERN = r"\d{1,2}(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)?"  # noqa: S105  Regex for a time of day.
 TIME_RANGE_PATTERN = re.compile(
     rf"(?P<start>{TIME_TOKEN_PATTERN})\s*(?:to|until|through|-)\s*(?P<end>{TIME_TOKEN_PATTERN})",
     flags=re.IGNORECASE,
@@ -380,7 +384,7 @@ def _handle_selected_thread_summary(
             if summary:
                 return TurnResult(assistant_content=summary, tool_calls=[])
         except Exception:
-            pass
+            logger.warning("LLM thread summary failed", exc_info=True)
 
     return TurnResult(
         assistant_content=_fallback_selected_thread_summary(selected_thread),
@@ -2041,7 +2045,7 @@ def gws_help(path: str) -> ToolExecution:
 
     argv = path.replace(".", " ").split()
     started = time.perf_counter()
-    completed = subprocess.run(
+    completed = subprocess.run(  # noqa: S603  Configured gws binary with an argv list and no shell.
         [binary, *argv, "--help"],
         check=False,
         capture_output=True,
@@ -2066,7 +2070,7 @@ def gws_schema(method: str) -> ToolExecution:
         raise FileNotFoundError("gws binary is not available")
 
     started = time.perf_counter()
-    completed = subprocess.run(
+    completed = subprocess.run(  # noqa: S603  Configured gws binary with an argv list and no shell.
         [binary, "schema", method],
         check=False,
         capture_output=True,
@@ -2586,7 +2590,7 @@ def _default_availability_window(day_token: str) -> tuple[datetime, datetime]:
     base = _base_datetime_for_day(day_token)
     start_at = base.replace(hour=9, minute=0, second=0, microsecond=0)
     end_at = base.replace(hour=18, minute=0, second=0, microsecond=0)
-    if day_token == "today":
+    if day_token == "today":  # noqa: S105  Calendar day selector.
         now = datetime.now().astimezone(start_at.tzinfo)
         if now > start_at:
             start_at = _ceil_datetime(now)
@@ -4847,7 +4851,7 @@ def _handle_calendar_availability_turn(
 
     start_at, end_at = _default_availability_window(intent.day_token)
     if start_at >= end_at:
-        day_label = "today" if intent.day_token == "today" else "tomorrow"
+        day_label = "today" if intent.day_token == "today" else "tomorrow"  # noqa: S105  Calendar day selector.
         return TurnResult(
             assistant_content=f"I do not see a remaining default workday window to check for {display_name} {day_label}. Tell me a specific time range and I can verify it.",
             tool_calls=tool_calls,
@@ -4864,7 +4868,7 @@ def _handle_calendar_availability_turn(
 
     busy_blocks = _calendar_busy_blocks(freebusy_call, email, reference=start_at)
     free_windows = _free_windows_from_busy(busy_blocks=busy_blocks, start_at=start_at, end_at=end_at)
-    day_label = "today" if intent.day_token == "today" else "tomorrow"
+    day_label = "today" if intent.day_token == "today" else "tomorrow"  # noqa: S105  Calendar day selector.
     if not free_windows:
         return TurnResult(
             assistant_content=f"I did not find any 30-minute free windows for {display_name} {day_label} between {_format_calendar_clock(start_at)} and {_format_calendar_clock(end_at)}.",
@@ -4977,7 +4981,7 @@ def _compose_email_copy(*, recipient_hint: str | None, instruction: str, default
             if subject and body:
                 return subject, _sanitize_email_draft_body(body)
     except Exception:
-        pass
+        logger.warning("LLM email drafting failed", exc_info=True)
 
     subject, body = _fallback_email_copy(
         recipient_hint=recipient_hint,

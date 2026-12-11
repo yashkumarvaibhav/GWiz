@@ -305,6 +305,5 @@ def emit_event(name: str, *, metadata: dict[str, Any] | None = None) -> None:
             "event": name,
             "event_metadata": metadata or {},
         })
-    except Exception:
-        # The python logger should never fail, but be defensive anyway.
+    except Exception:  # noqa: S110  Event logger failures must never break chat (invariant I4).
         pass

@@ -25,6 +25,7 @@ stays around only for the legacy /agent/* routes.
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 from datetime import UTC, datetime
 from typing import Any
 
@@ -35,19 +36,14 @@ AGENT_DEFAULT_USER = "agent-default"
 AGENT_DEFAULT_EMAIL = "agent@workspace-chat.local"
 
 
-def _ensure_synthetic_user() -> None:
-    """Create the synthetic AGENT_DEFAULT_USER row if it doesn't already exist."""
-    connection = connect()
-    try:
-        existing = connection.execute(
-            "SELECT id FROM users WHERE id = ?", (AGENT_DEFAULT_USER,)
-        ).fetchone()
-        if existing is not None:
-            return
+def ensure_legacy_agent_user() -> None:
+    """Create the shared legacy profile on its first write."""
+    with closing(connect()) as connection, connection:
         connection.execute(
             """
             INSERT INTO users (id, google_sub, email, name, picture_url, created_at)
             VALUES (?, ?, ?, ?, NULL, ?)
+            ON CONFLICT(id) DO NOTHING
             """,
             (
                 AGENT_DEFAULT_USER,
@@ -57,9 +53,6 @@ def _ensure_synthetic_user() -> None:
                 datetime.now(UTC).isoformat(),
             ),
         )
-        connection.commit()
-    finally:
-        connection.close()
 
 
 class SharedMemoryStore:
@@ -79,7 +72,7 @@ class SharedMemoryStore:
         try:
             upsert_memory_entry(user_id=self._user_id, key=key, value=payload, pinned=False, source="llm")
         except sqlite3.IntegrityError:
-            _ensure_synthetic_user()
+            ensure_legacy_agent_user()
             upsert_memory_entry(user_id=self._user_id, key=key, value=payload, pinned=False, source="llm")
 
     def list_all(self) -> list[dict[str, Any]]:

@@ -7,8 +7,10 @@ import pytest
 from freezegun import freeze_time
 
 from backend.core import agent_controller as legacy
+from backend.core.preferences import AGENT_DEFAULT_USER
 from backend.llm import openai_responses
-from backend.models.agent_models import AvailabilityBlock, CommandResult, ParsedIntent, WorkspaceEmail
+from backend.models.agent_models import AvailabilityBlock, CommandResult, ParsedIntent, UserPreferences, WorkspaceEmail
+from backend.persistence.db import get_user_preferences, upsert_user_preferences
 from backend.utils.api_wrapper import WorkspaceCLIWrapper
 
 
@@ -237,4 +239,28 @@ def test_live_mode_blocks_mock_write_but_allows_local_document_review(agent, mon
     assert "live" in reminder.stderr
     assert review.success and review.parsed_payload == {"status": "reviewed"}
     assert not unsupported.success and unsupported.error_category == "unsupported_action"
+    cli.assert_not_called()
+
+
+def test_legacy_controller_updates_preferences_on_first_write_and_preserves_extra_settings(agent):
+    controller, cli = agent
+    assert get_user_preferences(AGENT_DEFAULT_USER) is None
+
+    first = UserPreferences(preferred_hour_start=10, preferred_hour_end=16, preferred_meeting_duration=45)
+    assert controller.update_preferences(first) == first
+    assert controller.get_preferences() == first
+
+    upsert_user_preferences(
+        user_id=AGENT_DEFAULT_USER,
+        preferred_hour_start=10,
+        preferred_hour_end=16,
+        preferred_meeting_duration_minutes=45,
+        default_timezone="Europe/Paris",
+        response_style="detailed",
+    )
+    revised = UserPreferences(preferred_hour_start=8, preferred_hour_end=17, preferred_meeting_duration=25)
+    assert controller.update_preferences(revised) == revised
+    assert controller.get_preferences() == revised
+    stored = get_user_preferences(AGENT_DEFAULT_USER)
+    assert (stored["default_timezone"], stored["response_style"]) == ("Europe/Paris", "detailed")
     cli.assert_not_called()

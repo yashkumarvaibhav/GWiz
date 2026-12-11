@@ -418,7 +418,7 @@ class AgentController:
             preferred_hour_end=preferences.preferred_hour_end,
             preferred_meeting_duration=preferences.preferred_meeting_duration,
         )
-        return self.preferences_store.put(preferences)
+        return self.preferences_store.put("default", preferences)
 
     @staticmethod
     def _availability_context(blocks: list[Any]) -> str:

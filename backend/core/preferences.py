@@ -6,7 +6,7 @@ and `put(profile_id, prefs) -> UserPreferences`. Our preferences live in
 response_style) plus a per-user_id scope.
 
 This adapter:
-- Maps `profile_id` → user_id (just passes through).
+- Keeps `profile_id` in the legacy API and writes to the shared synthetic user.
 - Returns the partner dataclass `UserPreferences` shape (3 ints) when partner
   callers ask for it.
 - Preserves the extra fields in the DB by reading the current row, mutating
@@ -27,12 +27,9 @@ from __future__ import annotations
 
 from typing import Any
 
+from backend.core.memory import AGENT_DEFAULT_USER, ensure_legacy_agent_user
 from backend.models.agent_models import UserPreferences
 from backend.persistence.db import get_user_preferences, upsert_user_preferences
-
-
-# Partner stored a single global profile; we mirror that with a synthetic user.
-AGENT_DEFAULT_USER = "agent-default"
 
 
 _DEFAULT_TIMEZONE = "Asia/Kolkata"
@@ -61,6 +58,8 @@ class PreferencesStore:
 
     def put(self, profile_id: str, prefs: UserPreferences) -> UserPreferences:
         existing = get_user_preferences(self._user_id)
+        if existing is None:
+            ensure_legacy_agent_user()
         timezone = existing["default_timezone"] if existing is not None else _DEFAULT_TIMEZONE
         response_style = existing["response_style"] if existing is not None else _DEFAULT_RESPONSE_STYLE
         upsert_user_preferences(

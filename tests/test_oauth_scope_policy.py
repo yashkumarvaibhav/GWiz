@@ -185,7 +185,7 @@ def test_workspace_routes_return_the_reconnect_code_for_an_old_grant(settings, m
     client = TestClient(app, cookies=cookies)
     for path in ("/panels/gmail/threads", "/panels/calendar/calendars"):
         response = client.get(path)
-        assert response.status_code == 502
+        assert response.status_code == 409
         assert response.json() == {
             "code": "workspace_reconnect_required",
             "detail": "Reconnect Google Workspace to grant the current GWiz permissions.",
@@ -202,5 +202,5 @@ def test_workspace_route_returns_the_reconnect_code_when_refresh_returns_excess_
     })
     cookies = {settings.session_cookie_name: sign_session_id(create_web_session(user_id))}
     response = TestClient(app, cookies=cookies).get("/panels/gmail/threads")
-    assert response.status_code == 502
+    assert response.status_code == 409
     assert response.json()["code"] == "workspace_reconnect_required"

@@ -99,7 +99,7 @@ app = FastAPI(title=settings.app_name, lifespan=lifespan, openapi_url=None)
 @app.exception_handler(WorkspaceReconnectRequired)
 async def workspace_reconnect_error(_: Request, exc: WorkspaceReconnectRequired) -> JSONResponse:
     return JSONResponse(
-        status_code=status.HTTP_502_BAD_GATEWAY,
+        status_code=status.HTTP_409_CONFLICT,
         content={"code": exc.code, "detail": str(exc)},
     )
 

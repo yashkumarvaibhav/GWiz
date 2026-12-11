@@ -60,7 +60,7 @@ test.describe("a signed-in Workspace user", () => {
     test(`the Workspace notice handles ${code} by code`, async ({ page }) => {
       const detail = "Mail request failed in the test.";
       await page.route("**/panels/gmail/threads?**", (route) =>
-        route.fulfill({ status: 502, json: { code, detail } }),
+        route.fulfill({ status: 409, json: { code, detail } }),
       );
       await page.goto("/");
       const notice = page.getByRole("button", { name: "Reconnect Google Workspace" });
@@ -84,7 +84,7 @@ test.describe("older Workspace permissions", () => {
       route.fulfill({ status: 200, contentType: "text/plain", body: "Google redirect intercepted" }),
     );
     const mailError = page.waitForResponse((response) =>
-      new URL(response.url()).pathname === "/panels/gmail/threads" && response.status() === 502,
+      new URL(response.url()).pathname === "/panels/gmail/threads" && response.status() === 409,
     );
     await page.goto("/");
     const { code, detail } = await (await mailError).json();

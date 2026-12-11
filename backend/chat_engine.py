@@ -1196,7 +1196,7 @@ def _extract_fresh_panel_snapshot(
     if not conversation_history:
         return None
     last = conversation_history[-1]
-    if str(last.get("role") or "") != "user":
+    if str(_row_value(last, "role") or "") != "user":
         return None
     raw_vc = _row_value(last, "view_context_json")
     if not raw_vc:
@@ -1275,7 +1275,7 @@ def prior_assistant_was_tool_grounded(history: Sequence[Mapping[str, Any]]) -> b
     an empty or new conversation.
     """
     for message in reversed(list(history)):
-        if str(message.get("role") or "") != "assistant":
+        if str(_row_value(message, "role") or "") != "assistant":
             continue
         metadata_raw = _row_value(message, "metadata_json")
         if metadata_raw is None:
@@ -1303,7 +1303,7 @@ def _current_user_message_text(history: Sequence[Mapping[str, Any]]) -> str:
     if not history:
         return ""
     last = history[-1]
-    if str(last.get("role") or "") != "user":
+    if str(_row_value(last, "role") or "") != "user":
         return ""
     return str(_row_value(last, "content") or "").strip()
 
@@ -1319,7 +1319,7 @@ def _extract_turn_attachments(conversation_history: Sequence[Mapping[str, Any]])
     """
     collected: dict[str, dict[str, Any]] = {}
     for message in conversation_history:
-        if str(message.get("role") or "") != "user":
+        if str(_row_value(message, "role") or "") != "user":
             continue
         raw_vc = _row_value(message, "view_context_json")
         if isinstance(raw_vc, str):

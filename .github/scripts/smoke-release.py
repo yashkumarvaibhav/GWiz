@@ -53,6 +53,14 @@ def check_endpoints(server: subprocess.Popen, base_url: str, gws: Path) -> None:
         response.read()
         print("GET / serves the bundled SPA", flush=True)
 
+        for path, title in (("/privacy", "Privacy Policy"), ("/terms", "Terms of Service")):
+            connection.request("GET", path)
+            response = connection.getresponse()
+            assert response.status == 200, f"GET {path} returned {response.status}"
+            assert response.headers.get_content_type() == "text/html", f"GET {path} did not serve HTML"
+            assert f"<h1>{title}</h1>" in response.read().decode(), f"GET {path} did not serve the legal page"
+            print(f"GET {path} serves the bundled legal HTML", flush=True)
+
         connection.request("GET", "/health")
         response = connection.getresponse()
         assert response.status == 200, f"GET /health returned {response.status}"

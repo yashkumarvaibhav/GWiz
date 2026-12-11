@@ -1,0 +1,96 @@
+:root {
+  color: #333333;
+  background: #ffffff;
+  font: 16px/1.65 Arial, "Helvetica Neue", "Segoe UI", sans-serif;
+}
+
+body {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.site-header,
+footer {
+  background: #f5f6f6;
+  padding: 16px 24px;
+}
+
+.site-header {
+  border-bottom: 1px solid #e7e7e7;
+}
+
+footer {
+  border-top: 1px solid #e7e7e7;
+}
+
+nav,
+main {
+  width: min(100%, 46rem);
+  margin-inline: auto;
+}
+
+nav {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+}
+
+main {
+  box-sizing: border-box;
+  padding: clamp(32px, 6vw, 72px) 24px;
+}
+
+h1,
+h2,
+.brand {
+  font-family: "Newsreader", Georgia, "Times New Roman", serif;
+  line-height: 1.15;
+  font-weight: 600;
+}
+
+h1 {
+  margin: 0;
+  font-size: clamp(2.2rem, 6vw, 3.6rem);
+}
+
+h2 {
+  margin: 2rem 0 0.5rem;
+  font-size: 1.55rem;
+}
+
+p,
+ul {
+  margin: 0 0 0.85rem;
+  color: #4d4d4d;
+}
+
+ul {
+  padding-inline-start: 1.35rem;
+}
+
+li + li {
+  margin-top: 0.45rem;
+}
+
+a {
+  color: #246d69;
+  text-underline-offset: 0.15em;
+}
+
+a:focus-visible {
+  outline: 2px solid #246d69;
+  outline-offset: 4px;
+}
+
+.brand {
+  color: inherit;
+  font-size: 1.8rem;
+  text-decoration: none;
+}
+
+.effective {
+  margin: 0.45rem 0 1.65rem;
+  color: #666666;
+  font-size: 0.95rem;
+}

@@ -23,6 +23,9 @@ export function LandingFooter() {
             <a href="#features">Features</a>
             <a href="#use-cases">Use cases</a>
             <a href="#faq">FAQ</a>
+            <a href="/privacy">Privacy Policy</a>
+            <a href="/terms">Terms of Service</a>
+            <a href="mailto:support@trygwiz.live">Contact</a>
           </nav>
         </div>
       </div>

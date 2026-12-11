@@ -32,6 +32,7 @@ from backend.services.uploads_store import purge_expired_uploads
 
 settings = get_settings()
 frontend_dist = Path(__file__).resolve().parent / "static"
+legal_dir = Path(__file__).resolve().parent / "legal"
 reserved_prefixes = {
     "auth", "confirmations", "health", "panels", "preferences", "memory",
     "sessions", "system", "telemetry", "evaluation", "agent",
@@ -112,6 +113,21 @@ def root():
             "status": "backend-ready",
         }
     )
+
+
+@app.api_route("/privacy", methods=["GET", "HEAD"], include_in_schema=False)
+def privacy_policy() -> FileResponse:
+    return FileResponse(legal_dir / "privacy.html")
+
+
+@app.api_route("/terms", methods=["GET", "HEAD"], include_in_schema=False)
+def terms_of_service() -> FileResponse:
+    return FileResponse(legal_dir / "terms.html")
+
+
+@app.get("/legal.css", include_in_schema=False)
+def legal_styles() -> FileResponse:
+    return FileResponse(legal_dir / "legal.css")
 
 
 @app.get("/{full_path:path}", response_model=None)

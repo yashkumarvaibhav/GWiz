@@ -676,6 +676,28 @@ a non-empty `APP_SESSION_SECRET` other than the development default, and both `G
 on `127.0.0.1:8002`, the tunnel, and a daily SQLite snapshot. All of them start on boot and restart on failure. The
 Google OAuth client must list `<APP_BASE_URL>/auth/google/callback` as an authorized redirect URI.
 
+### Daily backups and restore
+
+The backup timer keeps 14 days of daily compressed SQLite snapshots in `/opt/gwiz/backups`. For an off-server copy,
+put the write-only Oracle Object Storage pre-authenticated request base URL in `GWIZ_BACKUP_PAR_URL` in
+`/etc/gwiz/backup.env`, owned by `root:gwiz` with mode `0640`. Use the base URL ending in `/o/`. The backup service
+loads the file if present and uploads each snapshot as `<hostname>/workspace-chat-YYYY-MM-DD.db.gz`. If the URL is
+empty, the service takes a local snapshot only. A failed upload keeps the local copy and marks the service run
+failed. Off-server retention follows the bucket's lifecycle rules.
+
+To restore a database snapshot:
+
+1. Download the chosen object using authorized read access to the Oracle bucket, such as through the Oracle
+   Cloud Console. The backup upload URL is write-only.
+2. Decompress it with `gunzip -k workspace-chat-YYYY-MM-DD.db.gz`.
+3. Stop the app with `sudo systemctl stop gwiz`. Set aside the current database and any matching `-wal` and
+   `-shm` files in a private directory.
+4. Install the restored database with
+   `sudo install -o gwiz -g gwiz -m 0600 workspace-chat-YYYY-MM-DD.db /opt/gwiz/data/workspace-chat.db`.
+   If the deployment uses a different `DATABASE_PATH`, use that path instead.
+5. Start the app with `sudo systemctl start gwiz`. For a replacement server, use the same `APP_TOKEN_KEY` to read
+   the encrypted OAuth tokens in the database.
+
 ---
 
 ## Folder structure

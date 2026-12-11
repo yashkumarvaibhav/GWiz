@@ -5,6 +5,7 @@ Description=Snapshot the GWiz SQLite database
 Type=oneshot
 User=gwiz
 Group=gwiz
+EnvironmentFile=-/etc/gwiz/backup.env
 ExecStart=/opt/gwiz/bin/backup-db.sh
 UMask=0077
 NoNewPrivileges=yes

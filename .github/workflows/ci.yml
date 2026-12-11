@@ -124,6 +124,8 @@ jobs:
           path: |
             frontend/playwright-report/
             frontend/test-results/
+          # Successful runs can leave only .last-run.json in test-results.
+          include-hidden-files: true
           retention-days: 7
 
   release:

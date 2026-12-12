@@ -2242,7 +2242,7 @@ h3 {
 }
 
 .chat-title-chevron:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
@@ -3649,7 +3649,7 @@ h3 {
 .message-action-button:focus-visible,
 .service-expand-tab:focus-visible,
 .rail-collapsed-account:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 /* Phase 7 M4.3 — clarification card */
@@ -3805,7 +3805,7 @@ h3 {
 }
 
 .chat-actions-menu-item:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
 }
 
@@ -3880,7 +3880,7 @@ h3 {
 
 .session-row-open:focus-visible,
 .session-row-menu-btn:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
 }
 
@@ -3987,7 +3987,7 @@ h3 {
 }
 
 .tlx-notes textarea:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
 }
 
@@ -4664,7 +4664,7 @@ a.gm-external-link {
 .gm-action-button:focus-visible,
 .gm-message-collapsed:focus-visible,
 .gm-meta-toggle:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
 }
 
@@ -4837,7 +4837,7 @@ a.gm-external-link {
 }
 
 .gm-attachment:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
 }
 
@@ -6071,7 +6071,7 @@ a.gm-external-link {
 }
 
 .dr-dialog-input:focus {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus-ring);
   outline-offset: -1px;
   border-color: transparent;
 }
@@ -7152,7 +7152,7 @@ a.cl-attachment:hover {
 .gmc-discard:focus-visible,
 .gmc-header-button:focus-visible,
 .gmc-ccbcc-toggle:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
 }
 
@@ -7225,7 +7225,7 @@ button.gm-star:hover {
 }
 
 button.gm-star:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
 }
 

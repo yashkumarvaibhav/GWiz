@@ -26,6 +26,7 @@
   --accent-hover: #ff8f5a;
   --accent-glow: #ff743840;
   --avatar-tint: #ff74382e;
+  --focus-ring: var(--accent);
   --wordmark-accent: #ff7438;
   --menu-bg: #1c1c20;
   --scrim: #000000a6;
@@ -95,8 +96,9 @@
   --muted: #52525b;
   --faint: #62626c;
   --accent: #ff7438;
-  --accent-text: #c2410c;
+  --accent-text: #a93608;
   --accent-tint: #ff74381f;
+  --focus-ring: #c2410c;
   --on-accent: #101012;
   --ok: #047857;
   --warn: #92400e;
@@ -198,7 +200,7 @@ select:focus-visible,
 [role="menuitem"]:focus-visible,
 [role="menuitemcheckbox"]:focus-visible,
 [role="menuitemradio"]:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 

@@ -247,7 +247,7 @@ def seed_invite_only_state(auth_dir: Path) -> None:
             "path": "/",
             "expires": -1,
             "httpOnly": True,
-            "secure": settings.session_cookie_secure,
+            "secure": settings.is_secure_cookie(),
             "sameSite": "Lax",
         }
         (auth_dir / name).write_text(json.dumps({"cookies": [cookie], "origins": []}, indent=2))

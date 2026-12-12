@@ -335,3 +335,47 @@ def test_turn_does_not_jump_back_when_a_preferred_model_recovers(monkeypatch, qu
     assert result.assistant_content == "Pinned model completed the turn."
     assert second.call_count == 2
     first.assert_not_called()
+
+
+@pytest.mark.parametrize("code", [400, 403, 404, 422])
+@pytest.mark.parametrize("structured", [False, True])
+def test_request_rejection_skips_pool_for_one_call(monkeypatch, quota, code, structured):
+    rejection = errors.ClientError(code, {"error": {"status": "INVALID_ARGUMENT" if code == 400 else "DENIED"}})
+    chain, (first, second), _ = create_providers(
+        monkeypatch, quota, [rejection, response(types.Part(text='{"answer":"ok"}'))], []
+    )
+    fallback = Mock()
+    fallback.openrouter.generate_content.side_effect = RuntimeError("unavailable")
+    fallback.openrouter.generate_structured.side_effect = RuntimeError("unavailable")
+    providers_chain = providers.ProviderChain([*chain, fallback.openrouter, fallback.groq])
+    if structured:
+        invoke = partial(providers_chain.generate_structured, schema=Answer, contents=[], system_instruction="Answer")
+        method = "generate_structured"
+    else:
+        invoke = partial(
+            providers_chain.generate_content, contents=[], system_instruction="Answer",
+            function_declarations=chat._function_declarations(),
+        )
+        method = "generate_content"
+
+    assert invoke() is getattr(fallback.groq, method).return_value
+    assert [call[0] for call in fallback.mock_calls] == [f"openrouter.{method}", f"groq.{method}"]
+    first.assert_called_once()
+    second.assert_not_called()
+    invoke()
+    assert first.call_count == 2
+    second.assert_not_called()
+    assert len(fallback.mock_calls) == 2
+
+
+def test_gemini_server_error_still_tries_next_model(monkeypatch, quota):
+    chain, (first, second), _ = create_providers(
+        monkeypatch, quota, [errors.ServerError(503, {"error": {"status": "UNAVAILABLE"}})],
+        [response(types.Part(text="next"))],
+    )
+    result = providers.ProviderChain(chain).generate_content(
+        contents=[], system_instruction="Answer", function_declarations=[]
+    )
+    assert result.text == "next"
+    first.assert_called_once()
+    second.assert_called_once()

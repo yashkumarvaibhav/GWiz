@@ -663,6 +663,20 @@ def _portable_tool_history(contents: list[types.Content]) -> list[types.Content]
     return history
 
 
+def _developer_gemini(provider: LLMProvider) -> bool:
+    return isinstance(provider, GeminiProvider) and not provider._vertexai
+
+
+def _gemini_request_rejected(provider: LLMProvider, exc: Exception) -> bool:
+    # Quota exhaustion is handled separately by GeminiProvider._generate.
+    return (
+        _developer_gemini(provider)
+        and isinstance(exc, errors.APIError)
+        and 400 <= exc.code < 500
+        and exc.code != 429
+    )
+
+
 class ProviderChain:
     def __init__(self, providers: Sequence[LLMProvider], *, pin_turn: bool = False) -> None:
         self._providers = list(providers)
@@ -686,8 +700,11 @@ class ProviderChain:
         if self._active_index is not None:
             indices.remove(self._active_index)
             indices.insert(0, self._active_index)
+        skip_gemini = False
         for index in indices:
             provider = self._providers[index]
+            if skip_gemini and _developer_gemini(provider):
+                continue
             switching = self._active_index is not None and index != self._active_index
             prefix = len(contents) if switching else self._portable_prefix
             request_contents = _portable_tool_history(contents[:prefix]) + contents[prefix:] if prefix else contents
@@ -701,6 +718,8 @@ class ProviderChain:
             except GeminiQuotaUnavailable as exc:
                 last_error = exc
             except Exception as exc:
+                if _gemini_request_rejected(provider, exc):
+                    skip_gemini = True
                 logger.warning(
                     "provider_failed method=generate_content provider=%s error=%s",
                     getattr(provider, "_name", type(provider).__name__),
@@ -737,7 +756,10 @@ class ProviderChain:
 
         last_structured_error: PlannerStructuredOutputError | None = None
         last_transport_error: Exception | None = None
+        skip_gemini = False
         for provider in self._providers:
+            if skip_gemini and _developer_gemini(provider):
+                continue
             try:
                 return provider.generate_structured(
                     schema=schema,
@@ -757,6 +779,8 @@ class ProviderChain:
                 last_transport_error = exc
                 continue
             except Exception as exc:
+                if _gemini_request_rejected(provider, exc):
+                    skip_gemini = True
                 logger.warning(
                     "provider_failed method=generate_structured provider=%s error=%s",
                     getattr(provider, "_name", type(provider).__name__),

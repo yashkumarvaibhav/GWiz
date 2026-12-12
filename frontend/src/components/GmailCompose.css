@@ -1,0 +1,272 @@
+.gmail-compose-card {
+  position: fixed;
+  right: 12px;
+  bottom: 12px;
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  width: min(494px, 100vw - 24px);
+  height: min(640px, 100dvh - 24px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--line-strong);
+  border-radius: 24px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 -20px 60px #00000080;
+  font: 14px var(--font-sans);
+}
+
+[data-theme="light"] .gmail-compose-card {
+  box-shadow: 0 -20px 60px #18181b24;
+}
+
+.gmail-compose-card.minimized {
+  max-width: 280px;
+  height: auto;
+}
+
+.gmail-compose-header,
+.gmail-compose-header-actions,
+.gmail-compose-field-row,
+.gmail-compose-ccbcc,
+.gmail-compose-attachment-chip,
+.gmail-compose-footer,
+.gmail-compose-card button {
+  display: flex;
+  align-items: center;
+  flex: none;
+}
+
+.gmail-compose-header {
+  height: 52px;
+  padding: 0 8px 0 18px;
+  border-bottom: 1px solid var(--line-soft);
+  cursor: pointer;
+  user-select: none;
+}
+
+.gmail-compose-title,
+.gmail-compose-attachment-name {
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.gmail-compose-title {
+  font: 600 18px var(--font-display);
+  letter-spacing: -0.02em;
+}
+
+.gmail-compose-header-actions {
+  gap: 4px;
+}
+
+.gmail-compose-card button {
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 14px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.gmail-compose-card svg {
+  flex: none;
+  stroke-width: 1.8;
+}
+
+.gmail-compose-card :is(.gmail-compose-header-button, .gmail-compose-attachment-remove) {
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
+}
+
+.gmail-compose-fields {
+  flex: none;
+}
+
+.gmail-compose-field-row {
+  gap: 10px;
+  min-height: 48px;
+  padding: 0 18px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.gmail-compose-field-label {
+  flex: 0 0 52px;
+  color: var(--faint);
+}
+
+.gmail-compose-field-input,
+.gmail-compose-body {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+.gmail-compose-field-input {
+  height: 28px;
+}
+
+.gmail-compose-field-input::placeholder {
+  color: var(--faint);
+}
+
+.gmail-compose-field-input:not(.gmail-compose-subject):not(:focus):not([value=""]) {
+  flex: 0 1 auto;
+  field-sizing: content;
+  padding: 0 10px;
+  border-radius: 14px;
+  background: var(--raised);
+  text-overflow: ellipsis;
+}
+
+.gmail-compose-ccbcc {
+  margin-left: auto;
+}
+
+.gmail-compose-card .gmail-compose-ccbcc-toggle {
+  width: 30px;
+  height: 32px;
+  font-size: 13px;
+}
+
+.gmail-compose-body {
+  min-height: 100px;
+  padding: 16px 18px;
+  resize: none;
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+.gmail-compose-attachments {
+  flex: none;
+  max-height: 136px;
+  overflow-y: auto;
+  padding: 0 18px 12px;
+}
+
+.gmail-compose-attachment-chip {
+  min-height: 40px;
+  gap: 10px;
+  padding: 0 4px 0 12px;
+  border-radius: 13px;
+  background: var(--raised);
+  font-size: 13px;
+}
+
+.gmail-compose-attachment-chip + .gmail-compose-attachment-chip {
+  margin-top: 8px;
+}
+
+.gmail-compose-attachment-chip > svg {
+  color: var(--info);
+}
+
+.gmail-compose-attachment-size {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.gmail-compose-error {
+  margin: 0;
+  padding: 8px 18px;
+  color: var(--err);
+  overflow-wrap: anywhere;
+}
+
+.gmail-compose-footer {
+  gap: 6px;
+  padding: 12px 12px 12px 18px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.gmail-compose-card .gmail-compose-send {
+  gap: 8px;
+  width: auto;
+  height: 44px;
+  padding: 0 20px;
+  border-radius: 16px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.gmail-compose-discard {
+  margin-left: auto;
+}
+
+.gmail-compose-card button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.gmail-compose-card button:enabled:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.gmail-compose-card .gmail-compose-send:enabled:hover {
+  background: var(--accent-hover);
+  color: var(--on-accent);
+  box-shadow: 0 4px 16px var(--accent-glow);
+}
+
+.gmail-compose-card :focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.gmail-compose-card :is(.gmail-compose-header, .gmail-compose-body):focus-visible {
+  outline-offset: -4px;
+  border-radius: 14px;
+}
+
+@supports (corner-shape: squircle) {
+  .gmail-compose-card,
+  .gmail-compose-card button,
+  .gmail-compose-attachment-chip {
+    corner-shape: squircle;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .gmail-compose-card button {
+    transition: transform 180ms var(--motion-ease);
+  }
+
+  .gmail-compose-card button:enabled:hover {
+    transform: translateY(-1px);
+  }
+
+  .gmail-compose-card button:enabled:active {
+    transform: scale(0.98);
+  }
+}
+
+@media (max-width: 767px) {
+  .gmail-compose-card {
+    bottom: 96px;
+    height: min(640px, 100dvh - 108px);
+  }
+
+  .gmail-compose-card button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .gmail-compose-field-input,
+  .gmail-compose-body {
+    font-size: 16px;
+  }
+}

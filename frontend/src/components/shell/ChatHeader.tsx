@@ -1,5 +1,7 @@
 import { type RefObject } from "react";
-import { ChevronDown, PanelRightOpen } from "lucide-react";
+import { ChevronDown } from "lucide-react";
+
+import { SplitPanelRightIcon } from "./BrandMark";
 
 type ChatHeaderProps = {
   hasMessages: boolean;
@@ -12,6 +14,7 @@ type ChatHeaderProps = {
   chatActionsMenuOpen: boolean;
   chatActionsMenuRef: RefObject<HTMLDivElement>;
   chatActionsTriggerRef: RefObject<HTMLButtonElement>;
+  workspaceTriggerRef?: RefObject<HTMLButtonElement>;
   onOpenWorkspace: () => void;
   onToggleChatActionsMenu: () => void;
   onStartRename: () => void;
@@ -35,6 +38,7 @@ export function ChatHeader({
   chatActionsMenuOpen,
   chatActionsMenuRef,
   chatActionsTriggerRef,
+  workspaceTriggerRef,
   onOpenWorkspace,
   onToggleChatActionsMenu,
   onStartRename,
@@ -157,9 +161,10 @@ export function ChatHeader({
           <button
             className="gw-workspace-show-btn gw-btn gw-btn-secondary sq"
             onClick={onOpenWorkspace}
+            ref={workspaceTriggerRef}
             type="button"
           >
-            <PanelRightOpen aria-hidden="true" size={17} strokeWidth={1.8} />
+            <SplitPanelRightIcon size={17} />
             <span>Workspace</span>
           </button>
         ) : null}

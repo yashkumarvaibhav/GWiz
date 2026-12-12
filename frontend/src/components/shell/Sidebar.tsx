@@ -2,7 +2,6 @@ import { type RefObject, type UIEvent, useEffect, useRef, useState } from "react
 import {
   MessageSquare,
   MoreHorizontal,
-  PanelLeft,
   Plus,
   Search,
   SlidersHorizontal,
@@ -13,7 +12,7 @@ import {
 import type { ResolvedTheme, ThemePreference } from "../../theme/theme";
 import type { ChatSessionSummary, UserProfile } from "../../types";
 import { AccountMenu, type AccountMenuAnchor } from "./AccountMenu";
-import { AppMark, Wordmark } from "./BrandMark";
+import { AppMark, SplitPanelLeftIcon, Wordmark } from "./BrandMark";
 import { groupSessionsByRecency } from "./sessionGroups";
 import type { SidebarMode } from "./types";
 
@@ -154,7 +153,7 @@ export function Sidebar({
           title="Expand sidebar"
           type="button"
         >
-          <PanelLeft aria-hidden="true" size={18} strokeWidth={1.8} />
+          <SplitPanelLeftIcon size={18} />
         </button>
 
         <button
@@ -211,7 +210,7 @@ export function Sidebar({
             aria-expanded={accountMenuOpen}
             aria-haspopup="menu"
             aria-label="Account menu"
-            className="gw-rail-avatar gw-btn"
+            className="gw-rail-avatar gw-btn sq"
             onClick={() => setAccountMenuOpen((open) => !open)}
             ref={accountTriggerRef}
             title={displayName}
@@ -263,7 +262,7 @@ export function Sidebar({
           {isDrawer ? (
             <X aria-hidden="true" size={20} strokeWidth={1.8} />
           ) : (
-            <PanelLeft aria-hidden="true" size={18} strokeWidth={1.8} />
+            <SplitPanelLeftIcon size={18} />
           )}
         </button>
       </div>
@@ -325,7 +324,7 @@ export function Sidebar({
         <Search aria-hidden="true" className="gw-sidebar-search-icon" size={16} strokeWidth={2} />
         <input
           aria-label="Search chats"
-          className="gw-sidebar-search-input sq"
+          className={`gw-sidebar-search-input ${isPhoneDrawer ? "sq" : ""}`}
           onChange={(event) => onSessionSearchChange(event.target.value)}
           placeholder="Search chats"
           ref={searchInputRef}
@@ -348,7 +347,7 @@ export function Sidebar({
                 const isMenuOpen = rowMenuOpenId === session.id;
                 return (
                   <div
-                    className={`gw-session-row ${isActive ? "active" : ""} ${isMenuOpen ? "menu-open" : ""}`}
+                    className={`gw-session-row ${isPhoneDrawer ? "sq" : ""} ${isActive ? "active" : ""} ${isMenuOpen ? "menu-open" : ""}`}
                     key={session.id}
                   >
                     {rowRenameId === session.id ? (
@@ -383,7 +382,7 @@ export function Sidebar({
                       />
                     ) : (
                       <button
-                        className="gw-session-open sq"
+                        className={`gw-session-open ${isPhoneDrawer ? "sq" : ""}`}
                         onClick={() => {
                           onOpenSession(session.id);
                           if (isDrawer) {

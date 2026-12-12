@@ -36,3 +36,43 @@ export function AppMark() {
     </div>
   );
 }
+
+/** Simple split-panel outline icon matching the left sidebar collapse/expand control on the boards. */
+export function SplitPanelLeftIcon({ size = 18 }: { size?: number }) {
+  return (
+    <svg
+      aria-hidden="true"
+      fill="none"
+      height={size}
+      stroke="currentColor"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      strokeWidth={1.8}
+      viewBox="0 0 24 24"
+      width={size}
+    >
+      <rect height="18" rx="4" width="18" x="3" y="3" />
+      <path d="M9 3v18" />
+    </svg>
+  );
+}
+
+/** Simple split-panel outline icon matching the right Workspace hide/restore control on the boards. */
+export function SplitPanelRightIcon({ size = 18 }: { size?: number }) {
+  return (
+    <svg
+      aria-hidden="true"
+      fill="none"
+      height={size}
+      stroke="currentColor"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      strokeWidth={1.8}
+      viewBox="0 0 24 24"
+      width={size}
+    >
+      <rect height="18" rx="4" width="18" x="3" y="3" />
+      <path d="M15 3v18" />
+    </svg>
+  );
+}

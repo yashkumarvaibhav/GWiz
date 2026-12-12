@@ -7,7 +7,6 @@ import {
   GraduationCap,
   Mail,
   MessageSquare,
-  PanelRightClose,
   Presentation,
   SquareCheck,
   Table2,
@@ -15,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 
+import { SplitPanelRightIcon } from "./BrandMark";
 import { WORKSPACE_SERVICES, type WorkspaceService } from "./types";
 
 export function ServiceIcon({ service, size = 17 }: { service: WorkspaceService; size?: number }) {
@@ -142,6 +142,7 @@ export function WorkspaceHeader({
                     onClick={() => {
                       onSelectService(service.id);
                       setMenuOpen(false);
+                      triggerRef.current?.focus();
                     }}
                     role="menuitemradio"
                     type="button"
@@ -168,7 +169,7 @@ export function WorkspaceHeader({
         {isSheet ? (
           <X aria-hidden="true" size={18} strokeWidth={2} />
         ) : (
-          <PanelRightClose aria-hidden="true" size={18} strokeWidth={1.8} />
+          <SplitPanelRightIcon size={18} />
         )}
       </button>
     </div>

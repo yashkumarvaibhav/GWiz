@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { ArrowLeft, LayoutGrid, Menu, MessageSquare, RotateCw, SquarePen, Zap } from "lucide-react";
+import { ArrowLeft, LayoutGrid, Menu, MessageSquare, RotateCw, Search, SquarePen, Zap } from "lucide-react";
 
 import type { ResolvedTheme, ThemePreference } from "../../theme/theme";
 import type { UserProfile } from "../../types";
@@ -12,6 +12,7 @@ type PhoneTopBarProps = {
   phoneTab: PhoneTab;
   hasMessages: boolean;
   chatTitle: string;
+  activeService: WorkspaceService;
   activeServiceLabel: string;
   activeActionTitle: string | null;
   actionRefreshing: boolean;
@@ -23,6 +24,7 @@ type PhoneTopBarProps = {
   onNewChat: () => void;
   onBackFromAction: () => void;
   onRefreshActions: () => void;
+  onFocusGmailSearch: () => void;
   onOpenSettings: () => void;
   onOpenWorkloadRating: () => void;
   onSignOut: () => void;
@@ -33,6 +35,7 @@ export function PhoneTopBar({
   phoneTab,
   hasMessages,
   chatTitle,
+  activeService,
   activeServiceLabel,
   activeActionTitle,
   actionRefreshing,
@@ -44,6 +47,7 @@ export function PhoneTopBar({
   onNewChat,
   onBackFromAction,
   onRefreshActions,
+  onFocusGmailSearch,
   onOpenSettings,
   onOpenWorkloadRating,
   onSignOut,
@@ -101,7 +105,19 @@ export function PhoneTopBar({
           <Menu aria-hidden="true" size={22} strokeWidth={1.8} />
         </button>
         <h1 className="gw-phone-heading el">{activeServiceLabel}</h1>
-        {renderAvatarButton()}
+        {activeService === "gmail" ? (
+          <button
+            aria-label="Search mail"
+            className="gw-phone-icon-btn gw-phone-icon-btn--muted gw-btn gw-btn-ghost sq"
+            onClick={onFocusGmailSearch}
+            title="Search mail"
+            type="button"
+          >
+            <Search aria-hidden="true" size={20} strokeWidth={2} />
+          </button>
+        ) : (
+          <div className="gw-phone-topbar-spacer" />
+        )}
       </header>
     );
   }

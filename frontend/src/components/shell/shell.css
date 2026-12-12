@@ -154,7 +154,7 @@
 
 .gw-sidebar--phone-drawer {
   width: min(304px, calc(100vw - 48px));
-  padding: 14px 12px 24px;
+  padding: 14px 12px 28px;
 }
 
 .gw-sidebar-top {
@@ -203,7 +203,7 @@
 
 .gw-sidebar--phone-drawer .gw-new-chat {
   height: 48px;
-  margin-bottom: 4px;
+  margin-bottom: 0;
 }
 
 .gw-sidebar-nav {
@@ -420,8 +420,10 @@
 }
 
 .gw-sidebar--phone-drawer .gw-session-menu-btn {
-  width: 38px;
-  height: 38px;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  margin-right: 0;
   opacity: 1;
 }
 
@@ -688,42 +690,68 @@
   cursor: pointer;
 }
 
-.gw-account-menu-theme-row {
+.gw-account-menu-value {
+  margin-left: auto;
+  font-size: 13px;
+  color: var(--faint);
+}
+
+.gw-account-menu-chevron {
+  color: var(--faint);
+  flex-shrink: 0;
+}
+
+.gw-account-theme-submenu {
   display: flex;
-  align-items: center;
-  gap: 4px;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  margin: 2px 0;
+  border-radius: 14px;
+  background: var(--bg);
+  border: 1px solid var(--line-soft);
 }
 
-.gw-account-menu-theme-btn {
-  flex: 1;
-  min-width: 0;
-}
-
-.gw-account-menu-system {
-  height: 28px;
+.gw-account-menu-subitem {
+  height: 36px;
   padding: 0 10px;
   border-radius: 10px;
-  border: 1px solid var(--line);
+  border: 0;
   background: transparent;
   color: var(--muted);
   font: inherit;
-  font-size: 12px;
-  font-weight: 500;
+  font-size: 14px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
   cursor: pointer;
-  flex-shrink: 0;
-  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
 }
 
-.gw-account-menu-system:hover {
-  background: var(--hover);
+.gw-account-menu-subitem.active {
+  background: var(--raised);
   color: var(--text);
+  font-weight: 600;
 }
 
-.gw-account-menu-system.active {
-  background: var(--accent-tint);
-  border-color: transparent;
+.gw-account-menu-check {
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   color: var(--accent-text);
-  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.gw-account-menu--phone-top .gw-account-menu-item,
+.gw-account-menu--drawer .gw-account-menu-item,
+.gw-account-menu--phone-top .gw-account-menu-subitem,
+.gw-account-menu--drawer .gw-account-menu-subitem,
+.gw-shell--phone .gw-popover-menu-item {
+  min-height: 44px;
+  height: auto;
 }
 
 .gw-account-menu-divider {
@@ -1098,14 +1126,21 @@
   flex-shrink: 0;
 }
 
+.gw-phone-icon-btn--muted {
+  color: var(--muted);
+}
+
 .gw-phone-heading {
   flex: 1;
-  margin: 0 0 0 4px;
+  min-width: 0;
+  max-width: none;
+  margin: 0 0 0 6px;
   font-family: var(--font-display);
   font-weight: 600;
   font-size: 24px;
   line-height: 1.1;
   letter-spacing: -0.03em;
+  text-align: left;
   color: var(--text);
 }
 
@@ -1171,7 +1206,9 @@
 
 .gw-phone-app-chip {
   flex-shrink: 0;
-  height: 40px;
+  min-width: 44px;
+  height: 44px;
+  min-height: 44px;
   padding: 0 14px;
   border-radius: 14px;
   display: inline-flex;
@@ -1328,4 +1365,3 @@
   min-height: 0;
   height: 100%;
 }
-

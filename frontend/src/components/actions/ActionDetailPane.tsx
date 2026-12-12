@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { Check, CircleAlert, CornerUpLeft, ExternalLink, RotateCcw, Send, Sparkles } from "lucide-react";
+import { useEffect, useState, type FocusEvent } from "react";
+import { ArrowLeft, Check, CircleAlert, CornerUpLeft, ExternalLink, RotateCcw, Send, Sparkles } from "lucide-react";
 
 import type { ActionDraft, ActionItem, UpdateActionRequest } from "../../types";
 
@@ -12,6 +12,8 @@ type Props = {
   onUpdate: (payload: UpdateActionRequest) => void;
   onRefine: (instruction: string) => Promise<string | null>;
   onExecute: (draft: ActionDraft) => void;
+  onAskInChat?: () => void;
+  onBack?: () => void;
   // "pane" = full detail pane (Actions tab); "bar" = compact bar (Gmail reader).
   variant?: "pane" | "bar";
 };
@@ -21,6 +23,14 @@ const splitAddrs = (value: string): string[] => value.split(",").map((x) => x.tr
 function contextString(item: ActionItem, key: string): string | null {
   const value = item.context?.[key];
   return typeof value === "string" && value.trim() ? value : null;
+}
+
+function recipientFirstName(item: ActionItem): string | null {
+  const sender = contextString(item, "sender");
+  if (!sender) return null;
+  const cleaned = sender.split("<")[0].trim().replace(/^"|"$/g, "");
+  if (!cleaned || cleaned.includes("@")) return null;
+  return cleaned.split(/\s+/)[0] || null;
 }
 
 const kindLabels = {
@@ -40,7 +50,16 @@ function messageDate(timestamp: string | null | undefined) {
   return `${day}, ${date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`;
 }
 
-export function ActionDetailPane({ item, busy, onUpdate, onRefine, onExecute, variant = "pane" }: Props) {
+export function ActionDetailPane({
+  item,
+  busy,
+  onUpdate,
+  onRefine,
+  onExecute,
+  onAskInChat,
+  onBack,
+  variant = "pane",
+}: Props) {
   // Seeded once per item (App keys this component by item.id, so it remounts on
   // selection). User edits persist locally; status reads from the item prop.
   const [to, setTo] = useState((item?.draft?.to ?? []).join(", "));
@@ -73,6 +92,14 @@ export function ActionDetailPane({ item, busy, onUpdate, onRefine, onExecute, va
   const steps = contextString(item, "suggested_steps");
   const sending = item.exec_status === "executing";
   const sent = item.exec_status === "sent";
+  const inFlight = sending || (sendRequested && busy);
+  const unsure = item.exec_status === "unknown";
+  const locked = busy || refining || inFlight;
+  const gmailUrl = item.thread_id
+    ? `https://mail.google.com/mail/#all/${encodeURIComponent(item.thread_id)}`
+    : "https://mail.google.com/mail/#sent";
+  const firstName = recipientFirstName(item);
+  const sentLabel = firstName ? `Sent to ${firstName}` : "Reply sent";
 
   const submitRefine = async () => {
     const instruction = refineInput.trim();
@@ -80,8 +107,10 @@ export function ActionDetailPane({ item, busy, onUpdate, onRefine, onExecute, va
     setRefining(true);
     try {
       const newBody = await onRefine(instruction);
-      if (newBody != null) setBody(newBody);
-      setRefineInput("");
+      if (newBody != null) {
+        setBody(newBody);
+        setRefineInput("");
+      }
     } catch (err) {
       console.error("Failed to refine reply", err);
     } finally {
@@ -101,14 +130,49 @@ export function ActionDetailPane({ item, busy, onUpdate, onRefine, onExecute, va
     });
   };
 
-  const sendNotice = item.exec_status === "failed" || item.exec_status === "unknown" ? (
-    <div role="alert" className="actions-error">
+  const triggerSend = () => {
+    if (locked || unsure) return;
+    setSendRequested(true);
+    proceed();
+  };
+
+  const keepFieldInView = (event: FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+    event.currentTarget.scrollIntoView({ block: "nearest" });
+  };
+
+  const statusContent = inFlight ? (
+    <div role="status" className="gw-detail-status-line">Sending reply…</div>
+  ) : sent || item.completion_reason === "sent" ? (
+    <div role="status" className="gw-detail-pill gw-detail-pill--sent sq">
+      <Check size={15} strokeWidth={2.2} aria-hidden="true" />
+      <span>{sentLabel}</span>
+      <span aria-hidden="true">·</span>
+      <a className="gw-detail-status-link" href={gmailUrl} target="_blank" rel="noopener noreferrer">
+        View in Gmail
+      </a>
+    </div>
+  ) : unsure ? (
+    <div role="status" className="gw-detail-pill gw-detail-pill--unsure sq">
+      Not sure it was sent. Check Sent before retrying.
+    </div>
+  ) : item.exec_status === "failed" ? (
+    <div role="alert" className="gw-detail-alert sq">
       <CircleAlert size={18} strokeWidth={1.8} aria-hidden="true" />
-      <strong>
-        {item.exec_status === "failed"
-          ? "Couldn't send your reply."
-          : "Not sure it was sent. Check Sent before retrying."}
-      </strong>
+      <div className="gw-detail-alert-body">
+        <strong>Couldn&apos;t send your reply.</strong>
+        <button
+          type="button"
+          className="gw-detail-retry gw-btn gw-btn-secondary sq"
+          disabled={locked}
+          onClick={triggerSend}
+        >
+          Try again
+        </button>
+      </div>
+    </div>
+  ) : isCompleted ? (
+    <div role="status" className="gw-detail-status-line">
+      {item.completion_reason === "read" ? "Marked as read." : "Marked done."}
     </div>
   ) : null;
 
@@ -117,13 +181,11 @@ export function ActionDetailPane({ item, busy, onUpdate, onRefine, onExecute, va
     const subject = contextString(item, "subject") ?? item.draft?.subject.replace(/^re:\s*/i, "");
     const metadata = [sender, subject && subject !== item.title && `“${subject}”`, messageDate(item.source_last_ts)]
       .filter(Boolean).join(" · ");
-    const inFlight = sending || (sendRequested && busy);
-    const unsure = item.exec_status === "unknown";
-    const locked = busy || refining || inFlight;
     const canReply = isReply && !isCompleted && !sent;
+    const canAskInChat = Boolean(onAskInChat && !isCompleted && item.kind !== "bulk_digest");
     const kind = <span className={`gw-detail-kind kind-${item.kind}`}>{kindLabels[item.kind]}</span>;
     const thread = item.source === "gmail" && item.thread_id ? (
-      <a className="gw-detail-thread gw-btn gw-btn-secondary sq" href={`https://mail.google.com/mail/#all/${encodeURIComponent(item.thread_id)}`}
+      <a className="gw-detail-thread gw-btn gw-btn-secondary sq" href={gmailUrl}
         target="_blank" rel="noopener noreferrer" aria-label="Open thread in Gmail">
         <ExternalLink size={16} strokeWidth={1.8} aria-hidden="true" /><span>Open thread</span>
       </a>
@@ -131,9 +193,31 @@ export function ActionDetailPane({ item, busy, onUpdate, onRefine, onExecute, va
 
     return (
       <section className="act-detail-shell gw-detail" aria-label="Action detail">
-        <header>{kind}{thread}</header>
+        <header className={onBack ? "gw-detail-header--phone" : undefined}>
+          {onBack ? (
+            <>
+              <button
+                type="button"
+                className="gw-detail-back gw-btn gw-btn-ghost sq"
+                aria-label="Back to actions"
+                onClick={onBack}
+              >
+                <ArrowLeft size={20} strokeWidth={2} aria-hidden="true" />
+                <span>Actions</span>
+              </button>
+              <div className="gw-spacer" />
+              {thread}
+            </>
+          ) : (
+            <>
+              {kind}
+              {thread}
+            </>
+          )}
+        </header>
         <div className="gw-detail-scroll">
           <div className="gw-detail-heading">
+            {onBack ? kind : null}
             <h2>{item.title}</h2>
             {metadata && <p>{metadata}</p>}
           </div>
@@ -149,14 +233,15 @@ export function ActionDetailPane({ item, busy, onUpdate, onRefine, onExecute, va
                 <label>
                   <span>To</span>
                   <input value={to} disabled={locked} onChange={(e) => setTo(e.target.value)}
-                    placeholder="recipient@example.com" />
+                    onFocus={keepFieldInView} placeholder="recipient@example.com" />
                 </label>
                 <label>
                   <span>Cc</span>
-                  <input value={cc} disabled={locked} onChange={(e) => setCc(e.target.value)} placeholder="Optional" />
+                  <input value={cc} disabled={locked} onChange={(e) => setCc(e.target.value)}
+                    onFocus={keepFieldInView} placeholder="Optional" />
                 </label>
                 <textarea aria-label="Reply body" rows={7} value={body} disabled={locked}
-                  onChange={(e) => setBody(e.target.value)} />
+                  onChange={(e) => setBody(e.target.value)} onFocus={keepFieldInView} />
               </div>
               <form className="gw-detail-rewrite sq" onSubmit={(event) => {
                 event.preventDefault();
@@ -164,7 +249,8 @@ export function ActionDetailPane({ item, busy, onUpdate, onRefine, onExecute, va
               }}>
                 <Sparkles size={16} strokeWidth={1.8} aria-hidden="true" />
                 <input aria-label="Change the reply" disabled={locked} value={refineInput}
-                  onChange={(e) => setRefineInput(e.target.value)} placeholder="Tell GWiz how to change it…" />
+                  onChange={(e) => setRefineInput(e.target.value)} onFocus={keepFieldInView}
+                  placeholder="Tell GWiz how to change it…" />
                 <button type="submit" className="gw-btn gw-btn-secondary sq" disabled={locked || !refineInput.trim()}>
                   {refining ? "Rewriting…" : "Rewrite"}
                 </button>
@@ -172,13 +258,8 @@ export function ActionDetailPane({ item, busy, onUpdate, onRefine, onExecute, va
             </div>
           )}
         </div>
-        <div role="status" className="gw-detail-status">
-          {inFlight ? "Sending reply…" : sent || item.completion_reason === "sent" ? "Reply sent." :
-            unsure ? <span className="unsure">Not sure it was sent. Check Sent before retrying.</span> :
-            isCompleted ? (item.completion_reason === "read" ? "Marked as read." : "Marked done.") :
-            item.exec_status === "failed" ? (
-              <span className="failed" role="alert">Couldn&apos;t send your reply.</span>
-            ) : null}
+        <div className="gw-detail-status">
+          {statusContent}
         </div>
         <footer>
           {isCompleted ? (
@@ -191,22 +272,30 @@ export function ActionDetailPane({ item, busy, onUpdate, onRefine, onExecute, va
               <Check size={16} aria-hidden="true" /> {item.kind === "bulk_digest" ? "Clear all" : "Mark done"}
             </button>
           )}
+          {canAskInChat && (
+            <button
+              className="gw-detail-ask gw-btn gw-btn-secondary sq"
+              type="button"
+              disabled={locked}
+              onClick={onAskInChat}
+            >
+              Ask in chat
+            </button>
+          )}
           {canReply && (
-            <>
-              <button className="gw-detail-ask gw-btn gw-btn-secondary sq" type="button" disabled>Ask in chat</button>
-              <button className="gw-detail-send gw-btn gw-btn-primary sq" type="button" disabled={locked || unsure}
-                onClick={() => {
-                  setSendRequested(true);
-                  proceed();
-                }}>
-                <Send size={16} aria-hidden="true" /> {inFlight ? "Sending…" : "Send reply"}
-              </button>
-            </>
+            <button className="gw-detail-send gw-btn gw-btn-primary sq" type="button" disabled={locked || unsure}
+              onClick={triggerSend}>
+              <Send size={16} aria-hidden="true" /> {inFlight ? "Sending…" : "Send reply"}
+            </button>
           )}
         </footer>
       </section>
     );
   }
+
+  const barNotice = (inFlight || sent || item.completion_reason === "sent" || unsure || item.exec_status === "failed") ? (
+    <div className="gw-bar-status">{statusContent}</div>
+  ) : null;
 
   const body_content = (
     <div className="act-detail-body">
@@ -225,21 +314,22 @@ export function ActionDetailPane({ item, busy, onUpdate, onRefine, onExecute, va
         ) : null}
       </div>
 
-      {isReply && !isCompleted ? (
+      {isReply && !isCompleted && !sent ? (
         <div className="act-reply">
           <label className="act-field">
             <span>To</span>
-            <input className="act-input" value={to} onChange={(e) => setTo(e.target.value)} placeholder="recipient@example.com" />
+            <input className="act-input" value={to} disabled={locked} onChange={(e) => setTo(e.target.value)} placeholder="recipient@example.com" />
           </label>
           <label className="act-field">
             <span>Cc</span>
-            <input className="act-input" value={cc} onChange={(e) => setCc(e.target.value)} placeholder="(optional)" />
+            <input className="act-input" value={cc} disabled={locked} onChange={(e) => setCc(e.target.value)} placeholder="(optional)" />
           </label>
-          <textarea aria-label="Reply body" className="act-textarea" rows={5} value={body} onChange={(e) => setBody(e.target.value)} />
+          <textarea aria-label="Reply body" className="act-textarea" rows={5} value={body} disabled={locked} onChange={(e) => setBody(e.target.value)} />
           <div className="act-refine">
             <Sparkles size={14} aria-hidden="true" />
             <input
               className="act-input"
+              disabled={locked}
               onChange={(e) => setRefineInput(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
@@ -252,7 +342,7 @@ export function ActionDetailPane({ item, busy, onUpdate, onRefine, onExecute, va
             />
             <button
               className="secondary-button compact-button"
-              disabled={refining || busy || !refineInput.trim()}
+              disabled={locked || !refineInput.trim()}
               onClick={() => void submitRefine()}
               type="button"
             >
@@ -269,9 +359,9 @@ export function ActionDetailPane({ item, busy, onUpdate, onRefine, onExecute, va
         </div>
       ) : null}
 
-      {isCompleted ? (
+      {isCompleted && !sent && item.completion_reason !== "sent" ? (
         <p className="act-detail-status">
-          {item.completion_reason === "sent" ? "Reply sent." : `Marked ${item.completion_reason ?? "done"}.`}
+          {item.completion_reason === "read" ? "Marked as read." : "Marked done."}
         </p>
       ) : null}
     </div>
@@ -280,27 +370,27 @@ export function ActionDetailPane({ item, busy, onUpdate, onRefine, onExecute, va
   const footer = (
     <footer className="act-detail-actions">
       {isCompleted ? (
-        <button className="secondary-button" disabled={busy} onClick={() => onUpdate({ status: "pending" })} type="button">
+        <button className="secondary-button" disabled={locked} onClick={() => onUpdate({ status: "pending" })} type="button">
           <RotateCcw size={15} aria-hidden="true" /> Reopen
         </button>
       ) : isReply ? (
         <>
-          <button className="primary-button" disabled={busy || sending} onClick={proceed} type="button">
-            <Send size={15} aria-hidden="true" /> {sending ? "Sending…" : sent ? "Sent ✓" : "Proceed (send)"}
+          <button className="primary-button" disabled={locked || unsure} onClick={triggerSend} type="button">
+            <Send size={15} aria-hidden="true" /> {inFlight ? "Sending…" : "Send reply"}
           </button>
           <button
             className="secondary-button"
-            disabled={busy}
+            disabled={locked}
             onClick={() => onUpdate({ status: "completed", completion_reason: "tackled" })}
             type="button"
           >
-            Mark tackled
+            Mark done
           </button>
         </>
       ) : isRead ? (
         <button
           className="primary-button"
-          disabled={busy}
+          disabled={locked}
           onClick={() => onUpdate({ status: "completed", completion_reason: "read" })}
           type="button"
         >
@@ -309,11 +399,11 @@ export function ActionDetailPane({ item, busy, onUpdate, onRefine, onExecute, va
       ) : (
         <button
           className="primary-button"
-          disabled={busy}
+          disabled={locked}
           onClick={() => onUpdate({ status: "completed", completion_reason: "tackled" })}
           type="button"
         >
-          <CornerUpLeft size={15} aria-hidden="true" /> Mark as tackled
+          <CornerUpLeft size={15} aria-hidden="true" /> Mark done
         </button>
       )}
     </footer>
@@ -324,7 +414,7 @@ export function ActionDetailPane({ item, busy, onUpdate, onRefine, onExecute, va
       <div className="gm-action-bar-label">
         <CornerUpLeft size={13} aria-hidden="true" /> Suggested action
       </div>
-      {sendNotice}
+      {barNotice}
       {body_content}
       {footer}
     </div>

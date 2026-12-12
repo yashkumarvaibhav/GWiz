@@ -2379,6 +2379,14 @@ export default function App() {
   const [gmailInsight, setGmailInsight] = useState<GmailInsight | null>(null);
   const [gmailInsightLoading, setGmailInsightLoading] = useState(false);
   const [threadActions, setThreadActions] = useState<ActionItem[]>([]);
+  const [chatActionThreadContext, setChatActionThreadContext] = useState<{
+    actionId: string;
+    threadId: string;
+    subject: string;
+    sender: string | null;
+    snippet: string | null;
+  } | null>(null);
+  const [pendingComposerFocus, setPendingComposerFocus] = useState(false);
   const actionRefreshSeqRef = useRef(0);
 
   const loadActions = async (refreshSeq?: number): Promise<boolean> => {
@@ -2414,6 +2422,7 @@ export default function App() {
     } catch (err) {
       if (refreshSeq === actionRefreshSeqRef.current) {
         console.error("Failed to refresh actions", err);
+        setActionScan((current) => ({ ...current, status: "error", last_error: null }));
       }
     } finally {
       if (refreshSeq === actionRefreshSeqRef.current) setActionsLoading(false);
@@ -2446,15 +2455,47 @@ export default function App() {
     }
   };
 
+  const applyFallbackExecStatus = (
+    items: ActionItem[],
+    actionId: string,
+    fallbackStatus: "failed" | "unknown" | null,
+    onlyIfIdle = true,
+  ): ActionItem[] =>
+    fallbackStatus
+      ? items.map((entry) =>
+          entry.id === actionId && (!onlyIfIdle || entry.exec_status === "idle")
+            ? { ...entry, exec_status: fallbackStatus }
+            : entry,
+        )
+      : items;
+
   const executeActionItem = async (actionId: string, draft: ActionDraft) => {
     setActionBusy(true);
+    let fallbackStatus: "failed" | "unknown" | null = null;
     try {
       await updateAction(actionId, { draft }); // persist the edited draft, then send it
-      await executeAction(actionId, `${actionId}-${Date.now()}`);
+      try {
+        await executeAction(actionId, `${actionId}-${Date.now()}`);
+      } catch (execErr) {
+        console.error("Failed to send reply", execErr);
+        fallbackStatus =
+          execErr instanceof RequestError && execErr.status >= 400 && execErr.status < 500
+            ? "failed"
+            : "unknown";
+      }
     } catch (err) {
-      console.error("Failed to send reply", err);
+      console.error("Failed to persist reply draft", err);
+      fallbackStatus = "failed";
     } finally {
-      await loadActions().catch((err) => console.error("Failed to reload actions", err));
+      try {
+        const res = await fetchActions();
+        setActionPending(applyFallbackExecStatus(res.pending, actionId, fallbackStatus));
+        setActionCompleted(res.completed);
+        setActionScan(res.scan);
+      } catch (err) {
+        console.error("Failed to reload actions", err);
+        setActionPending((current) => applyFallbackExecStatus(current, actionId, fallbackStatus, false));
+      }
       setActionBusy(false);
     }
   };
@@ -2557,13 +2598,30 @@ export default function App() {
 
   const barExecute = async (id: string, draft: ActionDraft) => {
     setActionBusy(true);
+    let fallbackStatus: "failed" | "unknown" | null = null;
     try {
       await updateAction(id, { draft });
-      await executeAction(id, `${id}-${Date.now()}`);
+      try {
+        await executeAction(id, `${id}-${Date.now()}`);
+      } catch (execErr) {
+        console.error("Failed to send reply", execErr);
+        fallbackStatus =
+          execErr instanceof RequestError && execErr.status >= 400 && execErr.status < 500
+            ? "failed"
+            : "unknown";
+      }
     } catch (err) {
-      console.error("Failed to send reply", err);
+      console.error("Failed to persist reply draft", err);
+      fallbackStatus = "failed";
     } finally {
-      await refreshThreadActions();
+      if (activeThread) {
+        try {
+          const items = await fetchThreadActions(activeThread.id);
+          setThreadActions(applyFallbackExecStatus(items, id, fallbackStatus));
+        } catch (err) {
+          console.error("Failed to refresh thread actions", err);
+        }
+      }
       await loadActions().catch((err) => console.error("Failed to reload actions", err));
       setActionBusy(false);
     }
@@ -2960,6 +3018,21 @@ export default function App() {
       setPendingSearchFocus(false);
     }
   }, [conversationsCollapsed, drawerOpen, pendingSearchFocus]);
+
+  // Focus the chat composer after switching from Actions via "Ask in chat".
+  useEffect(() => {
+    if (
+      pendingComposerFocus &&
+      sidebarMode === "chats" &&
+      (viewportTier !== "phone" || phoneTab === "chat") &&
+      !chatBootstrapping &&
+      activeSession &&
+      composerRef.current
+    ) {
+      composerRef.current.focus();
+      setPendingComposerFocus(false);
+    }
+  }, [pendingComposerFocus, sidebarMode, viewportTier, phoneTab, chatBootstrapping, activeSession]);
 
   // Auto-grow the composer textarea from a min height up to a capped max, then scroll.
   // Runs on every draft change so programmatic updates (voice, starter chips) resize too.
@@ -4054,6 +4127,7 @@ export default function App() {
   };
 
   const openSession = async (sessionId: string) => {
+    setChatActionThreadContext(null);
     setChatBootstrapping(true);
     try {
       const detail = await fetchSession(sessionId);
@@ -4111,7 +4185,14 @@ export default function App() {
     }
   };
 
-  const startNewSession = async () => {
+  const startNewSession = async (options?: { preserveActionContext?: boolean }) => {
+    if (!options?.preserveActionContext) {
+      setChatActionThreadContext(null);
+    }
+    setDraft("");
+    setUncertainResultChip(null);
+    setInlineTlxOffer(null);
+    setChatBusyNotice(null);
     setChatBootstrapping(true);
     try {
       const session = await createSession("New conversation");
@@ -4123,6 +4204,40 @@ export default function App() {
     } finally {
       setChatBootstrapping(false);
     }
+  };
+
+  const askInChatFromAction = async (item: ActionItem) => {
+    const contextSubject =
+      typeof item.context?.subject === "string" && item.context.subject.trim()
+        ? item.context.subject.trim()
+        : null;
+    const draftSubject = item.draft?.subject?.replace(/^re:\s*/i, "").trim() || null;
+    const subject = contextSubject ?? draftSubject ?? item.title;
+    const sender =
+      typeof item.context?.sender === "string" && item.context.sender.trim()
+        ? item.context.sender.trim()
+        : null;
+    const snippet =
+      typeof item.context?.snippet === "string" && item.context.snippet.trim()
+        ? item.context.snippet.trim()
+        : null;
+    const threadId = item.thread_id || item.source_key;
+
+    setDismissedContextKey(null);
+    setChatActionThreadContext({
+      actionId: item.id,
+      threadId,
+      subject,
+      sender,
+      snippet,
+    });
+    setSidebarMode("chats");
+    setTabletSheetOpen(false);
+    if (viewportTier === "phone") {
+      setPhoneTab("chat");
+    }
+    setPendingComposerFocus(true);
+    await startNewSession({ preserveActionContext: true });
   };
 
   const showThreadDetail = (detail: GmailThreadDetail) => {
@@ -5069,6 +5184,7 @@ export default function App() {
   };
 
   const toggleThreadSelection = (threadId: string) => {
+    setChatActionThreadContext(null);
     setSelectedMessageId(null);
     setSelectedThreadIds((currentIds) =>
       currentIds.includes(threadId) ? currentIds.filter((id) => id !== threadId) : [...currentIds, threadId],
@@ -5076,6 +5192,7 @@ export default function App() {
   };
 
   const selectMessageForChat = (messageId: string) => {
+    setChatActionThreadContext(null);
     setSelectedThreadIds([]);
     setSelectedMessageId((currentMessageId) => (currentMessageId === messageId ? null : messageId));
   };
@@ -5089,6 +5206,16 @@ export default function App() {
   };
 
   const rawContextChip: ChatContextChipInfo | null = (() => {
+    if (chatActionThreadContext) {
+      return {
+        key: `action:${chatActionThreadContext.actionId}:${chatActionThreadContext.threadId}`,
+        service: "gmail",
+        label: chatActionThreadContext.subject,
+        dismissLabel: "Dismiss Gmail context",
+        clearKind: "dismiss",
+      };
+    }
+
     const readPanelTitle = (item: GenericPanelRow | null | undefined, fallback: string) => {
       if (!item) return fallback;
       const candidate = item.title ?? item.name ?? item.subject;
@@ -5230,12 +5357,29 @@ export default function App() {
   const handleDismissContext = () => {
     if (contextChip) {
       setDismissedContextKey(contextChip.key);
+      if (contextChip.key.startsWith("action:")) {
+        setChatActionThreadContext(null);
+      }
     }
   };
 
   const buildBaseViewContext = (): ViewContext | null => {
     if (rawContextChip && dismissedContextKey === rawContextChip.key) {
       return null;
+    }
+    if (chatActionThreadContext) {
+      return {
+        active_service: "gmail",
+        selection: [
+          {
+            kind: "gmail.thread",
+            id: chatActionThreadContext.threadId,
+            subject: chatActionThreadContext.subject,
+            ...(chatActionThreadContext.sender ? { sender: chatActionThreadContext.sender } : {}),
+            ...(chatActionThreadContext.snippet ? { snippet: chatActionThreadContext.snippet } : {}),
+          },
+        ],
+      };
     }
     // Classroom's native shell: the open course is the selection, and the
     // already-fetched detail doubles as a panel snapshot for B4 grounding.
@@ -6229,6 +6373,7 @@ export default function App() {
     const effectiveMode = isPhone
       ? (phoneTab === "actions" ? "actions" : "chats")
       : sidebarMode;
+    const isPhoneActionDetail = isPhone && effectiveMode === "actions" && Boolean(activeActionId && activeAction);
     const hasMessages = Boolean(activeSession && activeSession.messages.length > 0);
     const workspaceVisible = isPhone
       ? phoneTab === "workspace"
@@ -6721,7 +6866,7 @@ export default function App() {
           ) : null}
         </div>
 
-        {isPhone ? (
+        {isPhone && !isPhoneActionDetail ? (
           <PhoneTopBar
             actionRefreshing={actionsLoading || actionScan.status === "running"}
             activeActionTitle={activeActionId && activeAction ? activeAction.title : null}
@@ -6799,6 +6944,7 @@ export default function App() {
                   key={activeAction.id}
                   item={activeAction}
                   busy={actionBusy}
+                  onBack={() => setActiveActionId(null)}
                   onUpdate={(payload) => {
                     if (activeActionId) void patchAction(activeActionId, payload);
                   }}
@@ -6827,6 +6973,7 @@ export default function App() {
                       key={activeAction?.id ?? "none"}
                       item={activeAction}
                       busy={actionBusy}
+                      onAskInChat={activeAction ? () => void askInChatFromAction(activeAction) : undefined}
                       onUpdate={(payload) => {
                         if (activeActionId) void patchAction(activeActionId, payload);
                       }}
@@ -10303,7 +10450,7 @@ export default function App() {
           </section>
         </div>
 
-        {isPhone ? (
+        {isPhone && !isPhoneActionDetail ? (
           <PhoneTabBar
             actionPendingCount={actionPending.length}
             onSelectTab={handlePhoneTab}

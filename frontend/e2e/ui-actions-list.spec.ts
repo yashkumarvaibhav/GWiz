@@ -151,7 +151,8 @@ for (const theme of ["dark", "light"]) {
     const notice = page.getByRole("alert").filter({ hasText: "Couldn't send your reply." });
     await expect(notice).toBeInViewport({ ratio: 1 });
     await expect(page.locator("body")).not.toContainText(rawSendError);
-    await expect(page.getByRole("button", { name: "Proceed (send)" })).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Send reply" })).toBeEnabled();
+    await expect(notice.getByRole("button", { name: "Try again" })).toBeEnabled();
     await page.mouse.move(0, 0);
     await page.evaluate(() => document.fonts.ready);
     await page.screenshot({ path: info.outputPath(`actions-send-error-${info.project.name}-${theme}.png`) });
@@ -183,7 +184,7 @@ test("sorts each view independently and opens pending, recent and older actions"
 
   async function select(title: string) {
     await list.getByText(title, { exact: true }).click();
-    await expect(page.getByRole("heading", { name: title, level: 3, exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: title, level: 2, exact: true })).toBeVisible();
     if (isMobile) await page.getByRole("button", { name: "Back to actions" }).click();
   }
   await select(longTitle);

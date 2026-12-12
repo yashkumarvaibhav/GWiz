@@ -6,10 +6,16 @@ import type { ActionItem, ActionKind, ActionScanStatus } from "../../types";
 import "./ActionsListPane.css";
 
 type ActionSortMode = "urgency" | "newest" | "oldest" | "kind";
-const URGENCY_RANK: Record<string, number> = { high: 0, normal: 1, low: 2 };
+const URGENCY_RANK: Record<string, number> = { urgent: 0, high: 0, normal: 1, low: 2 };
+const urgencyOf = (item: ActionItem): "high" | "normal" | "low" => {
+  if (item.kind === "bulk_digest") return "low";
+  if (item.urgency === "urgent" || item.urgency === "high") return "high";
+  if (item.urgency === "low") return "low";
+  return "normal";
+};
 const tsOf = (i: ActionItem): number => {
   if (i.status === "completed") return Date.parse(i.completed_at ?? i.updated_at) || 0;
-  return Number(i.source_last_ts || 0);
+  return Number(i.source_last_ts) || Date.parse(i.source_last_ts ?? "") || 0;
 };
 
 function sortItems(items: ActionItem[], mode: ActionSortMode): ActionItem[] {
@@ -20,7 +26,7 @@ function sortItems(items: ActionItem[], mode: ActionSortMode): ActionItem[] {
   else
     arr.sort(
       (a, b) =>
-        (URGENCY_RANK[a.urgency ?? "normal"] ?? 1) - (URGENCY_RANK[b.urgency ?? "normal"] ?? 1) ||
+        (URGENCY_RANK[urgencyOf(a)] ?? 1) - (URGENCY_RANK[urgencyOf(b)] ?? 1) ||
         tsOf(b) - tsOf(a),
     );
   return arr;
@@ -138,7 +144,7 @@ export function ActionsListPane({
             Loading actions…
             {!items.length && [1, 2, 3].map((index) => <span key={index} aria-hidden="true" />)}
           </div>
-        ) : scan.status === "error" ? (
+        ) : !done && scan.status === "error" ? (
           <div role="alert" className="actions-error">
             <CircleAlert size={18} strokeWidth={1.8} aria-hidden="true" />
             <div>
@@ -191,8 +197,9 @@ function ActionRow({ item, active, onSelect, now }: RowProps) {
   const done = item.status === "completed";
   const sender = item.context?.sender;
   const name = typeof sender === "string" ? sender.split("<")[0].trim().replace(/^"|"$/g, "") || sender : null;
-  const meta = [KIND_LABEL[item.kind], name, age(Number(item.source_last_ts), now)].filter(Boolean);
-  const urgency = item.urgency ?? "normal";
+  const metaTs = Number(item.source_last_ts) || Date.parse(item.source_last_ts ?? "");
+  const meta = [KIND_LABEL[item.kind], name, age(metaTs, now)].filter(Boolean);
+  const urgency = urgencyOf(item);
 
   return (
     <button

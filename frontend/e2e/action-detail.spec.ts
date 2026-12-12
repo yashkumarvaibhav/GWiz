@@ -132,7 +132,11 @@ for (const theme of ["dark", "light"]) {
     } finally {
       finishSend();
     }
-    await expect(pane.getByRole("status")).toHaveText("Reply sent.");
+    const status = pane.getByRole("status");
+    await expect(status).toContainText("Sent to Priya");
+    await expect(status.getByRole("link", { name: "View in Gmail" })).toHaveAttribute(
+      "href", "https://mail.google.com/mail/#all/test-thread",
+    );
     await expect(send).toHaveCount(0);
     await expect(pane.getByRole("button", { name: "Reopen" })).toBeEnabled();
   });
@@ -154,7 +158,7 @@ for (const kind of ["reply_needed", "announcement", "action_needed", "bulk_diges
 
 test("unconfirmed delivery warns before another send", async ({ page }) => {
   const { pane, writes } = await openDetail(page, { ...reply, exec_status: "unknown" });
-  await expect(pane.getByRole("status")).toContainText("Check your Sent folder");
+  await expect(pane.getByRole("status")).toContainText("Not sure it was sent. Check Sent before retrying.");
   await expect(pane.getByRole("button", { name: "Send reply" })).toBeDisabled();
   expect(writes).toEqual([]);
 });

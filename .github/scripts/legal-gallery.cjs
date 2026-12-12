@@ -4,7 +4,7 @@ const { chromium } = require("playwright");
 async function capture(browser, path, width, theme) {
   const page = await browser.newPage({ viewport: { width, height: 820 }, colorScheme: "light" });
   await page.addInitScript(value => {
-    if (value) localStorage.setItem("gwiz.theme", value);
+    if (value && !localStorage.getItem("gwiz.theme")) localStorage.setItem("gwiz.theme", value);
   }, theme === "light" ? theme : null);
   await page.goto("http://127.0.0.1:8765/" + path);
   const fonts = await page.evaluate(async () => {

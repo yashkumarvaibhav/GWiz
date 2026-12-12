@@ -33,7 +33,6 @@ async function installFakeGoogleOAuth(page: Page, fakeCode: string): Promise<voi
 }
 
 test.describe("invite-only UI and flows", () => {
-  test.describe.configure({ mode: "serial" });
 
   test("INVITE_ONLY off preserves original Google sign-in landing flow", async ({ page, request }) => {
     const configRes = await request.get("/auth/config");
@@ -144,7 +143,7 @@ test.describe("invite-only UI and flows", () => {
     await expect(page.getByText("Actions checks your 10 newest emails per refresh.")).toBeVisible();
 
     // Switching to Actions shows limit state (reading /auth/usage), never generic scan error.
-    await page.getByRole("button", { name: "Actions" }).click();
+    await page.getByRole("button", { name: "Actions", exact: true }).click();
     await expect(page.getByText("Checks your 10 newest emails per refresh.")).toBeVisible();
     await expect(page.getByText("You’ve used today’s 6 AI requests")).toBeVisible();
     await expect(page.getByText("Couldn't check your mail just now.")).toHaveCount(0);

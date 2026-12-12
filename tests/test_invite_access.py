@@ -57,10 +57,14 @@ def owner(monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["setup", s.operator_emails])
     setup_account.main()
     token = capsys.readouterr().out.strip().split("#reset=")[1]
+    assert client.post("/auth/reset/check", json={"token": token}).json() == {"needs_user_id": True}
     payload = dict(credentials("owner"), token=token)
     assert client.post("/auth/reset", json=payload).status_code == 200
+    assert client.post("/auth/reset/check", json={"token": token}).status_code == 400
     assert client.post("/auth/reset", json=payload).status_code == 400
     assert client.post("/auth/signin", json=credentials("owner")).status_code == 200
+    assert client.get("/auth/me").json()["is_operator"] is True
+    assert client.get("/auth/me").json()["invite_only"] is True
     assert client.get("/operator/stats").json()["google_accounts"] == 1
     return client
 
@@ -92,8 +96,10 @@ def member(owner):
 
 def test_off():
     assert not get_settings().invite_only
+    assert browser().get("/auth/config").json() == {"invite_only": False}
     assert browser().get("/auth/invite").status_code == 404
     assert browser().post("/auth/signup", json=credentials()).status_code == 404
+    assert browser().post("/auth/reset/check", json={"token": "x"}).status_code == 404
     assert browser().post("/auth/logout", headers={"origin": "null"}).status_code == 204
 
 
@@ -211,7 +217,10 @@ def test_rehash_rotation_reset_and_disable(member, owner):
         assert member.request(method, url, json={}).status_code == 403
     second = browser()
     second.post("/auth/signin", json=credentials())
+    assert second.get("/auth/config").json() == {"invite_only": True}
+    assert second.get("/auth/me").json()["is_operator"] is False
     token = owner.post(path + "/reset").json()["link"].split("#reset=")[1]
+    assert second.post("/auth/reset/check", json={"token": token}).json() == {"needs_user_id": False}
     with connect() as db:
         row = db.execute("SELECT * FROM password_resets").fetchone()
         assert row["token_hash"] == access.digest(token) and 86390 < row["expires_at"] - time.time() <= 86400

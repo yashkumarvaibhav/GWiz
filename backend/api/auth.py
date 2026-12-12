@@ -134,6 +134,12 @@ def _state(user: CurrentUser | None, uri: str):
     return nonce
 
 
+@public_router.get("/config")
+def auth_config() -> dict[str, bool]:
+    """Expose non-sensitive auth mode flags needed before sign-in."""
+    return {"invite_only": get_settings().invite_only}
+
+
 @public_router.head("/google/login", include_in_schema=False)
 def google_login_available() -> Response:
     """Check readiness without starting an OAuth flow or setting state cookies."""
@@ -260,6 +266,8 @@ def auth_me(current_user: CurrentUser = Depends(get_current_user)) -> AuthMeResp
         ),
         scopes=current_user.scopes,
         recommended_scopes=settings.base_scopes,
+        invite_only=settings.invite_only,
+        is_operator=bool(current_user.email and current_user.email.casefold() in settings.operator_email_set),
     )
 
 

@@ -16,6 +16,8 @@ class AuthMeResponse(BaseModel):
     user: UserProfile
     scopes: list[str]
     recommended_scopes: list[str]
+    invite_only: bool = False
+    is_operator: bool = False
 
 
 class ScopeUpgradeRequest(BaseModel):

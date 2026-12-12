@@ -52,6 +52,10 @@ class Credentials(Identity):
     password: SecretStr = Field(max_length=128)
 
 
+class ResetCheck(BaseModel):
+    token: SecretStr = Field(max_length=128)
+
+
 class Reset(BaseModel):
     token: SecretStr = Field(max_length=128)
     password: SecretStr = Field(max_length=128)
@@ -225,6 +229,21 @@ def issue_reset(db, account):
         "INSERT OR REPLACE INTO password_resets VALUES(?,?,?)", (digest(token), account, int(time.time()) + 86400)
     )
     return get_settings().frontend_base_url.rstrip("/") + "/#reset=" + token
+
+
+@router.post("/auth/reset/check")
+def reset_check(payload: ResetCheck, request: Request):
+    throttle(request, "reset_check", 30)
+    key = digest(payload.token.get_secret_value())
+    with connect() as db:
+        row = db.execute(
+            """SELECT u.user_id FROM users u JOIN password_resets r ON r.account_id=u.id
+            WHERE r.token_hash=? AND r.expires_at>?""",
+            (key, time.time()),
+        ).fetchone()
+        if not row:
+            raise HTTPException(400, "Invalid or expired link")
+        return {"needs_user_id": row["user_id"] is None}
 
 
 @router.post("/auth/reset")

@@ -124,7 +124,6 @@ function TasksNewListForm({
   );
 }
 
-
 export function TasksPanel({ model: m }: { model: PanelModel }) {
   const [search, setSearch] = useState(false);
   const column = m.tasksBoard.find((c) => c.id === m.taskListId) ?? m.tasksBoard[0];
@@ -144,7 +143,7 @@ export function TasksPanel({ model: m }: { model: PanelModel }) {
           <small>{field(item, "notes")}</small>
           {date && (
             <span
-              className={"pb-chip " + (date < new Date(new Date().setHours(0, 0, 0, 0)) && !done ? "due" : "")}
+              className={"pb-chip " + (date < new Date(new Date().setHours(72, 0, 0, 0)) && !done ? "due" : "")}
             >
               <CalendarDays size={13} />
               {date.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}

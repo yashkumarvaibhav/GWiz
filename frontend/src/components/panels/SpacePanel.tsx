@@ -70,7 +70,7 @@ function renderTextWithLinks(text: string): ReactNode {
 }
 
 export function SpacePanel({ model: m }: { model: PanelModel }) {
-  const { genericPanel: p, chatActiveSpaceName: name, chatSpaceFeed: feed } = m;
+  const { genericPanel: p, chatActiveSpaceName, chatSpaceFeed: feed } = m;
   if (!p.activeItem)
     return (
       <div className="pb-scroll">
@@ -112,9 +112,9 @@ export function SpacePanel({ model: m }: { model: PanelModel }) {
         <button aria-label="Back to spaces" onClick={m.closeItem}>
           <ArrowLeft size={18} />
         </button>
-        <Avatar name={name} />
+        <Avatar name={chatActiveSpaceName} />
         <div className="pb-grow">
-          <strong>{name}</strong>
+          <strong>{chatActiveSpaceName}</strong>
           <small>
             {feed && feed.members.length + " members"}
             {p.activeItem.history_state === "HISTORY_ON" && " · History is on"}
@@ -178,8 +178,8 @@ export function SpacePanel({ model: m }: { model: PanelModel }) {
       >
         <input
           className="pb-grow"
-          aria-label={"Message " + name}
-          placeholder={"Message " + name}
+          aria-label={`Message ${chatActiveSpaceName}`}
+          placeholder={`Message ${chatActiveSpaceName}`}
           value={m.chatComposerDraft}
           onChange={(e) => m.setChatComposerDraft(e.target.value)}
           disabled={m.chatSendBusy}

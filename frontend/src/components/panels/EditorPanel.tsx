@@ -31,7 +31,8 @@ function byline(item: GenericPanelRow) {
 }
 
 export function EditorPanel({ model: m, onAsk }: { model: PanelModel; onAsk: (prompt: string) => void }) {
-  const { activeEditorService: service, genericPanel: panel, editorsPreview: selected } = m;
+  const { activeEditorService, genericPanel: panel, editorsPreview: selected } = m;
+  const service = activeEditorService;
   const previewRef = useRef<HTMLElement>(null);
   useEffect(() => {
     if (!selected) return;
@@ -91,7 +92,7 @@ export function EditorPanel({ model: m, onAsk }: { model: PanelModel; onAsk: (pr
           m.setEditorsPreview(null);
           m.refreshGenericPanel();
         }}
-        label={"Search " + plural}
+        label={`Search ${EDITOR_SERVICE_META[activeEditorService].plural}`}
         value={m.editorsSearchDraft}
         change={m.setEditorsSearchDraft}
         submit={(q) => {

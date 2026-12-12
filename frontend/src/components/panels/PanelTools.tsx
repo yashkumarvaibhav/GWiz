@@ -1,3 +1,4 @@
+import { useViewportTier } from "../shell/useViewportTier";
 import { Search, X, RotateCw, ExternalLink } from "lucide-react";
 import type { ReactNode } from "react";
 export function SearchBar({
@@ -15,6 +16,7 @@ export function SearchBar({
   submit: (value: string) => void;
   children?: ReactNode;
 }) {
+  const phone = useViewportTier() === "phone";
   return (
     <div className="pb-tools">
       <form
@@ -27,7 +29,7 @@ export function SearchBar({
         <Search size={16} />
         <input
           aria-label={label}
-          placeholder={label}
+          placeholder={phone && label.length > 15 ? "Search" : label}
           value={value}
           onChange={(e) => {
             change(e.target.value);

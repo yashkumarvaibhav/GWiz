@@ -3287,14 +3287,12 @@ export default function App() {
         maxServiceCap,
         Math.max(minServiceWidth, container.clientWidth - conversationWidth - minChatWidth),
       );
-      if (servicePaneWidth > maxServiceWidth) {
-        setServicePaneWidth(maxServiceWidth);
-      }
+      setServicePaneWidth((prev) => (prev > maxServiceWidth ? maxServiceWidth : prev));
     };
     clampWidth();
     window.addEventListener("resize", clampWidth);
     return () => window.removeEventListener("resize", clampWidth);
-  }, [conversationsCollapsed, servicePaneCollapsed, servicePaneWidth, viewportTier]);
+  }, [conversationsCollapsed, servicePaneCollapsed, viewportTier]);
 
   useEffect(() => {
     let isDisposed = false;
@@ -6378,10 +6376,10 @@ export default function App() {
       const startX = event.clientX;
       const startWidth = servicePaneWidth;
 
-      const handleMouseMove = (moveEvent: MouseEvent) => {
+      const computeNextWidth = (clientX: number) => {
         const container = workspaceColumnsRef.current;
         if (!container) {
-          return;
+          return startWidth;
         }
         const conversationWidth = isDesktop && !conversationsCollapsed ? 264 : 72;
         const minServiceWidth = 400;
@@ -6391,20 +6389,36 @@ export default function App() {
           maxServiceCap,
           Math.max(minServiceWidth, container.clientWidth - conversationWidth - minChatWidth),
         );
-        const nextWidth = Math.min(
+        return Math.min(
           maxServiceWidth,
-          Math.max(minServiceWidth, startWidth + (startX - moveEvent.clientX)),
+          Math.max(minServiceWidth, startWidth + (startX - clientX)),
         );
+      };
+
+      const applyWidth = (nextWidth: number) => {
+        // Apply DOM width synchronously during pointer drag so layout reflects every move frame.
+        if (workspacePanelRef.current) {
+          workspacePanelRef.current.style.width = `${nextWidth}px`;
+        }
         setServicePaneWidth(nextWidth);
       };
 
-      const handleMouseUp = () => {
+      const handleMouseMove = (moveEvent: MouseEvent) => {
+        applyWidth(computeNextWidth(moveEvent.clientX));
+      };
+
+      const detachListeners = () => {
         window.removeEventListener("mousemove", handleMouseMove);
         window.removeEventListener("mouseup", handleMouseUp);
         resizeCleanupRef.current = null;
       };
 
-      resizeCleanupRef.current = handleMouseUp;
+      const handleMouseUp = (upEvent: MouseEvent) => {
+        applyWidth(computeNextWidth(upEvent.clientX));
+        detachListeners();
+      };
+
+      resizeCleanupRef.current = detachListeners;
       window.addEventListener("mousemove", handleMouseMove);
       window.addEventListener("mouseup", handleMouseUp);
     };

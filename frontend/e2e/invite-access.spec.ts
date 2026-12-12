@@ -246,7 +246,7 @@ test.describe("invite-only UI and flows", () => {
       await opPage.getByLabel("Who is it for?", { exact: true }).fill("Maya — Invited");
       await opPage.getByRole("button", { name: "Create invite" }).click();
       await expect(opPage.getByRole("heading", { name: "Invite ready for Maya" })).toBeVisible();
-      const mayaInviteLink = await opPage.getByLabel("Invite link").inputValue();
+      const mayaInviteLink = await opPage.getByRole("textbox", { name: "Invite link", exact: true }).inputValue();
       await opPage.getByRole("button", { name: "Done" }).click();
 
       const mayaPage = await mayaCtx.newPage();
@@ -269,11 +269,12 @@ test.describe("invite-only UI and flows", () => {
       await expect(mayaRow).toBeVisible();
       await mayaRow.getByRole("button", { name: "Reset password" }).click();
       await expect(opPage.getByRole("heading", { name: "Reset link for maya.u" })).toBeVisible();
-      const resetLink = await opPage.getByLabel("Reset link").inputValue();
+      const resetLink = await opPage.getByRole("textbox", { name: "Reset link", exact: true }).inputValue();
       expect(resetLink).toContain("#reset=");
       await opPage.getByRole("button", { name: "Done" }).click();
 
       // Maya follows #reset link -> Set a new password (NO User ID field).
+      await mayaPage.goto("about:blank");
       await mayaPage.goto(resetLink);
       await expect(mayaPage.getByRole("heading", { name: "Set a new password" })).toBeVisible();
       await expect(mayaPage.getByLabel("User ID", { exact: true })).toHaveCount(0);
@@ -302,6 +303,7 @@ test.describe("invite-only UI and flows", () => {
         .click();
 
       await mayaPage.getByLabel("User ID", { exact: true }).fill("maya.u");
+      await expect(mayaRow).toContainText("Disabled");
       await mayaPage.getByLabel("Password").fill("Maya-New-Pass22!");
       await mayaPage.getByRole("button", { name: "Sign in" }).click();
 

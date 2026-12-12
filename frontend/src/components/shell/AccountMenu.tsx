@@ -1,10 +1,16 @@
-import { type RefObject, useEffect, useRef } from "react";
-import { Gauge, LogOut, Moon, Shield, SlidersHorizontal, Sun } from "lucide-react";
+import { type RefObject, useEffect, useRef, useState } from "react";
+import { Check, ChevronDown, ChevronRight, Gauge, LogOut, Moon, Shield, SlidersHorizontal, Sun } from "lucide-react";
 
 import type { ResolvedTheme, ThemePreference } from "../../theme/theme";
 import type { UserProfile } from "../../types";
 
 export type AccountMenuAnchor = "sidebar" | "rail" | "phone-top" | "drawer";
+
+const THEME_OPTIONS: Array<{ id: ThemePreference; label: string }> = [
+  { id: "dark", label: "Dark" },
+  { id: "light", label: "Light" },
+  { id: "system", label: "Match system" },
+];
 
 type AccountMenuProps = {
   open: boolean;
@@ -12,7 +18,7 @@ type AccountMenuProps = {
   user: UserProfile;
   themePreference: ThemePreference;
   resolvedTheme: ResolvedTheme;
-  triggerRef: RefObject<HTMLElement | null>;
+  triggerRef: RefObject<HTMLElement>;
   onClose: () => void;
   onSelectTheme: (theme: ThemePreference) => void;
   onOpenSettings: () => void;
@@ -20,7 +26,7 @@ type AccountMenuProps = {
   onSignOut: () => void;
 };
 
-/** Popover menu anchored to the account row or avatar. */
+/** Popover menu anchored to the account row or avatar, with full keyboard navigation. */
 export function AccountMenu({
   open,
   anchor,
@@ -35,11 +41,48 @@ export function AccountMenu({
   onSignOut,
 }: AccountMenuProps) {
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const wasOpenRef = useRef(false);
+  const focusSubmenuOnOpenRef = useRef(false);
+  const [themeChoicesOpen, setThemeChoicesOpen] = useState(false);
+
+  useEffect(() => {
+    if (open && !wasOpenRef.current) {
+      setThemeChoicesOpen(false);
+      focusSubmenuOnOpenRef.current = false;
+      const firstItem = menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]');
+      firstItem?.focus();
+    } else if (!open && wasOpenRef.current) {
+      setThemeChoicesOpen(false);
+      focusSubmenuOnOpenRef.current = false;
+    }
+    wasOpenRef.current = open;
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || !themeChoicesOpen || !focusSubmenuOnOpenRef.current) {
+      return;
+    }
+    focusSubmenuOnOpenRef.current = false;
+    const checked =
+      menuRef.current?.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]') ??
+      menuRef.current?.querySelector<HTMLElement>('[role="menuitemradio"]');
+    checked?.focus();
+  }, [open, themeChoicesOpen]);
 
   useEffect(() => {
     if (!open) {
       return undefined;
     }
+
+    const getMenuItems = (): HTMLElement[] => {
+      if (!menuRef.current) {
+        return [];
+      }
+      return Array.from(
+        menuRef.current.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemradio"]'),
+      );
+    };
+
     const handlePointerDown = (event: MouseEvent) => {
       const target = event.target as Node | null;
       if (
@@ -47,32 +90,82 @@ export function AccountMenu({
         !menuRef.current.contains(target) &&
         !(triggerRef.current && triggerRef.current.contains(target))
       ) {
+        // Leave focus untouched so clicking an outside control keeps its own focus.
         onClose();
       }
     };
+
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        event.preventDefault();
         event.stopImmediatePropagation();
         onClose();
         triggerRef.current?.focus();
+        return;
+      }
+
+      const items = getMenuItems();
+      if (items.length === 0) {
+        return;
+      }
+
+      const active = document.activeElement as HTMLElement | null;
+      const currentIndex = active ? items.indexOf(active) : -1;
+
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        const nextIndex = currentIndex >= 0 ? (currentIndex + 1) % items.length : 0;
+        items[nextIndex]?.focus();
+      } else if (event.key === "ArrowUp") {
+        event.preventDefault();
+        const prevIndex = currentIndex >= 0 ? (currentIndex - 1 + items.length) % items.length : items.length - 1;
+        items[prevIndex]?.focus();
+      } else if (event.key === "Home") {
+        event.preventDefault();
+        items[0]?.focus();
+      } else if (event.key === "End") {
+        event.preventDefault();
+        items[items.length - 1]?.focus();
+      } else if (event.key === "ArrowRight" && active?.dataset.themeTrigger === "true") {
+        event.preventDefault();
+        focusSubmenuOnOpenRef.current = true;
+        setThemeChoicesOpen(true);
+      } else if (
+        event.key === "ArrowLeft" &&
+        themeChoicesOpen &&
+        (active?.getAttribute("role") === "menuitemradio" || active?.dataset.themeTrigger === "true")
+      ) {
+        event.preventDefault();
+        setThemeChoicesOpen(false);
+        menuRef.current?.querySelector<HTMLElement>('[data-theme-trigger="true"]')?.focus();
       }
     };
+
     document.addEventListener("mousedown", handlePointerDown);
     document.addEventListener("keydown", handleKeyDown);
     return () => {
       document.removeEventListener("mousedown", handlePointerDown);
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [open, onClose, triggerRef]);
+  }, [open, themeChoicesOpen, onClose, triggerRef]);
 
   if (!open) {
     return null;
   }
 
   const displayName = user.name?.trim() || user.email;
-  const nextExplicitTheme: ThemePreference = resolvedTheme === "dark" ? "light" : "dark";
-  const themeToggleLabel = resolvedTheme === "dark" ? "Light theme" : "Dark theme";
-  const isSystemTheme = themePreference === "system";
+  const themeStateLabel =
+    themePreference === "system"
+      ? "System"
+      : themePreference === "light"
+        ? "Light"
+        : "Dark";
+
+  const chooseTheme = (preference: ThemePreference) => {
+    onSelectTheme(preference);
+    onClose();
+    triggerRef.current?.focus();
+  };
 
   return (
     <div
@@ -112,38 +205,51 @@ export function AccountMenu({
         <span>Rate my last task</span>
       </button>
 
-      <div className="gw-account-menu-theme-row">
-        <button
-          className="gw-account-menu-item gw-account-menu-theme-btn gw-btn-ghost sq"
-          onClick={() => {
-            onSelectTheme(nextExplicitTheme);
-            onClose();
-          }}
-          role="menuitem"
-          type="button"
-        >
-          {resolvedTheme === "dark" ? (
-            <Sun aria-hidden="true" size={17} strokeWidth={1.8} />
-          ) : (
-            <Moon aria-hidden="true" size={17} strokeWidth={1.8} />
-          )}
-          <span>{themeToggleLabel}</span>
-        </button>
-        <button
-          aria-checked={isSystemTheme}
-          aria-label="Match system"
-          className={`gw-account-menu-system sq ${isSystemTheme ? "active" : ""}`}
-          onClick={() => {
-            onSelectTheme("system");
-            onClose();
-          }}
-          role="menuitemcheckbox"
-          title="Match system appearance"
-          type="button"
-        >
-          System
-        </button>
-      </div>
+      <button
+        aria-expanded={themeChoicesOpen}
+        aria-haspopup="menu"
+        className="gw-account-menu-item gw-account-menu-theme-trigger gw-btn-ghost sq"
+        data-theme-trigger="true"
+        onClick={() => setThemeChoicesOpen((expanded) => !expanded)}
+        role="menuitem"
+        type="button"
+      >
+        {resolvedTheme === "dark" ? (
+          <Sun aria-hidden="true" size={17} strokeWidth={1.8} />
+        ) : (
+          <Moon aria-hidden="true" size={17} strokeWidth={1.8} />
+        )}
+        <span>Theme</span>
+        <span className="gw-account-menu-value">{themeStateLabel}</span>
+        {themeChoicesOpen ? (
+          <ChevronDown aria-hidden="true" className="gw-account-menu-chevron" size={15} strokeWidth={2} />
+        ) : (
+          <ChevronRight aria-hidden="true" className="gw-account-menu-chevron" size={15} strokeWidth={2} />
+        )}
+      </button>
+
+      {themeChoicesOpen ? (
+        <div aria-label="Theme options" className="gw-account-theme-submenu sq" role="group">
+          {THEME_OPTIONS.map((option) => {
+            const isSelected = themePreference === option.id;
+            return (
+              <button
+                aria-checked={isSelected}
+                className={`gw-account-menu-subitem gw-btn-ghost sq ${isSelected ? "active" : ""}`}
+                key={option.id}
+                onClick={() => chooseTheme(option.id)}
+                role="menuitemradio"
+                type="button"
+              >
+                <span className="gw-account-menu-check" aria-hidden="true">
+                  {isSelected ? <Check size={14} strokeWidth={2.4} /> : null}
+                </span>
+                <span>{option.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
 
       <a
         className="gw-account-menu-item gw-btn-ghost sq"

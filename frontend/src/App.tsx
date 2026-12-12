@@ -2847,6 +2847,11 @@ export default function App() {
   const [composerAttachments, setComposerAttachments] = useState<StagedUpload[]>([]);
   const [composerUploadBusy, setComposerUploadBusy] = useState(false);
   const railSearchRef = useRef<HTMLInputElement | null>(null);
+  const gmailSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const workspacePanelRef = useRef<HTMLElement | null>(null);
+  const chatHeaderWorkspaceBtnRef = useRef<HTMLButtonElement | null>(null);
+  const prevTabletSheetOpenRef = useRef(false);
+  const sheetReturnFocusRef = useRef<HTMLElement | null>(null);
   const chatActionsMenuRef = useRef<HTMLDivElement | null>(null);
   const chatActionsTriggerRef = useRef<HTMLButtonElement | null>(null);
   const transcriptBottomAnchorRef = useRef<HTMLDivElement | null>(null);
@@ -2932,28 +2937,93 @@ export default function App() {
     }
   }, [viewportTier]);
 
-  // Close the tablet Workspace slide-over sheet on Escape.
+  // Manage tablet Workspace modal focus transfer, Tab containment, Escape dismissal, and trigger restoration.
+  const tabletSheetActive = viewportTier === "tablet" && sidebarMode === "chats" && tabletSheetOpen;
   useEffect(() => {
-    if (!tabletSheetOpen) {
+    const getSheetFocusables = (container: HTMLElement): HTMLElement[] =>
+      Array.from(
+        container.querySelectorAll<HTMLElement>(
+          'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter((node) => node.offsetParent !== null || node === document.activeElement);
+
+    if (tabletSheetActive && !prevTabletSheetOpenRef.current) {
+      sheetReturnFocusRef.current =
+        (document.activeElement as HTMLElement | null) ?? chatHeaderWorkspaceBtnRef.current;
+      const panel = workspacePanelRef.current;
+      if (panel) {
+        const focusables = getSheetFocusables(panel);
+        (focusables[0] ?? panel).focus();
+      }
+    } else if (!tabletSheetActive && prevTabletSheetOpenRef.current) {
+      const target =
+        (sheetReturnFocusRef.current?.isConnected ? sheetReturnFocusRef.current : null) ??
+        chatHeaderWorkspaceBtnRef.current;
+      sheetReturnFocusRef.current = null;
+      target?.focus();
+    }
+    prevTabletSheetOpenRef.current = tabletSheetActive;
+
+    if (!tabletSheetActive) {
       return undefined;
     }
+
     const handleKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key === "Escape") {
         setTabletSheetOpen(false);
+        return;
+      }
+      if (event.key !== "Tab") {
+        return;
+      }
+      const panel = workspacePanelRef.current;
+      if (!panel) {
+        return;
+      }
+      const focusables = getSheetFocusables(panel);
+      if (focusables.length === 0) {
+        event.preventDefault();
+        panel.focus();
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = document.activeElement as HTMLElement | null;
+      if (!active || !panel.contains(active) || active === panel) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
+      } else if (event.shiftKey && active === first) {
+        event.preventDefault();
+        last.focus();
       }
     };
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [tabletSheetOpen]);
 
-  // When the rail search icon expands the sidebar or opens the drawer, focus the search input.
+    const handleFocusIn = (event: FocusEvent) => {
+      const panel = workspacePanelRef.current;
+      if (!panel || !(event.target instanceof Node) || panel.contains(event.target)) {
+        return;
+      }
+      const focusables = getSheetFocusables(panel);
+      (focusables[0] ?? panel).focus();
+    };
+
+    document.addEventListener("keydown", handleKeyDown);
+    document.addEventListener("focusin", handleFocusIn);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      document.removeEventListener("focusin", handleFocusIn);
+    };
+  }, [tabletSheetActive]);
+
+  // When the rail search icon expands the sidebar or opens the drawer, focus the search input cleanly.
   useEffect(() => {
-    if (pendingSearchFocus && (!conversationsCollapsed || drawerOpen)) {
-      const frame = requestAnimationFrame(() => railSearchRef.current?.focus());
+    if (pendingSearchFocus && (!conversationsCollapsed || drawerOpen) && railSearchRef.current) {
+      railSearchRef.current.focus();
       setPendingSearchFocus(false);
-      return () => cancelAnimationFrame(frame);
     }
-    return undefined;
   }, [conversationsCollapsed, drawerOpen, pendingSearchFocus]);
 
   // Auto-grow the composer textarea from a min height up to a capped max, then scroll.
@@ -6279,6 +6349,9 @@ export default function App() {
 
     const handleSelectMode = (mode: "chats" | "actions") => {
       setSidebarMode(mode);
+      if (mode === "actions") {
+        setTabletSheetOpen(false);
+      }
       if (isPhone) {
         setPhoneTab(mode === "actions" ? "actions" : "chat");
       }
@@ -6506,10 +6579,18 @@ export default function App() {
           <PhoneTopBar
             actionRefreshing={actionsLoading || actionScan.status === "running"}
             activeActionTitle={activeActionId && activeAction ? activeAction.title : null}
+            activeService={activeService}
             activeServiceLabel={activeServiceLabel}
             chatTitle={activeSession?.session.title ?? "Conversation"}
             hasMessages={hasMessages}
             onBackFromAction={() => setActiveActionId(null)}
+            onFocusGmailSearch={() => {
+              const input = gmailSearchInputRef.current;
+              if (input) {
+                input.scrollIntoView({ block: "nearest" });
+                input.focus();
+              }
+            }}
             onNewChat={() => {
               setPhoneTab("chat");
               setSidebarMode("chats");
@@ -6647,6 +6728,7 @@ export default function App() {
                   sessionTitleDraft={sessionTitleDraft}
                   showWorkspaceButton={showChatHeaderWorkspaceBtn}
                   title={activeSession?.session.title ?? "Conversation"}
+                  workspaceTriggerRef={chatHeaderWorkspaceBtnRef}
                 />
               ) : null}
 
@@ -6913,8 +6995,10 @@ export default function App() {
             aria-modal={isTablet && tabletSheetOpen ? true : undefined}
             className={`gw-ws-panel ${isLaptop ? "gw-ws-panel--laptop" : ""} ${isTablet ? "gw-ws-panel--sheet sq" : ""}`}
             hidden={!workspaceVisible}
+            ref={workspacePanelRef}
             role={isTablet && tabletSheetOpen ? "dialog" : undefined}
             style={workspacePanelStyle}
+            tabIndex={isTablet && tabletSheetOpen ? -1 : undefined}
           >
             {!isPhone ? (
               <WorkspaceHeader
@@ -6948,6 +7032,7 @@ export default function App() {
                             className="gm-search-input"
                             onChange={(event) => setGmailSearchDraft(event.target.value)}
                             placeholder="Search mail"
+                            ref={gmailSearchInputRef}
                             type="text"
                             value={gmailSearchDraft}
                           />

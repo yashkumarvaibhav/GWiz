@@ -4,7 +4,6 @@ import hashlib
 import secrets
 import sqlite3
 import time
-from datetime import timezone, timedelta
 from threading import BoundedSemaphore
 
 from argon2 import PasswordHasher
@@ -20,7 +19,6 @@ from backend.persistence.db import connect, utc_now
 from backend.persistence.ids import new_ulid
 from backend.session import sign_session_id, unsign_session_id
 
-IST = timezone(timedelta(hours=5, minutes=30))
 COOKIE = "gwiz_invite"
 TTL = 1800
 HASHER = PasswordHasher(type=Type.ID, memory_cost=19456, time_cost=2, parallelism=1)

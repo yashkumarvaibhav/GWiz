@@ -16,6 +16,7 @@
 
     <h2>Google data we access</h2>
     <p>Google Sign-In provides your Google account ID, email address, name, and profile picture. The Workspace permissions you grant and the permissions on your Google account determine what GWiz can access.</p>
+    <p>In the invite-only preview, we store your GWiz user ID, a salted Argon2id password hash, your invite and its use, and the Google account you connect. We count AI requests per account to enforce daily limits that reset at midnight in India.</p>
     <ul>
       <li><strong>Gmail</strong> — messages, threads, attachments, drafts, and labels for reading, organizing, drafting, and sending mail. Removing mail uses Gmail Trash.</li>
       <li><strong>Calendar</strong> — your calendar list, event details, attendees, and free/busy availability for scheduling and managing events. GWiz can add a Google Meet link to a Calendar event and display Meet links found in Calendar and Chat.</li>
@@ -75,6 +76,7 @@
     <h2>Retention and deletion</h2>
     <p>GWiz keeps account records, chats, and other saved data while you use the account, until you remove them or delete the account. To delete your account, open <strong>Settings</strong>, choose <strong>Account</strong>, and select <strong>Delete my account and data</strong>. You can also request deletion by emailing <a href="mailto:support@trygwiz.live">support@trygwiz.live</a>.</p>
     <p>Account deletion removes your data from GWiz’s active database and staged file storage, ends your GWiz sessions, and attempts to revoke Google access. You can also remove GWiz access in your Google Account settings. Items you created or sent in Google Workspace remain there. Older backup copies expire on the 14-day schedule. Processing records already held by external services follow their retention policies.</p>
+    <p>After deletion in the invite-only preview, we keep a keyed hash of your Google account ID, the invite ID and the deletion date until the operator clears the block. This prevents repeat sign-ups while Google limits how many people can connect to the unverified app. A used invite stays counted without a link to your deleted GWiz account.</p>
 
     <h2>Security</h2>
     <p>We use HTTPS, encrypted OAuth token storage, and signed, HTTP-only session cookies. Access to your Google account is limited by the Google permissions you grant. You can withdraw those permissions in your Google Account settings.</p>

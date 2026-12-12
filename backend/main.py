@@ -13,6 +13,7 @@ from backend.config.config import DEFAULT_SESSION_SECRET, get_settings
 from backend.persistence.crypto import decode_token_key
 from backend.persistence.db import initialize_database
 from backend.agents.saver import setup_saver, teardown_saver
+from backend.api.invites import router as invite_router
 from backend.api.access import router as access_router
 from backend.api.auth import _configured_origins, public_router as public_auth_router, router as auth_router
 from backend.api.clarifications import router as clarifications_router
@@ -142,7 +143,7 @@ app.include_router(access_router)
 
 api_router = APIRouter(dependencies=[Depends(get_current_user)])
 for router in (
-    auth_router, confirmations_router, panels_router, memory_router, preferences_router,
+    invite_router, auth_router, confirmations_router, panels_router, memory_router, preferences_router,
     sessions_router, clarifications_router, system_router, telemetry_router, evaluation_router,
     inbox_router, uploads_router, actions_router,
 ):

@@ -91,6 +91,6 @@ test.describe("sign out", () => {
     await expect(page.getByText(E2E_USER.email)).toBeVisible();
     await page.getByRole("button", { name: "Account menu" }).click();
     await page.getByRole("menuitem", { name: "Sign out" }).click();
-    await expect(page.getByRole("button", { name: "Continue with Google" }).first()).toBeVisible();
+    await expect(page.getByRole("button", { name: "Sign in with Google" }).first()).toBeVisible();
   });
 });

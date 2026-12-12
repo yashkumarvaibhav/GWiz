@@ -4,7 +4,7 @@ test.describe("signed out", () => {
   test("landing page explains the product and offers Google sign-in", async ({ page }) => {
     await page.goto("/");
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Continue with Google" }).first()).toBeVisible();
+    await expect(page.getByRole("button", { name: "Sign in with Google" }).first()).toBeVisible();
   });
 
   test("sign-in starts the Google OAuth flow on the backend", async ({ page }) => {
@@ -18,7 +18,7 @@ test.describe("signed out", () => {
     const loginRequest = page.waitForRequest((request) =>
       request.method() === "GET" && new URL(request.url()).pathname === "/auth/google/login",
     );
-    await page.getByRole("button", { name: "Continue with Google" }).first().click();
+    await page.getByRole("button", { name: "Sign in with Google" }).first().click();
     await loginRequest;
   });
 

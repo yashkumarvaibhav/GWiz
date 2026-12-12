@@ -20,11 +20,13 @@ test.use({ reducedMotion: "reduce" });
 test("the landing footer links to the legal pages and support", async ({ page }, testInfo) => {
   await page.goto("/");
   const footer = page.getByRole("contentinfo");
-  for (const { path, title } of legalPages) {
-    await expect(footer.getByRole("link", { name: title })).toHaveAttribute("href", path);
-  }
-  await expect(footer.getByRole("link", { name: "Contact" })).toHaveAttribute("href", "mailto:support@trygwiz.live");
-  await expect(footer.getByRole("link", { name: "Privacy Policy" })).toBeVisible();
+  await expect(footer.getByRole("link", { name: "Privacy", exact: true })).toHaveAttribute("href", "/privacy");
+  await expect(footer.getByRole("link", { name: "Terms", exact: true })).toHaveAttribute("href", "/terms");
+  await expect(footer.getByRole("link", { name: "support@trygwiz.live" })).toHaveAttribute(
+    "href",
+    "mailto:support@trygwiz.live",
+  );
+  await expect(footer.getByRole("link", { name: "Privacy", exact: true })).toBeVisible();
   await screenshot(page, testInfo, "landing-full-page");
   await footer.screenshot({ path: screenshotPath(testInfo, "landing-footer"), animations: "disabled" });
 });
@@ -99,7 +101,7 @@ test.describe("delete a disposable account", () => {
     await submit.click();
     expect((await deletion).status()).toBe(204);
     await expect(page.getByText("Your GWiz account and data were deleted. You are signed out.")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Continue with Google" }).first()).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Sign in with Google" }).first()).toBeEnabled();
     expect((await page.request.get("/auth/me")).status()).toBe(401);
     expect((await page.context().cookies()).some(({ name }) => name === "workspace_chat_session")).toBe(false);
     await screenshot(page, testInfo, "delete-signed-out");

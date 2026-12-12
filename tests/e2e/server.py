@@ -218,6 +218,7 @@ def seed_invite_only_state(auth_dir: Path) -> None:
     from backend.persistence.db import (
         connect,
         create_web_session,
+        delete_web_session,
         initialize_database,
         upsert_user_with_tokens,
         utc_now,
@@ -229,10 +230,10 @@ def seed_invite_only_state(auth_dir: Path) -> None:
     now = int(time.time())
     now_iso = utc_now()
 
-    def write_state(name: str, user_id: str) -> None:
+    def write_state(name: str, session_id: str) -> None:
         cookie = {
             "name": settings.session_cookie_name,
-            "value": sign_session_id(create_web_session(user_id)),
+            "value": sign_session_id(session_id),
             "domain": "127.0.0.1",
             "path": "/",
             "expires": -1,
@@ -258,22 +259,25 @@ def seed_invite_only_state(auth_dir: Path) -> None:
             (setup_owner_id, now_iso),
         )
 
+    owner_sid = create_web_session(owner_id)
     upsert_user_with_tokens(
         profile={"sub": "e2e-owner-0001", "email": "owner@example.com", "name": "Yash Kumar", "picture": ""},
         refresh_token="fake-refresh-owner",
         access_token="fake-access-owner",
         expires_in=3600,
         scopes=settings.base_scopes,
-        login_session=owner_id,
+        login_session=owner_sid,
     )
+    setup_sid = create_web_session(setup_owner_id)
     upsert_user_with_tokens(
         profile={"sub": "e2e-owner-setup", "email": "setup.operator@example.com", "name": "Setup Owner", "picture": ""},
         refresh_token="fake-refresh-setup-owner",
         access_token="fake-access-setup-owner",
         expires_in=3600,
         scopes=settings.base_scopes,
-        login_session=setup_owner_id,
+        login_session=setup_sid,
     )
+    delete_web_session(setup_sid)
 
     with closing(connect()) as connection, connection:
         connection.execute(
@@ -298,7 +302,7 @@ def seed_invite_only_state(auth_dir: Path) -> None:
         connection.execute("DELETE FROM invite_uses WHERE invite_id = ?", ("inv-used-e2e",))
         connection.execute("INSERT INTO invite_uses VALUES(?,?,?)", ("inv-used-e2e", owner_id, now - 60))
 
-    write_state("owner.json", owner_id)
+    write_state("owner.json", owner_sid)
 
 
 def main() -> None:

@@ -15,7 +15,6 @@ import {
   ClipboardList,
   Clock,
   Cloud,
-  Copy,
   Download,
   ExternalLink,
   Eye,
@@ -122,19 +121,33 @@ import {
   fetchGmailInsight,
   fetchThreadActions,
 } from "./api";
-import { ClarificationCard } from "./components/ClarificationCard";
 import { GmailCompose, type GmailComposeDraft } from "./components/GmailCompose";
-import { StructuredBlocksRenderer } from "./components/StructuredBlocksRenderer";
 import { DismissibleBanner } from "./components/DismissibleBanner";
 import { LandingPage } from "./components/landing/LandingPage";
-import { MarkdownMessage } from "./components/MarkdownMessage";
 import { NasaTlxModal } from "./components/NasaTlxModal";
 import { SettingsPanel } from "./components/SettingsPanel";
 import { ActionsListPane } from "./components/actions/ActionsListPane";
 import { ActionDetailPane } from "./components/actions/ActionDetailPane";
 import { GmailInsightBar } from "./components/actions/GmailInsightBar";
-import { ThinkingIndicator } from "./components/ThinkingIndicator";
-import { VoiceDictation } from "./components/VoiceDictation";
+import { ApprovalCard } from "./components/chat/ApprovalCard";
+import { ChatComposer } from "./components/chat/ChatComposer";
+import { ChatNotice } from "./components/chat/ChatNotice";
+import { ChatTranscript } from "./components/chat/ChatTranscript";
+import { ChatWorkingCard } from "./components/chat/ChatWorkingCard";
+import { EmptyChat } from "./components/chat/EmptyChat";
+import {
+  buildConfirmationDraft,
+  createOptimisticUserMessage,
+  editableConfirmationPayload,
+  isAiBusyError,
+  messageElementId,
+  parseMessageMetadata,
+  splitRecipients,
+  type ChatContextChipInfo,
+  type ChatNoticeItem,
+  type ConfirmationAction,
+  type ResultChipInfo,
+} from "./components/chat/chatHelpers";
 import { ChatHeader } from "./components/shell/ChatHeader";
 import { PhoneAppChips, PhoneTabBar, PhoneTopBar } from "./components/shell/PhoneChrome";
 import { Sidebar, type SidebarVariant } from "./components/shell/Sidebar";
@@ -149,7 +162,6 @@ import type {
   CalendarListEntry,
   ChatSessionSummary,
   ChatSpaceMessagesResponse,
-  ConfirmationPreview,
   DriveFileDetail,
   DriveAbout,
   DriveFileSummary,
@@ -164,11 +176,8 @@ import type {
   GmailThreadMessage,
   GmailThreadSummary,
   HealthResponse,
-  MessageMetadata,
   ResolveConfirmationResponse,
   SessionDetailResponse,
-  StoredMessage,
-  ToolCallRecord,
   ViewContext,
   ActionItem,
   ActionDraft,
@@ -178,88 +187,11 @@ import type {
 } from "./types";
 
 
-function parseMessageMetadata(value: string | null | undefined): MessageMetadata | null {
-  if (!value) {
-    return null;
-  }
-  try {
-    const parsed = JSON.parse(value);
-    return typeof parsed === "object" && parsed !== null ? (parsed as MessageMetadata) : null;
-  } catch {
-    return null;
-  }
-}
-
 // Mirror of the server-side per-message attachment caps for instant feedback;
 // the POST /messages handler stays the authoritative check.
 const MAX_BATCH_FILES = 5;
 const MAX_BATCH_BYTES = 100 * 1024 * 1024;
 
-function createOptimisticUserMessage(content: string, attachments: MessageAttachment[] = []): StoredMessage {
-  const randomId = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-    ? crypto.randomUUID()
-    : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-
-  return {
-    id: `optimistic-user-${randomId}`,
-    role: "user",
-    content,
-    // Carry attachments so their chips render immediately, not only after the
-    // turn reloads the persisted message. Mirrors the persisted shape.
-    view_context_json: attachments.length ? JSON.stringify({ attachments }) : undefined,
-    ts: new Date().toISOString(),
-  };
-}
-
-function parseViewContextAttachments(value: string | null | undefined): MessageAttachment[] {
-  if (!value) {
-    return [];
-  }
-  try {
-    const parsed = JSON.parse(value) as { attachments?: unknown };
-    if (!parsed || !Array.isArray(parsed.attachments)) {
-      return [];
-    }
-    return parsed.attachments.flatMap((item) => {
-      if (!item || typeof item !== "object") {
-        return [];
-      }
-      const record = item as Record<string, unknown>;
-      const uploadId = typeof record.upload_id === "string" ? record.upload_id : "";
-      if (!uploadId) {
-        return [];
-      }
-      return [{
-        upload_id: uploadId,
-        filename: typeof record.filename === "string" ? record.filename : "attachment",
-        mime_type: typeof record.mime_type === "string" ? record.mime_type : undefined,
-        size_bytes: typeof record.size_bytes === "number" ? record.size_bytes : null,
-      }];
-    });
-  } catch {
-    return [];
-  }
-}
-
-function formatAttachmentSize(bytes: number | null | undefined): string {
-  if (typeof bytes !== "number" || bytes <= 0) {
-    return "";
-  }
-  if (bytes < 1024) {
-    return `${bytes} B`;
-  }
-  if (bytes < 1024 * 1024) {
-    return `${(bytes / 1024).toFixed(0)} KB`;
-  }
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function messageElementId(messageId: string): string {
-  return `message-${messageId}`;
-}
-
-
-type ConfirmationAction = "approve" | "edit" | "cancel";
 type GenericPanelService = "docs" | "sheets" | "slides" | "people" | "classroom" | "chat" | "tasks";
 type CalendarViewMode = "day" | "week" | "month" | "schedule";
 type ScrollTarget = {
@@ -630,45 +562,6 @@ function ClassroomCourseDetail({ item, serviceLabel }: { item: GenericPanelRow; 
       ) : null}
     </div>
   );
-}
-
-
-function buildConfirmationDraft(preview: ConfirmationPreview | null | undefined) {
-  return {
-    to: (preview?.to ?? []).join(", "),
-    subject: preview?.subject ?? "",
-    body: preview?.body ?? preview?.body_preview ?? "",
-  };
-}
-
-
-function splitRecipients(value: string): string[] {
-  return value
-    .split(",")
-    .map((recipient) => recipient.trim())
-    .filter(Boolean);
-}
-
-
-function editableConfirmationPayload(
-  draft: { to: string; subject: string; body: string },
-  editableFields: string[],
-) {
-  const payload: { to?: string[]; subject?: string; body?: string } = {};
-
-  if (editableFields.includes("to")) {
-    payload.to = splitRecipients(draft.to);
-  }
-
-  if (editableFields.includes("subject")) {
-    payload.subject = draft.subject;
-  }
-
-  if (editableFields.includes("body")) {
-    payload.body = draft.body;
-  }
-
-  return payload;
 }
 
 
@@ -2708,6 +2601,21 @@ export default function App() {
     message: string;
   } | null>(null);
   const [chatError, setChatError] = useState<string | null>(null);
+  const [chatBusyNotice, setChatBusyNotice] = useState<{
+    isBusyError: boolean;
+    retryPrompt?: string;
+  } | null>(null);
+  const [chatWorkingPrompt, setChatWorkingPrompt] = useState("");
+  const [dismissedContextKey, setDismissedContextKey] = useState<string | null>(null);
+  const [uncertainResultChip, setUncertainResultChip] = useState<Pick<
+    ResultChipInfo,
+    "text" | "actionLabel" | "actionTarget"
+  > | null>(null);
+  const [inlineTlxOffer, setInlineTlxOffer] = useState<{ sessionId: string; taskId: string } | null>(null);
+  const [isOffline, setIsOffline] = useState<boolean>(
+    typeof navigator !== "undefined" ? !navigator.onLine : false,
+  );
+  const chatAbortControllerRef = useRef<AbortController | null>(null);
   const [confirmationBusy, setConfirmationBusy] = useState<ConfirmationAction | null>(null);
   const [destructiveConfirmed, setDestructiveConfirmed] = useState(false);
   const [confirmationDraft, setConfirmationDraft] = useState({ to: "", subject: "", body: "" });
@@ -3073,20 +2981,16 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [gmailSnackbar]);
 
-  const starterPrompts = user
-    ? [
-        "show me unread emails from this week",
-        "show my calendar this week",
-        "show the files I changed recently in Drive",
-        "summarize the thread about internship",
-        `draft an email to ${user.email} saying I will be there tomorrow.`,
-      ]
-    : [
-        "show me unread emails from this week",
-        "show my calendar this week",
-        "show the files I changed recently in Drive",
-        "summarize the thread about internship",
-      ];
+  useEffect(() => {
+    const handleOffline = () => setIsOffline(true);
+    const handleOnline = () => setIsOffline(false);
+    window.addEventListener("offline", handleOffline);
+    window.addEventListener("online", handleOnline);
+    return () => {
+      window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("online", handleOnline);
+    };
+  }, []);
 
   const greetingHour = new Date().getHours();
   const greetingTime =
@@ -3140,6 +3044,10 @@ export default function App() {
     let isDisposed = false;
 
     if (status !== "authenticated") {
+      chatAbortControllerRef.current?.abort();
+      setUncertainResultChip(null);
+      setInlineTlxOffer(null);
+      setChatBusyNotice(null);
       setActiveCalendarEvent(null);
       setActiveDriveFile(null);
       setActiveSession(null);
@@ -3922,6 +3830,8 @@ export default function App() {
     pendingAssistantScrollIdRef.current = null;
     suppressNextBottomScrollRef.current = false;
     revealMessageIdsRef.current = new Set<string>();
+    setUncertainResultChip(null);
+    setChatBusyNotice(null);
     const frame = requestAnimationFrame(() => {
       transcriptBottomAnchorRef.current?.scrollIntoView({ block: "end" });
     });
@@ -4039,6 +3949,8 @@ export default function App() {
   };
 
   const applyConfirmationResolution = (response: ResolveConfirmationResponse) => {
+    setUncertainResultChip(null);
+    setChatBusyNotice(null);
     syncSessionSummary(response.session);
     setActiveSession((currentSession) => {
       if (!currentSession || currentSession.session.id !== response.session.id) {
@@ -4064,11 +3976,11 @@ export default function App() {
       };
     });
 
-    // FEATURE_CHECKLIST.md "Auto-triggering NASA-TLX study modal on task
-    // completion": a resolved confirmation with no follow-up pending
-    // confirmation marks the end of a reviewed task.
-    if (!response.pending_confirmation) {
-      setTlxPrompt({ taskId: `confirmation:${response.confirmation.id}` });
+    if (!response.pending_confirmation && response.confirmation.status !== "denied") {
+      setInlineTlxOffer({
+        sessionId: response.session.id,
+        taskId: `confirmation:${response.confirmation.id}`,
+      });
     }
   };
 
@@ -5170,7 +5082,155 @@ export default function App() {
     );
   };
 
+  const rawContextChip: ChatContextChipInfo | null = (() => {
+    const readPanelTitle = (item: GenericPanelRow | null | undefined, fallback: string) => {
+      if (!item) return fallback;
+      const candidate = item.title ?? item.name ?? item.subject;
+      return typeof candidate === "string" && candidate.trim() ? candidate.trim() : fallback;
+    };
+
+    if (activeService === "classroom") {
+      if (!clActiveCourse) return null;
+      return {
+        key: `classroom:${clActiveCourse.id}`,
+        service: "classroom",
+        label: readPanelTitle(clActiveCourse, "Classroom course"),
+        dismissLabel: "Dismiss Classroom context",
+        clearKind: "dismiss",
+      };
+    }
+
+    if (activeService === "calendar" && activeCalendarEvent) {
+      const startDate = activeCalendarEvent.start ? new Date(activeCalendarEvent.start) : null;
+      const whenShort =
+        startDate && !Number.isNaN(startDate.getTime())
+          ? activeCalendarEvent.is_all_day
+            ? startDate.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })
+            : `${startDate.toLocaleDateString([], { weekday: "short" })} ${startDate.toLocaleTimeString([], {
+                hour: "2-digit",
+                minute: "2-digit",
+                hour12: false,
+              })}`
+          : "";
+      const calLabel = whenShort
+        ? `${activeCalendarEvent.title} · ${whenShort}`
+        : activeCalendarEvent.title;
+      return {
+        key: `calendar:${activeCalendarEvent.id}`,
+        service: "calendar",
+        label: calLabel,
+        dismissLabel: "Dismiss Calendar context",
+        clearKind: "selection",
+      };
+    }
+
+    if (activeService === "drive") {
+      if (selectedDriveFileIds.length > 0) {
+        const files = selectedDriveFileIds
+          .map((id) => driveFiles.find((candidate) => candidate.id === id) ?? (activeDriveFile?.id === id ? activeDriveFile : undefined))
+          .filter((item): item is DriveFileSummary => Boolean(item));
+        if (files.length > 0) {
+          return {
+            key: `drive:sel:${selectedDriveFileIds.join(",")}`,
+            service: "drive",
+            label: files.length === 1 ? files[0].name : `${files.length} Drive files`,
+            dismissLabel: "Dismiss Drive selection context",
+            clearKind: "selection",
+          };
+        }
+      }
+      if (activeDriveFile) {
+        return {
+          key: `drive:open:${activeDriveFile.id}`,
+          service: "drive",
+          label: activeDriveFile.name,
+          dismissLabel: "Dismiss Drive file context",
+          clearKind: "dismiss",
+        };
+      }
+      return null;
+    }
+
+    if (activeGenericPanelService) {
+      const serviceTitle =
+        WORKSPACE_SERVICES.find((service) => service.id === activeGenericPanelService)?.label ?? "Workspace";
+      if (genericPanel.selectedRowIds.length > 0) {
+        const label =
+          genericPanel.selectedRowIds.length === 1
+            ? readPanelTitle(
+                genericPanel.activeItem?.id === genericPanel.selectedRowIds[0]
+                  ? genericPanel.activeItem
+                  : genericPanel.rows.find((candidate) => candidate.id === genericPanel.selectedRowIds[0]),
+                `Selected ${genericPanelServiceSingular(activeGenericPanelService)}`,
+              )
+            : `${genericPanel.selectedRowIds.length} ${serviceTitle} items`;
+        return {
+          key: `panel:${activeGenericPanelService}:sel:${genericPanel.selectedRowIds.join(",")}`,
+          service: activeGenericPanelService,
+          label,
+          dismissLabel: `Dismiss ${serviceTitle} context`,
+          clearKind: "selection",
+        };
+      }
+      if (genericPanel.activeItem) {
+        return {
+          key: `panel:${activeGenericPanelService}:open:${genericPanel.activeItem.id}`,
+          service: activeGenericPanelService,
+          label: readPanelTitle(
+            genericPanel.activeItem,
+            `Open ${genericPanelServiceSingular(activeGenericPanelService)}`,
+          ),
+          dismissLabel: `Dismiss ${serviceTitle} context`,
+          clearKind: "dismiss",
+        };
+      }
+      return null;
+    }
+
+    if (selectedMessageId && activeThread) {
+      const hasMessage = activeThread.messages.some((message) => message.id === selectedMessageId);
+      if (hasMessage) {
+        return {
+          key: `gmail:msg:${selectedMessageId}`,
+          service: "gmail",
+          label: activeThread.subject || "Selected Gmail message",
+          dismissLabel: "Dismiss Gmail context",
+          clearKind: "selection",
+        };
+      }
+    }
+
+    if (selectedThreadIds.length > 0) {
+      const threads = selectedThreadIds
+        .map((id) => gmailThreads.find((candidate) => candidate.id === id))
+        .filter((item): item is GmailThreadSummary => Boolean(item));
+      if (threads.length > 0) {
+        return {
+          key: `gmail:threads:${selectedThreadIds.join(",")}`,
+          service: "gmail",
+          label: threads.length === 1 ? (threads[0].subject || "Selected email thread") : `${threads.length} Gmail threads`,
+          dismissLabel: "Dismiss Gmail selection context",
+          clearKind: "selection",
+        };
+      }
+    }
+
+    return null;
+  })();
+
+  const contextChip: ChatContextChipInfo | null =
+    rawContextChip && dismissedContextKey !== rawContextChip.key ? rawContextChip : null;
+
+  const handleDismissContext = () => {
+    if (contextChip) {
+      setDismissedContextKey(contextChip.key);
+    }
+  };
+
   const buildBaseViewContext = (): ViewContext | null => {
+    if (rawContextChip && dismissedContextKey === rawContextChip.key) {
+      return null;
+    }
     // Classroom's native shell: the open course is the selection, and the
     // already-fetched detail doubles as a panel snapshot for B4 grounding.
     if (activeService === "classroom") {
@@ -5387,27 +5447,6 @@ export default function App() {
     }
   };
 
-  const contextLabel = activeService === "calendar"
-    ? activeCalendarEvent
-      ? "Using the selected Calendar event as chat context."
-      : null
-    : activeService === "drive"
-      ? selectedDriveFileIds.length > 0
-        ? `Using ${selectedDriveFileIds.length} selected Drive item${selectedDriveFileIds.length === 1 ? "" : "s"} as chat context.`
-        : activeDriveFile
-          ? "Using the open Drive file as chat context."
-          : null
-    : activeGenericPanelService
-      ? genericPanel.selectedRowIds.length > 0
-        ? `Using ${genericPanel.selectedRowIds.length} selected ${genericPanelServiceSingular(activeGenericPanelService)}${genericPanel.selectedRowIds.length === 1 ? "" : "s"} as chat context.`
-        : genericPanel.activeItem
-          ? `Using the open ${genericPanelServiceSingular(activeGenericPanelService)} as chat context.`
-          : null
-    : selectedMessageId
-      ? "Using the selected Gmail message as chat context."
-      : selectedThreadIds.length > 0
-        ? `Using ${selectedThreadIds.length} selected Gmail thread${selectedThreadIds.length === 1 ? "" : "s"} as chat context.`
-        : null;
   const currentGmailMailbox = GMAIL_MAILBOXES.find((mailbox) => mailbox.labelId === gmailLabelId) ?? GMAIL_MAILBOXES[0];
   const currentGmailMailboxName = currentGmailMailbox.label;
   const currentGmailMailboxNameLower = currentGmailMailbox.label.toLowerCase();
@@ -5768,8 +5807,8 @@ export default function App() {
   const workspaceScopeBannerKey = needsScopeReconnect ? "workspace-reconnect" : "full-workspace-scope";
   const workspaceScopeNotice = needsScopeReconnect
     ? {
-        title: "Reconnect Google Workspace",
-        detail: "GWiz now requests fewer Google permissions. Reconnect to continue using Google Workspace features.",
+        title: "Sign in to Google again",
+        detail: "Your Google access expired. Your chats are safe.",
         buttonLabel: "Reconnect Google Workspace",
         scopes: recommendedScopes,
       }
@@ -5886,11 +5925,19 @@ export default function App() {
     }
   };
 
+  const stopChatTurn = () => {
+    chatAbortControllerRef.current?.abort();
+  };
+
   const sendMessage = async (text: string) => {
     const trimmedText = text.trim();
     if (!activeSession || !trimmedText || pendingConfirmation) {
       return;
     }
+
+    chatAbortControllerRef.current?.abort();
+    const abortController = new AbortController();
+    chatAbortControllerRef.current = abortController;
 
     const sessionId = activeSession.session.id;
     const optimisticAttachments: MessageAttachment[] = composerAttachments.map((item) => ({
@@ -5912,11 +5959,19 @@ export default function App() {
       };
     });
     setDraft("");
+    setChatWorkingPrompt(trimmedText);
     setChatBusy(true);
     setChatError(null);
+    setChatBusyNotice(null);
+    setUncertainResultChip(null);
 
     try {
-      const response = await postSessionMessage(sessionId, trimmedText, buildViewContext());
+      const response = await postSessionMessage(
+        sessionId,
+        trimmedText,
+        buildViewContext(),
+        abortController.signal,
+      );
       setComposerAttachments([]);
       syncSessionSummary(response.session);
       pendingAssistantScrollIdRef.current = response.assistant_message.id;
@@ -5939,6 +5994,18 @@ export default function App() {
           pending_confirmation: response.pending_confirmation ?? currentSession.pending_confirmation ?? null,
         };
       });
+
+      const assistantMeta = parseMessageMetadata(response.assistant_message.metadata_json);
+      if (
+        response.tool_calls.length > 0 &&
+        !response.pending_confirmation &&
+        !assistantMeta?._planner_clarification
+      ) {
+        setInlineTlxOffer({
+          sessionId: response.session.id,
+          taskId: `turn:${response.assistant_message.id}`,
+        });
+      }
     } catch (requestError) {
       setActiveSession((currentSession) => {
         if (!currentSession || currentSession.session.id !== sessionId) {
@@ -5951,9 +6018,21 @@ export default function App() {
         };
       });
       setDraft((currentDraft) => (currentDraft.trim() ? currentDraft : trimmedText));
+      if (requestError instanceof DOMException && requestError.name === "AbortError") {
+        return;
+      }
+      const busyErr = isAiBusyError(requestError);
+      setChatBusyNotice({
+        isBusyError: busyErr,
+        retryPrompt: busyErr ? trimmedText : undefined,
+      });
       setChatError(formatWorkspaceError(requestError, "Unable to send the message."));
     } finally {
+      if (chatAbortControllerRef.current === abortController) {
+        chatAbortControllerRef.current = null;
+      }
       setChatBusy(false);
+      setChatWorkingPrompt("");
     }
   };
 
@@ -5965,11 +6044,22 @@ export default function App() {
     clarificationId: string,
     answer: { selected_option_ids: string[]; free_text: string | null },
   ) => {
+    chatAbortControllerRef.current?.abort();
+    const abortController = new AbortController();
+    chatAbortControllerRef.current = abortController;
+
     followTranscriptProgress();
+    setChatWorkingPrompt("Continuing with your choice");
     setChatBusy(true);
     setClarificationError(null);
+    setChatBusyNotice(null);
     try {
-      const response = await submitClarificationAnswer(sessionId, clarificationId, answer);
+      const response = await submitClarificationAnswer(
+        sessionId,
+        clarificationId,
+        answer,
+        abortController.signal,
+      );
       syncSessionSummary(response.session);
       setActiveSession((currentSession) => {
         if (!currentSession || currentSession.session.id !== response.session.id) {
@@ -5991,150 +6081,33 @@ export default function App() {
         };
       });
       revealMessageIdsRef.current.add(response.assistant_message.id);
+      const assistantMeta = parseMessageMetadata(response.assistant_message.metadata_json);
+      if (
+        response.tool_calls.length > 0 &&
+        !response.pending_confirmation &&
+        !assistantMeta?._planner_clarification
+      ) {
+        setInlineTlxOffer({
+          sessionId: response.session.id,
+          taskId: `turn:${response.assistant_message.id}`,
+        });
+      }
     } catch (requestError) {
+      if (requestError instanceof DOMException && requestError.name === "AbortError") {
+        return;
+      }
       const message = requestError instanceof Error
         ? requestError.message
         : "Unable to submit the answer.";
       setClarificationError({ sessionId, clarificationId, message });
     } finally {
+      if (chatAbortControllerRef.current === abortController) {
+        chatAbortControllerRef.current = null;
+      }
       setChatBusy(false);
+      setChatWorkingPrompt("");
     }
   };
-
-  const pendingConfirmationPanel = pendingConfirmation ? (
-    <aside className="confirmation-drawer inline-confirmation-drawer">
-      <div className="confirmation-header">
-        <div>
-          <p className="eyebrow">Awaiting approval</p>
-          <h3>{pendingConfirmation.preview.summary}</h3>
-        </div>
-        <span className={`confirmation-risk ${pendingConfirmation.risk_class}`}>
-          {pendingConfirmation.risk_class}
-        </span>
-      </div>
-
-      {isEditableConfirmation ? (
-        <div className="confirmation-form-grid">
-          {confirmationSupportsRecipients && (pendingConfirmation.preview.recipient_options?.length ?? 0) > 0 ? (
-            <label className="confirmation-field full-width">
-              <span>Matches</span>
-              <div className="confirmation-option-list">
-                {(pendingConfirmation.preview.recipient_options ?? []).map((option) => (
-                  <button
-                    className={`confirmation-option ${confirmationDraft.to === option.email ? "active" : ""}`}
-                    disabled={Boolean(confirmationBusy)}
-                    key={option.email}
-                    onClick={() =>
-                      setConfirmationDraft((currentDraft) => ({ ...currentDraft, to: option.email }))
-                    }
-                    type="button"
-                  >
-                    {option.label}
-                  </button>
-                ))}
-              </div>
-            </label>
-          ) : null}
-          {confirmationSupportsRecipients ? (
-            <label className="confirmation-field">
-              <span>To</span>
-              <input
-                className="confirmation-input"
-                disabled={Boolean(confirmationBusy)}
-                onChange={(event) =>
-                  setConfirmationDraft((currentDraft) => ({ ...currentDraft, to: event.target.value }))
-                }
-                placeholder={
-                  (pendingConfirmation.preview.recipient_options?.length ?? 0) > 0
-                    ? "Choose a match above or enter an email"
-                    : undefined
-                }
-                value={confirmationDraft.to}
-              />
-            </label>
-          ) : null}
-          {confirmationSupportsSubject ? (
-            <label className="confirmation-field">
-              <span>Subject</span>
-              <input
-                className="confirmation-input"
-                disabled={Boolean(confirmationBusy)}
-                onChange={(event) =>
-                  setConfirmationDraft((currentDraft) => ({ ...currentDraft, subject: event.target.value }))
-                }
-                value={confirmationDraft.subject}
-              />
-            </label>
-          ) : null}
-          {confirmationSupportsBody ? (
-            <label className="confirmation-field full-width">
-              <span>Body</span>
-              <textarea
-                className="confirmation-textarea"
-                disabled={Boolean(confirmationBusy)}
-                onChange={(event) =>
-                  setConfirmationDraft((currentDraft) => ({ ...currentDraft, body: event.target.value }))
-                }
-                value={confirmationDraft.body}
-              />
-            </label>
-          ) : null}
-        </div>
-      ) : (
-        <p className="muted-copy">Review the command below before deciding whether to execute it.</p>
-      )}
-
-      <details className="raw-command">
-        <summary>Raw command</summary>
-        <pre>{pendingConfirmation.argv.join(" ")}</pre>
-      </details>
-
-      {pendingConfirmation.risk_class === "destructive" ? (
-        <label className="destructive-check">
-          <input
-            checked={destructiveConfirmed}
-            disabled={Boolean(confirmationBusy)}
-            onChange={(event) => setDestructiveConfirmed(event.target.checked)}
-            type="checkbox"
-          />
-          <span>I understand this will move the selected Gmail thread to trash.</span>
-        </label>
-      ) : null}
-
-      <div className="confirmation-actions">
-        <button
-          className="secondary-button"
-          disabled={Boolean(confirmationBusy)}
-          onClick={() => void resolvePendingConfirmation("cancel")}
-          type="button"
-        >
-          {confirmationBusy === "cancel" ? "Cancelling..." : "Cancel"}
-        </button>
-        {(pendingConfirmation.preview.editable_fields?.length ?? 0) > 0 ? (
-          <button
-            className="secondary-button"
-            disabled={Boolean(confirmationBusy) || !confirmationCanSubmit}
-            onClick={() => void resolvePendingConfirmation("edit")}
-            type="button"
-          >
-            {confirmationBusy === "edit" ? "Applying edits..." : "Edit and approve"}
-          </button>
-        ) : null}
-        <button
-          className="primary-button"
-          disabled={
-            Boolean(confirmationBusy) ||
-            !confirmationCanSubmit ||
-            (pendingConfirmation.risk_class === "destructive" && !destructiveConfirmed)
-          }
-          onClick={() => void resolvePendingConfirmation("approve")}
-          type="button"
-        >
-          {confirmationBusy === "approve" ? "Approving..." : "Approve"}
-        </button>
-      </div>
-    </aside>
-  ) : null;
 
   const resolvePendingConfirmation = async (action: ConfirmationAction) => {
     if (!pendingConfirmation) {
@@ -6144,6 +6117,8 @@ export default function App() {
     followTranscriptProgress();
     setConfirmationBusy(action);
     setChatError(null);
+    setChatBusyNotice(null);
+    setUncertainResultChip(null);
     try {
       if (action === "approve") {
         const response = isEditableConfirmation
@@ -6168,6 +6143,23 @@ export default function App() {
         applyConfirmationResolution(response);
       }
     } catch (requestError) {
+      if (action !== "cancel") {
+        const isServerOrNetwork =
+          !(requestError instanceof RequestError) || requestError.status >= 500;
+        if (isServerOrNetwork) {
+          const isMail = pendingConfirmation.preview.kind.startsWith("gmail");
+          const isCalendar = pendingConfirmation.preview.kind.startsWith("calendar");
+          setUncertainResultChip({
+            text: isMail
+              ? "Not sure it was sent. Check Sent before retrying."
+              : "Not sure it went through. Check before retrying.",
+            actionLabel: isMail ? "Check Sent" : isCalendar ? "View in Calendar" : undefined,
+            actionTarget: isMail ? "gmail" : isCalendar ? "calendar" : undefined,
+          });
+        }
+      }
+      const busyErr = isAiBusyError(requestError);
+      setChatBusyNotice({ isBusyError: busyErr });
       setChatError(formatWorkspaceError(requestError, "Unable to resolve the pending confirmation."));
     } finally {
       setConfirmationBusy(null);
@@ -6218,93 +6210,7 @@ export default function App() {
     }
   };
 
-  const toolCallsForMessage = (message: StoredMessage): ToolCallRecord[] => {
-    return activeSession?.tool_calls.filter((toolCall) => toolCall.message_id === message.id) ?? [];
-  };
 
-  // Single composer, rendered in both the empty (centered cluster) and conversation
-  // (bottom-pinned) states so it stays identical, claude.ai-style.
-  const composerForm = !pendingConfirmation ? (
-    <>
-      {composerAttachments.length > 0 || composerUploadBusy ? (
-        <div className="composer-attachments">
-          {composerAttachments.map((item) => (
-            <span className="composer-attachment-chip" key={item.id}>
-              <Paperclip aria-hidden="true" size={12} />
-              <span className="composer-attachment-name">{item.filename}</span>
-              <span className="composer-attachment-size">{formatDriveFileSize(item.size_bytes)}</span>
-              <button
-                aria-label={`Remove ${item.filename}`}
-                className="composer-attachment-remove"
-                onClick={() => void removeComposerAttachment(item.id)}
-                type="button"
-              >
-                <X aria-hidden="true" size={12} />
-              </button>
-            </span>
-          ))}
-          {composerUploadBusy ? (
-            <span className="composer-attachment-chip uploading">
-              <RotateCw aria-hidden="true" className="gm-spin" size={12} />
-              <span>Staging…</span>
-            </span>
-          ) : null}
-        </div>
-      ) : null}
-      <form className="composer-form" onSubmit={handleSubmit}>
-        <textarea
-          className="composer-textarea"
-          disabled={chatBusy}
-          onChange={(event) => setDraft(event.target.value)}
-          onKeyDown={handleComposerKeyDown}
-          placeholder="How can I help with your workspace?"
-          ref={composerRef}
-          rows={1}
-          value={draft}
-        />
-        <div className="composer-actions">
-          <button
-            aria-label="Attach files for the assistant"
-            className="composer-attach"
-            disabled={chatBusy || composerUploadBusy}
-            onClick={() => composerFileInputRef.current?.click()}
-            title="Attach files (staged for the assistant, max 24 h)"
-            type="button"
-          >
-            <Paperclip aria-hidden="true" size={16} />
-          </button>
-          <input
-            hidden
-            multiple
-            onChange={(event) => void handleComposerFilesChange(event)}
-            ref={composerFileInputRef}
-            type="file"
-          />
-          <VoiceDictation
-            disabled={chatBusy}
-            onError={(message) => setChatError(message)}
-            onTranscript={(text, isFinal) => {
-              if (!isFinal) return;
-              setDraft((current) => (current ? `${current.trimEnd()} ${text}` : text));
-            }}
-          />
-          <div className="composer-actions-right">
-            <span className="composer-hint" aria-hidden="true">⏎ send · ⇧⏎ newline</span>
-            <button
-              aria-label={chatBusy ? "Working" : "Send message"}
-              className="composer-send"
-              disabled={chatBusy || !draft.trim()}
-              title="Send"
-              type="submit"
-            >
-              <ArrowUp size={18} aria-hidden="true" />
-            </button>
-          </div>
-        </div>
-      </form>
-      <p className="composer-disclaimer">GWiz is AI and can make mistakes. Please double-check responses.</p>
-    </>
-  ) : null;
 
   if (status === "authenticated" && user) {
     const isPhone = viewportTier === "phone";
@@ -6404,6 +6310,175 @@ export default function App() {
       onSignOut: () => void signOut(),
     };
 
+    const inChatView = effectiveMode === "chats" && (!isPhone || phoneTab === "chat");
+    const urgentActionCount = actionPending.filter(
+      (item) => item.urgency === "high" || item.urgency === "urgent",
+    ).length;
+
+    const handleNavigateWorkspace = (service: "gmail" | "calendar", mode?: "sent") => {
+      setActiveService(service);
+      if (service === "gmail" && mode === "sent") {
+        setGmailLabelId("SENT");
+        setGmailCurrentPageToken(null);
+        setGmailPageHistory([]);
+        setGmailRefreshNonce((current) => current + 1);
+      }
+      if (isPhone) {
+        setPhoneTab("workspace");
+      } else if (isTablet) {
+        setTabletSheetOpen(true);
+      } else {
+        setServicePaneCollapsed(false);
+      }
+    };
+
+    const chatNoticesList: ChatNoticeItem[] = [];
+    if (isOffline) {
+      chatNoticesList.push({
+        id: "offline",
+        variant: "offline",
+        detail: "Offline. Reconnecting…",
+      });
+    }
+    if (workspaceScopeNotice && !dismissedBanners.has(workspaceScopeBannerKey)) {
+      chatNoticesList.push({
+        id: workspaceScopeBannerKey,
+        variant: needsScopeReconnect ? "reconnect" : "permission",
+        title: workspaceScopeNotice.title,
+        detail: workspaceScopeNotice.detail,
+        actionLabel: workspaceScopeNotice.buttonLabel,
+        actionBusy: scopeUpgradeBusy,
+        onAction: () => void requestServiceScopeUpgrade(workspaceScopeNotice.scopes),
+        dismissLabel: "Dismiss Google Workspace notice",
+        onDismiss: () => dismissBanner(workspaceScopeBannerKey),
+      });
+    }
+    if (
+      !needsScopeReconnect &&
+      activeServiceScopeNotice &&
+      !dismissedBanners.has(`active-scope:${activeGenericPanelService ?? ""}`)
+    ) {
+      chatNoticesList.push({
+        id: `active-scope:${activeGenericPanelService ?? ""}`,
+        variant: "permission",
+        service: activeService,
+        title: activeServiceScopeNotice.title,
+        detail: activeServiceScopeNotice.detail,
+        actionLabel: activeServiceScopeNotice.buttonLabel,
+        actionBusy: scopeUpgradeBusy,
+        onAction: () => void requestServiceScopeUpgrade(activeServiceScopeNotice.scopes),
+        dismissLabel: `Dismiss ${activeServiceLabel} access notice`,
+        onDismiss: () => dismissBanner(`active-scope:${activeGenericPanelService ?? ""}`),
+      });
+    }
+    if (
+      activeGenericPanelService === "classroom" &&
+      hasClassroomAccess &&
+      !hasClassroomTeacherAccess &&
+      !dismissedBanners.has("classroom-teacher-scope")
+    ) {
+      chatNoticesList.push({
+        id: "classroom-teacher-scope",
+        variant: "permission",
+        service: "classroom",
+        title: "Teaching a course?",
+        detail:
+          "Grant teacher-level Classroom access to view student rosters, grade submissions, and manage student-facing coursework. Student features keep working without this.",
+        actionLabel: "Grant teacher access",
+        actionBusy: scopeUpgradeBusy,
+        onAction: () => void requestServiceScopeUpgrade(missingClassroomTeacherScopes),
+        dismissLabel: "Dismiss Classroom teacher notice",
+        onDismiss: () => dismissBanner("classroom-teacher-scope"),
+      });
+    }
+    if (chatError) {
+      const isBusy = chatBusyNotice?.isBusyError ?? isAiBusyError(chatError);
+      const busyCopyMatchesRate = /rate|quota|exhausted|busy right now|hit its limit/i.test(chatError);
+      chatNoticesList.push({
+        id: "chat-error",
+        variant: isBusy ? "busy" : "error",
+        title: isBusy ? "AI service is busy right now" : undefined,
+        detail:
+          isBusy && busyCopyMatchesRate
+            ? "The model hit its rate limit. Wait a few seconds and try again."
+            : chatError,
+        actionLabel: isBusy && chatBusyNotice?.retryPrompt ? "Try again" : undefined,
+        onAction:
+          isBusy && chatBusyNotice?.retryPrompt
+            ? () => {
+                const retryText = chatBusyNotice.retryPrompt;
+                setChatError(null);
+                setChatBusyNotice(null);
+                if (retryText) {
+                  void sendMessage(retryText);
+                }
+              }
+            : undefined,
+        dismissLabel: "Dismiss chat error",
+        onDismiss: () => {
+          setChatError(null);
+          setChatBusyNotice(null);
+        },
+      });
+    }
+
+    const chatNoticeStack = chatNoticesList.length ? (
+      <div className="gw-chat-notices">
+        {chatNoticesList.map((notice) => (
+          <ChatNotice key={notice.id} notice={notice} />
+        ))}
+      </div>
+    ) : null;
+
+    const approvalCardNode = pendingConfirmation ? (
+      <ApprovalCard
+        busyAction={confirmationBusy}
+        canSubmit={confirmationCanSubmit}
+        confirmation={pendingConfirmation}
+        destructiveConfirmed={destructiveConfirmed}
+        draft={confirmationDraft}
+        isPhone={isPhone}
+        onDestructiveChange={setDestructiveConfirmed}
+        onDraftChange={setConfirmationDraft}
+        onResolve={(action) => void resolvePendingConfirmation(action)}
+        userEmail={user.email}
+      />
+    ) : null;
+
+    const workingCardNode = chatBusy && !pendingConfirmation ? (
+      <ChatWorkingCard
+        activeService={activeService}
+        contextChip={contextChip}
+        onStop={stopChatTurn}
+        promptText={chatWorkingPrompt}
+      />
+    ) : null;
+
+    const buildComposer = (variant: "empty" | "conversation") => (
+      <ChatComposer
+        attachments={composerAttachments}
+        chatBusy={chatBusy}
+        composerRef={composerRef}
+        contextChip={contextChip}
+        draft={draft}
+        fileInputRef={composerFileInputRef}
+        isPhone={isPhone}
+        onDictationError={(message) => setChatError(message)}
+        onDictationTranscript={(text, isFinal) => {
+          if (!isFinal) return;
+          setDraft((current) => (current ? `${current.trimEnd()} ${text}` : text));
+        }}
+        onDismissContext={handleDismissContext}
+        onDraftChange={setDraft}
+        onFilesChange={(event) => void handleComposerFilesChange(event)}
+        onKeyDown={handleComposerKeyDown}
+        onRemoveAttachment={(uploadId) => void removeComposerAttachment(uploadId)}
+        onSubmit={handleSubmit}
+        uploadBusy={composerUploadBusy}
+        variant={variant}
+      />
+    );
+
     const startWorkspaceResize = (event: ReactMouseEvent<HTMLDivElement>) => {
       event.preventDefault();
       resizeCleanupRef.current?.();
@@ -6476,6 +6551,7 @@ export default function App() {
         />
         <NasaTlxModal
           onClose={() => setTlxPrompt(null)}
+          onSubmitted={() => setInlineTlxOffer(null)}
           open={Boolean(tlxPrompt)}
           taskId={tlxPrompt?.taskId ?? ""}
         />
@@ -6512,8 +6588,14 @@ export default function App() {
               {healthError}
             </DismissibleBanner>
           ) : null}
-          {chatError ? (
-            <DismissibleBanner className="error-banner" onDismiss={() => setChatError(null)}>
+          {!inChatView && chatError ? (
+            <DismissibleBanner
+              className="error-banner"
+              onDismiss={() => {
+                setChatError(null);
+                setChatBusyNotice(null);
+              }}
+            >
               {chatError}
             </DismissibleBanner>
           ) : null}
@@ -6562,7 +6644,7 @@ export default function App() {
               </div>
             </DismissibleBanner>
           ) : null}
-          {workspaceScopeNotice && !dismissedBanners.has(workspaceScopeBannerKey) ? (
+          {!inChatView && workspaceScopeNotice && !dismissedBanners.has(workspaceScopeBannerKey) ? (
             <DismissibleBanner
               className="info-banner scope-upgrade-banner advisory"
               onDismiss={() => dismissBanner(workspaceScopeBannerKey)}
@@ -6583,7 +6665,7 @@ export default function App() {
               </div>
             </DismissibleBanner>
           ) : null}
-          {!needsScopeReconnect && activeServiceScopeNotice && !dismissedBanners.has(`active-scope:${activeGenericPanelService ?? ""}`) ? (
+          {!inChatView && !needsScopeReconnect && activeServiceScopeNotice && !dismissedBanners.has(`active-scope:${activeGenericPanelService ?? ""}`) ? (
             <DismissibleBanner
               className={`info-banner scope-upgrade-banner ${activeServiceScopeNotice.tone === "advisory" ? "advisory" : "missing"}`}
               onDismiss={() => dismissBanner(`active-scope:${activeGenericPanelService ?? ""}`)}
@@ -6604,7 +6686,7 @@ export default function App() {
               </div>
             </DismissibleBanner>
           ) : null}
-          {activeGenericPanelService === "classroom" && hasClassroomAccess && !hasClassroomTeacherAccess && !dismissedBanners.has("classroom-teacher-scope") ? (
+          {!inChatView && activeGenericPanelService === "classroom" && hasClassroomAccess && !hasClassroomTeacherAccess && !dismissedBanners.has("classroom-teacher-scope") ? (
             <DismissibleBanner
               className="info-banner scope-upgrade-banner advisory"
               onDismiss={() => dismissBanner("classroom-teacher-scope")}
@@ -6786,240 +6868,95 @@ export default function App() {
                 />
               ) : null}
 
-              <section className="workspace-chat-panel panel-surface">
-                <div className="chat-shell workspace-chat-shell">
-                  <div className="workspace-chat-content">
-                    {contextLabel ? <div className="info-banner chat-context-banner">{contextLabel}</div> : null}
-
-                    {chatBootstrapping && !activeSession ? (
-                      <div className="loading-state">
-                        <div className="loading-line" />
-                        <div className="loading-line short" />
-                        <div className="loading-line" />
-                      </div>
-                    ) : null}
-
-                    {activeSession ? (
-                      activeSession.messages.length ? (
-                      <>
-                      <div className="transcript workspace-transcript">
-                        <div className="transcript-inner">
-                            {activeSession.messages.map((message, messageIndex) => {
-                              const toolCalls = toolCallsForMessage(message);
-                              const metadata = parseMessageMetadata(message.metadata_json);
-                              const messageAttachments =
-                                message.role === "user"
-                                  ? parseViewContextAttachments(message.view_context_json)
-                                  : [];
-                              const promptOptions = metadata?.prompt_options?.options ?? [];
-                              const isLastAssistant =
-                                message.role === "assistant" &&
-                                messageIndex === activeSession.messages.length - 1;
-                              // Review fix High #5 + Round 3 Medium C:
-                              // "Refresh from source" re-asks the user's
-                              // ORIGINAL question prefixed with a
-                              // verification phrase. Walking back one
-                              // message is wrong when the immediately-
-                              // preceding user message is a clarification
-                              // answer — that would yield e.g.
-                              // "recheck: GRS" instead of "recheck:
-                              // marks?". We walk past clarification
-                              // answers (which carry _clarification_answer_for
-                              // in metadata_json) to find the original
-                              // user prompt.
-                              const originalUserMessage = (() => {
-                                if (!isLastAssistant) return undefined;
-                                for (let i = messageIndex - 1; i >= 0; i -= 1) {
-                                  const m = activeSession.messages[i];
-                                  if (!m || m.role !== "user") continue;
-                                  const meta = parseMessageMetadata(m.metadata_json);
-                                  // Skip clarification answers — they're
-                                  // not "the question". Use widened
-                                  // index access since the typed
-                                  // MessageMetadata doesn't list this
-                                  // internal-only key.
-                                  if (meta && (meta as unknown as Record<string, unknown>)._clarification_answer_for) {
-                                    continue;
-                                  }
-                                  return m;
-                                }
-                                return undefined;
-                              })();
-                              const refreshText = (
-                                originalUserMessage
-                                  ? `recheck: ${originalUserMessage.content}`
-                                  : "recheck"
-                              );
-                              const clarification = metadata?._planner_clarification;
-                              const showClarification =
-                                Boolean(clarification) && isLastAssistant && !pendingConfirmation;
-                              const clarificationErrorMessage =
-                                clarificationError &&
-                                clarification &&
-                                clarificationError.sessionId === activeSession.session.id &&
-                                clarificationError.clarificationId === clarification.clarification_id
-                                  ? clarificationError.message
-                                  : undefined;
-                              return (
-                                <article
-                                  className={`message-card ${message.role === "user" ? "user" : "assistant"}${
-                                    message.role === "assistant" && revealMessageIdsRef.current.has(message.id)
-                                      ? " message-reveal"
-                                      : ""
-                                  }`}
-                                  id={messageElementId(message.id)}
-                                  key={message.id}
-                                >
-                                  {message.role === "assistant" ? (
-                                    <MarkdownMessage content={message.content} />
-                                  ) : (
-                                    <p className="message-body">{message.content}</p>
-                                  )}
-                                  {messageAttachments.length ? (
-                                    <div className="message-attachments">
-                                      {messageAttachments.map((attachment) => {
-                                        const sizeLabel = formatAttachmentSize(attachment.size_bytes);
-                                        return (
-                                          <button
-                                            className="message-attachment"
-                                            key={attachment.upload_id}
-                                            onClick={() => void viewUpload(attachment.upload_id)}
-                                            title={`View ${attachment.filename}`}
-                                            type="button"
-                                          >
-                                            <Paperclip aria-hidden="true" size={12} />
-                                            <span className="message-attachment-name">{attachment.filename}</span>
-                                            {sizeLabel ? <span className="message-attachment-size">{sizeLabel}</span> : null}
-                                          </button>
-                                        );
-                                      })}
-                                    </div>
-                                  ) : null}
-                                  {message.role === "assistant" ? (
-                                    <StructuredBlocksRenderer
-                                      blocks={metadata?.structured_blocks}
-                                      onRefreshFromSource={
-                                        // PR-3 #23 + High #5 review fix:
-                                        // only show on the most recent
-                                        // assistant message; send the
-                                        // original question prefixed with
-                                        // "recheck:" so R1 arms AND the
-                                        // model knows WHAT to re-verify.
-                                        isLastAssistant
-                                          ? () => void sendMessage(refreshText)
-                                          : undefined
-                                      }
-                                      refreshDisabled={chatBusy}
-                                    />
-                                  ) : null}
-                                  {message.role === "assistant" && message.content.trim() ? (
-                                    <div className="message-actions">
-                                      <button
-                                        aria-label="Copy message"
-                                        className="message-action-button"
-                                        onClick={() => {
-                                          void navigator.clipboard?.writeText(message.content);
-                                          setCopiedMessageId(message.id);
-                                          window.setTimeout(
-                                            () => setCopiedMessageId((current) => (current === message.id ? null : current)),
-                                            1500,
-                                          );
-                                        }}
-                                        title="Copy"
-                                        type="button"
-                                      >
-                                        <Copy size={14} aria-hidden="true" />
-                                        <span>{copiedMessageId === message.id ? "Copied" : "Copy"}</span>
-                                      </button>
-                                    </div>
-                                  ) : null}
-                                  {showClarification && clarification && activeSession ? (
-                                    <ClarificationCard
-                                      clarification={clarification}
-                                      disabled={chatBusy}
-                                      errorMessage={clarificationErrorMessage}
-                                      onSubmit={async (answer) => {
-                                        await handleClarificationSubmit(
-                                          activeSession.session.id,
-                                          clarification.clarification_id,
-                                          answer,
-                                        );
-                                      }}
-                                    />
-                                  ) : null}
-                                  {isLastAssistant && promptOptions.length > 0 && !pendingConfirmation && !showClarification ? (
-                                    <div className="prompt-option-chips">
-                                      {promptOptions.map((option) => (
-                                        <button
-                                          className="prompt-option-chip"
-                                          disabled={chatBusy}
-                                          key={option.value}
-                                          onClick={() => void sendMessage(option.value)}
-                                          type="button"
-                                        >
-                                          {option.label}
-                                        </button>
-                                      ))}
-                                    </div>
-                                  ) : null}
-                                  {toolCalls.length ? (
-                                    (() => {
-                                      const fallbackCount = toolCalls.filter(
-                                        (tc) => tc.metadata?.via_fallback,
-                                      ).length;
-                                      return (
-                                        <p className="tool-note">
-                                          Workspace reads executed: {toolCalls.length}
-                                          {fallbackCount > 0 ? (
-                                            <span
-                                              className="tool-badge tool-badge-fallback"
-                                              title="Some calls bypassed the gws CLI and went straight to Google's REST API because the CLI was unavailable or failed. The data is real, just sourced differently."
-                                            >
-                                              {fallbackCount} via REST fallback
-                                            </span>
-                                          ) : null}
-                                        </p>
-                                      );
-                                    })()
-                                  ) : null}
-                                </article>
-                              );
-                            })}
-                            {chatBusy && !pendingConfirmation ? <ThinkingIndicator /> : null}
-                            {pendingConfirmationPanel ? <div className="transcript-confirmation">{pendingConfirmationPanel}</div> : null}
-                            <div className="transcript-bottom-anchor" ref={transcriptBottomAnchorRef} aria-hidden="true" />
+              <section className="gw-chat-pane">
+                {chatBootstrapping && !activeSession ? (
+                  <div className="gw-chat-loading" aria-busy="true" aria-label="Loading conversation">
+                    {chatNoticeStack}
+                    <div className="gw-chat-skeleton sq">
+                      <div className="gw-chat-skeleton-row">
+                        <div className="gw-chat-skeleton-avatar" />
+                        <div className="gw-chat-skeleton-lines">
+                          <div className="gw-chat-skeleton-line" style={{ width: "68%" }} />
+                          <div className="gw-chat-skeleton-line gw-chat-skeleton-line--sub" style={{ width: "42%" }} />
                         </div>
                       </div>
-
-                      {!isPhone ? composerForm : null}
-                      </>
-                      ) : (
-                        <div className={`chat-empty-cluster ${isPhone ? "gw-phone-empty-cluster" : ""}`}>
-                          <h1 className="greeting-headline">
-                            <Sparkles className="greeting-mark" size={26} aria-hidden="true" />
-                            <span>{greeting}</span>
-                          </h1>
-                          {!isPhone ? composerForm : null}
-                          {!isPhone && chatBusy ? <ThinkingIndicator /> : null}
-                          <div className="starter-grid">
-                            {starterPrompts.map((prompt) => (
-                              <button
-                                className="starter-button"
-                                key={prompt}
-                                onClick={() => void sendMessage(prompt)}
-                                type="button"
-                              >
-                                {prompt}
-                              </button>
-                            ))}
-                          </div>
+                      <div className="gw-chat-skeleton-row">
+                        <div className="gw-chat-skeleton-avatar" />
+                        <div className="gw-chat-skeleton-lines">
+                          <div className="gw-chat-skeleton-line" style={{ width: "84%" }} />
+                          <div className="gw-chat-skeleton-line gw-chat-skeleton-line--sub" style={{ width: "54%" }} />
                         </div>
-                      )
-                    ) : null}
+                      </div>
+                      <div className="gw-chat-skeleton-row">
+                        <div className="gw-chat-skeleton-avatar" />
+                        <div className="gw-chat-skeleton-lines">
+                          <div className="gw-chat-skeleton-line" style={{ width: "58%" }} />
+                        </div>
+                      </div>
+                    </div>
                   </div>
-                  {isPhone && activeSession ? composerForm : null}
-                  {isPhone && activeSession && !activeSession.messages.length && chatBusy ? <ThinkingIndicator /> : null}
-                </div>
+                ) : null}
+
+                {!activeSession && !chatBootstrapping && chatNoticeStack ? (
+                  <div className="gw-empty-stage">
+                    <div className="gw-empty-cluster">{chatNoticeStack}</div>
+                  </div>
+                ) : null}
+
+                {activeSession ? (
+                  activeSession.messages.length ? (
+                    <>
+                      <ChatTranscript
+                        approvalCard={approvalCardNode}
+                        bottomAnchorRef={transcriptBottomAnchorRef}
+                        chatBusy={chatBusy}
+                        clarificationError={clarificationError}
+                        copiedMessageId={copiedMessageId}
+                        hasPendingConfirmation={Boolean(pendingConfirmation)}
+                        inlineTlxOffer={inlineTlxOffer}
+                        isPhone={isPhone}
+                        messages={activeSession.messages}
+                        notices={chatNoticeStack}
+                        onClarificationSubmit={handleClarificationSubmit}
+                        onCopyMessage={(message) => {
+                          void navigator.clipboard?.writeText(message.content);
+                          setCopiedMessageId(message.id);
+                          window.setTimeout(
+                            () => setCopiedMessageId((current) => (current === message.id ? null : current)),
+                            1500,
+                          );
+                        }}
+                        onDismissWorkloadOffer={() => setInlineTlxOffer(null)}
+                        onNavigateWorkspace={handleNavigateWorkspace}
+                        onOpenWorkloadRating={(taskId) => setTlxPrompt({ taskId })}
+                        onSendMessage={(prompt) => void sendMessage(prompt)}
+                        onViewUpload={(uploadId) => void viewUpload(uploadId)}
+                        revealMessageIds={revealMessageIdsRef.current}
+                        sessionId={activeSession.session.id}
+                        toolCalls={activeSession.tool_calls}
+                        uncertainResultChip={uncertainResultChip}
+                        workingCard={workingCardNode}
+                      />
+                      {!isPhone && !pendingConfirmation ? buildComposer("conversation") : null}
+                    </>
+                  ) : (
+                    <EmptyChat
+                      actionPendingCount={actionPending.length}
+                      composer={!isPhone && !pendingConfirmation ? buildComposer("empty") : null}
+                      greeting={greeting}
+                      isPhone={isPhone}
+                      notices={chatNoticeStack}
+                      onOpenActions={() => handleSelectMode("actions")}
+                      onSendPrompt={(prompt) => void sendMessage(prompt)}
+                      urgentActionCount={urgentActionCount}
+                      workingIndicator={workingCardNode}
+                    />
+                  )
+                ) : null}
+
+                {isPhone && activeSession && !pendingConfirmation
+                  ? buildComposer(activeSession.messages.length ? "conversation" : "empty")
+                  : null}
               </section>
             </main>
           ) : null}

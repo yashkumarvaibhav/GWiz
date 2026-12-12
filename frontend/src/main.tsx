@@ -6,6 +6,7 @@ import "./theme/fonts.css";
 import "./theme/tokens.css";
 import "./styles.css";
 import "./components/shell/shell.css";
+import "./components/chat/chat.css";
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

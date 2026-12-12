@@ -17,6 +17,7 @@ from backend.api import access, actions, auth, sessions
 from backend.chat_engine import TurnResult
 from backend.config.config import get_settings
 from backend.core.action_classifier import ThreadScanOut, ThreadInsight
+from backend.legal import TERMS_VERSION
 from backend.persistence.db import connect, create_web_session, initialize_database, upsert_user_with_tokens
 from backend.services import action_scanner as scanner
 from backend.services.usage import usage
@@ -32,6 +33,10 @@ def browser():
 
 def credentials(name="priya.r", password=PASSWORD):
     return {"user_id": name, "password": password}
+
+
+def signup_data(*args, **kwargs):
+    return dict(credentials(*args, **kwargs), accept_terms=True)
 
 
 @pytest.fixture
@@ -89,9 +94,28 @@ def invited(link):
 @pytest.fixture
 def member(owner):
     client = invited(invite(owner)["link"])
-    result = client.post("/auth/signup", json=credentials())
+    result = client.post("/auth/signup", json=signup_data())
     assert result.status_code == 201
     return client
+
+
+def test_consent(owner):
+    assert owner.get("/auth/usage").json()["terms_current"] is False
+    client = invited(invite(owner)["link"])
+    for extra in ({}, {"accept_terms": False}):
+        response = client.post("/auth/signup", json=credentials() | extra)
+        assert response.status_code == 422
+        assert response.json()["detail"] == {"code": "terms_required"}
+    assert client.post("/auth/signup", json=credentials() | {"accept_terms": 1}).status_code == 422
+    assert client.post("/auth/signup", json=signup_data()).status_code == 201
+    assert client.get("/auth/usage").json()["terms_current"] is True
+    initialize_database()
+    with connect() as db:
+        row = db.execute("SELECT * FROM users WHERE user_id='priya.r'").fetchone()
+        assert row["terms_accepted_at"] == row["created_at"]
+        assert row["terms_version"] == TERMS_VERSION
+        db.execute("UPDATE users SET terms_version='older' WHERE user_id='priya.r'")
+    assert client.get("/auth/usage").json()["terms_current"] is False
 
 
 def test_off():
@@ -106,7 +130,7 @@ def test_off():
 def test_origins_and_invites(owner):
     client = browser()
     assert client.get("/auth/google/login").headers["location"] == SITE + "/?signin=1"
-    assert client.post("/auth/signup", json=credentials()).status_code == 403
+    assert client.post("/auth/signup", json=signup_data()).status_code == 403
     assert client.post("/auth/availability", json=credentials()).status_code == 403
     assert owner.post("/auth/logout", headers={"origin": SITE + ".evil"}).status_code == 403
     assert TestClient(main.app).post("/auth/logout").status_code == 403
@@ -129,7 +153,7 @@ def test_origins_and_invites(owner):
                 db.execute("UPDATE invites SET expires_at=0 WHERE id=?", (data["id"],))
         else:
             assert owner.post(f"/operator/invites/{data['id']}/revoke").status_code == 200
-        assert client.post("/auth/signup", json=credentials()).status_code == 403
+        assert client.post("/auth/signup", json=signup_data()).status_code == 403
         assert client.get("/auth/invite").status_code == 403
         assert client.get(data["link"]).headers["location"].endswith("expired" if flag == "expired" else "invalid")
     assert {i["status"] for i in owner.get("/operator/invites").json()} == {"expired", "revoked"}
@@ -149,7 +173,7 @@ def test_race(owner, monkeypatch):
     monkeypatch.setattr(access, "password_hash", rendezvous)
 
     def signup(i):
-        return clients[i].post("/auth/signup", json=credentials(f"user{i}")).status_code
+        return clients[i].post("/auth/signup", json=signup_data(f"user{i}")).status_code
 
     with ThreadPoolExecutor(2) as pool:
         assert sorted(pool.map(signup, range(2))) == [201, 403]
@@ -161,12 +185,12 @@ def test_race(owner, monkeypatch):
 def test_validation(owner):
     client = invited(invite(owner, 2)["link"])
     for bad in ("ab", "a" * 33, "abc/", "name@", "üser"):
-        assert client.post("/auth/signup", json=credentials(bad)).status_code == 422
+        assert client.post("/auth/signup", json=signup_data(bad)).status_code == 422
     for bad in ("short", "Password123", "x" * 129):
-        assert client.post("/auth/signup", json=credentials(password=bad)).status_code == 422
-    assert client.post("/auth/signup", json=credentials("PRIYA.R")).status_code == 201
+        assert client.post("/auth/signup", json=signup_data(password=bad)).status_code == 422
+    assert client.post("/auth/signup", json=signup_data("PRIYA.R")).status_code == 201
     client = invited(invite(owner)["link"])
-    assert client.post("/auth/signup", json=credentials()).status_code == 409
+    assert client.post("/auth/signup", json=signup_data()).status_code == 409
     for _ in range(30):
         assert client.post("/auth/availability", json=credentials()).json() == {"available": False}
     assert client.post("/auth/availability", json=credentials()).status_code == 429
@@ -258,7 +282,7 @@ def test_binding(member, owner, monkeypatch):
     assert oauth(member, "unique-subject").endswith("login=success")
     assert owner.get("/operator/people").json()[0]["email"] == "p•••@example.org"
     other = invited(invite(owner)["link"])
-    assert other.post("/auth/signup", json=credentials("other")).status_code == 201
+    assert other.post("/auth/signup", json=signup_data("other")).status_code == 201
     assert oauth(other, "unique-subject").endswith("google_account_used")
     assert member.post("/auth/account/delete", json={"confirmation": "DELETE"}).status_code == 204
     assert oauth(other, "unique-subject").endswith("google_account_used")
@@ -412,7 +436,7 @@ def test_secret_redaction_and_expiry(member, owner):
     import logging
 
     value = secrets.token_urlsafe(120)
-    response = member.post("/auth/signup", json=credentials(password=value))
+    response = member.post("/auth/signup", json=signup_data(password=value))
     assert response.status_code == 422 and value not in response.text
     record = logging.makeLogRecord({"args": ("client", "GET", "/invite/" + value + "?state=" + value, "1.1", 303)})
     assert main._PathOnlyAccessLog().filter(record)

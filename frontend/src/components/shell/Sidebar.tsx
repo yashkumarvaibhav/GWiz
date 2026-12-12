@@ -536,7 +536,7 @@ export function Sidebar({
             >
               <div className="gw-account-avatar">{renderAvatar()}</div>
               <div className="gw-account-meta">
-                <div className="gw-account-name el">{displayName}</div>
+                <div className="gw-account-name el">{inviteOnly && !showInvitesNav && usage?.user_id ? usage.user_id : displayName}</div>
                 <div className="gw-account-email el">{user.email}</div>
               </div>
             </button>
@@ -557,7 +557,7 @@ export function Sidebar({
           <>
             <div className="gw-account-avatar">{renderAvatar()}</div>
             <div className="gw-account-meta">
-              <div className="gw-account-name el">{displayName}</div>
+              <div className="gw-account-name el">{inviteOnly && !showInvitesNav && usage?.user_id ? usage.user_id : displayName}</div>
               <div className="gw-account-email el">{user.email}</div>
             </div>
             <button

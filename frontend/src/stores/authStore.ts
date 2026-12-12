@@ -55,6 +55,10 @@ function formatError(error: unknown): string {
 }
 
 
+function accountUsage(usage: UsageInfo | null, operator: boolean): UsageInfo | null {
+  return operator && usage ? { ...usage, limit: null, remaining: null } : usage;
+}
+
 function applyAuthPayload(
   set: (state: Partial<AuthStore>) => void,
   payload: AuthMeResponse,
@@ -70,7 +74,7 @@ function applyAuthPayload(
     configLoaded: true,
     isOperator: Boolean(payload.is_operator),
     accountDisabled: false,
-    usage,
+    usage: accountUsage(usage, Boolean(payload.is_operator)),
     error: null,
   });
 }
@@ -133,7 +137,7 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
       return null;
     }
     try {
-      const usage = await fetchUsage();
+      const usage = accountUsage(await fetchUsage(), get().isOperator);
       set({ usage });
       return usage;
     } catch {
@@ -141,6 +145,7 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
     }
   },
   markDailyLimitReached: (resetAt?: string) => {
+    if (get().isOperator) return;
     const current = get().usage;
     if (current) {
       set({

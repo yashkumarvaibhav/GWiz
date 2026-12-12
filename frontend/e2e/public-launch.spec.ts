@@ -4,7 +4,7 @@ import { expect, test } from "./fixtures";
 
 const legalPages = [
   { path: "/privacy", title: "Privacy Policy", section: "Retention and deletion", effectiveDate: "2026-12-12" },
-  { path: "/terms", title: "Terms of Service", section: "Suspension and termination", effectiveDate: "2026-12-11" },
+  { path: "/terms", title: "Terms of Service", section: "Suspension and termination", effectiveDate: "2026-12-12" },
 ];
 
 function screenshotPath(testInfo: TestInfo, name: string): string {

@@ -11,6 +11,95 @@ export type AuthMeResponse = {
   user: UserProfile;
   scopes: string[];
   recommended_scopes: string[];
+  invite_only?: boolean;
+  is_operator?: boolean;
+};
+
+export type AuthConfigResponse = {
+  invite_only: boolean;
+};
+
+export type InviteBannerInfo = {
+  inviter: string;
+  note: string;
+  expires_at: number;
+  max_uses: number;
+};
+
+export type InviteQueryFlag = "open" | "used" | "expired" | "invalid";
+
+export type AuthErrorFlag =
+  | "wrong_google_account"
+  | "google_account_used"
+  | "session_expired"
+  | "invalid_google_account"
+  | "access_denied";
+
+export type SigninResponse = {
+  user_id: string;
+  connected: boolean;
+  disabled: boolean;
+};
+
+export type SignupResponse = {
+  user_id: string;
+  connected: boolean;
+};
+
+export type UsageInfo = {
+  used: number;
+  limit: number | null;
+  remaining: number | null;
+  reset_at: string;
+  user_id: string | null;
+  connected: boolean;
+};
+
+export type OperatorStats = {
+  google_accounts: number;
+  ai_today: number;
+  open_invites: number;
+};
+
+export type OperatorInviteStatus = "open" | "used" | "expired" | "revoked";
+
+export type OperatorInviteItem = {
+  id: string;
+  inviter: string;
+  label: string;
+  note: string;
+  created_at: number;
+  expires_at: number;
+  max_uses: number;
+  revoked: number;
+  uses: number;
+  status: OperatorInviteStatus;
+};
+
+export type OperatorCreateInvitePayload = {
+  label: string;
+  note: string;
+  days: 3 | 7 | 14;
+  max_uses: number;
+};
+
+export type OperatorCreateInviteResponse = {
+  id: string;
+  link: string;
+  email_text: string;
+  expires_at: number;
+};
+
+export type OperatorPersonStatus = "active" | "limit_reached" | "disabled" | "deleted_blocked";
+
+export type OperatorPersonItem = {
+  id: string;
+  user_id: string | null;
+  invite_label: string | null;
+  email: string | null;
+  ai_today: number | null;
+  status: OperatorPersonStatus;
+  deleted_at?: string;
 };
 
 export type ScopeUpgradeResponse = {

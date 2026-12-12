@@ -1,0 +1,787 @@
+import { type FormEvent, useEffect, useState } from "react";
+
+import {
+  checkResetToken,
+  checkUserIdAvailability,
+  RequestError,
+  signinWithPassword,
+  signupWithInvite,
+  submitPasswordReset,
+} from "../../api";
+import type { InviteBannerInfo, SigninResponse } from "../../types";
+import approveKeyImg from "../landing/assets/approve-key.webp";
+import { Wordmark } from "../shell/BrandMark";
+import {
+  evaluatePasswordStrength,
+  extractInviteToken,
+  formatIstShortDate,
+  formatIstWeekdayDate,
+  rememberInviteInviter,
+  USER_ID_PATTERN,
+} from "./inviteUtils";
+import "./invite.css";
+
+type CardShellProps = {
+  label: string;
+  headerHint?: string;
+  headerActionLabel: string;
+  onHeaderAction: () => void;
+  onGoHome: () => void;
+  glow?: boolean;
+  children: React.ReactNode;
+};
+
+function AuthCardShell({
+  label,
+  headerHint,
+  headerActionLabel,
+  onHeaderAction,
+  onGoHome,
+  glow = false,
+  children,
+}: CardShellProps) {
+  return (
+    <div className="inv-page">
+      <section aria-label={label} className="inv-card sq">
+        {glow ? <div aria-hidden="true" className="inv-card-glow" /> : null}
+        <header className="inv-card-header">
+          <button
+            aria-label="GWiz home"
+            className="inv-brand-btn"
+            onClick={onGoHome}
+            type="button"
+          >
+            <Wordmark size="drawer" />
+          </button>
+          <div className="gw-spacer" />
+          {headerHint ? <span className="inv-header-hint">{headerHint}</span> : null}
+          <button className="inv-header-link" onClick={onHeaderAction} type="button">
+            {headerActionLabel}
+          </button>
+        </header>
+        {children}
+      </section>
+    </div>
+  );
+}
+
+function PasswordStrengthMeter({ password }: { password: string }) {
+  const strength = evaluatePasswordStrength(password);
+  const segClass = (idx: number) => {
+    if (idx >= strength.score) return "inv-strength-seg";
+    return `inv-strength-seg inv-strength-seg--${strength.tone === "idle" ? "ok" : strength.tone}`;
+  };
+  return (
+    <span className="inv-strength-row">
+      <span aria-hidden="true" className="inv-strength-segs">
+        {[0, 1, 2, 3].map((idx) => (
+          <span className={segClass(idx)} key={idx} />
+        ))}
+      </span>
+      <span className="inv-strength-label">{strength.label}</span>
+    </span>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 1. Sign up without an invite ("GWiz is invite-only for now")
+// ---------------------------------------------------------------------------
+
+type InviteOnlyGateProps = {
+  onGoHome: () => void;
+  onGoSignIn: () => void;
+};
+
+export function InviteOnlyGate({ onGoHome, onGoSignIn }: InviteOnlyGateProps) {
+  const [linkInput, setLinkInput] = useState("");
+  const [error, setError] = useState("");
+
+  const handleSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    const token = extractInviteToken(linkInput);
+    if (!token) {
+      setError("Paste the invite link someone sent you (for example https://trygwiz.live/invite/…).");
+      return;
+    }
+    setError("");
+    window.location.assign(`/invite/${encodeURIComponent(token)}`);
+  };
+
+  return (
+    <AuthCardShell
+      headerActionLabel="Sign in"
+      headerHint="Have an account?"
+      label="Sign up without an invite"
+      onGoHome={onGoHome}
+      onHeaderAction={onGoSignIn}
+    >
+      <form className="inv-card-body inv-card-body--centered" onSubmit={handleSubmit}>
+        <img alt="" className="inv-key-thumb" height={96} src={approveKeyImg} width={96} />
+        <h1 className="inv-h1">GWiz is invite-only for now</h1>
+        <p className="inv-lead">
+          It’s a private preview. Sign up opens from an invite link; if someone sent you one, open it or paste it here.
+        </p>
+        {error ? (
+          <div className="inv-alert sq" role="alert">
+            {error}
+          </div>
+        ) : null}
+        <label className="inv-field">
+          Invite link
+          <span className="inv-inline-row">
+            <input
+              aria-label="Invite link"
+              className={`inv-input sq ${error ? "invalid" : ""}`}
+              onChange={(event) => {
+                setLinkInput(event.target.value);
+                if (error) setError("");
+              }}
+              placeholder="https://trygwiz.live/invite/…"
+              type="text"
+              value={linkInput}
+            />
+            <button className="gw-btn gw-btn-primary sq inv-inline-btn" type="submit">
+              Continue
+            </button>
+          </span>
+        </label>
+        <p className="inv-footnote inv-footnote--md">
+          No invite? Ask for one at <a href="mailto:support@trygwiz.live">support@trygwiz.live</a>.
+        </p>
+      </form>
+    </AuthCardShell>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 2. Sign up step 1 ("Create your account")
+// ---------------------------------------------------------------------------
+
+type SignupStep1Props = {
+  inviteInfo: InviteBannerInfo;
+  onGoHome: () => void;
+  onGoSignIn: () => void;
+  onInviteExpired: () => void;
+  onSignedUp: (userId: string) => void;
+};
+
+type AvailabilityState =
+  | { status: "idle" }
+  | { status: "checking" }
+  | { status: "available" }
+  | { status: "taken" }
+  | { status: "invalid"; message: string };
+
+export function SignupStep1Screen({
+  inviteInfo,
+  onGoHome,
+  onGoSignIn,
+  onInviteExpired,
+  onSignedUp,
+}: SignupStep1Props) {
+  const [userId, setUserId] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [availability, setAvailability] = useState<AvailabilityState>({ status: "idle" });
+  const [formError, setFormError] = useState("");
+  const [confirmTouched, setConfirmTouched] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const trimmed = userId.trim();
+    if (!trimmed) {
+      setAvailability({ status: "idle" });
+      return undefined;
+    }
+    if (!USER_ID_PATTERN.test(trimmed)) {
+      setAvailability({
+        status: "invalid",
+        message: "Use 3–32 letters, numbers, dots, underscores or hyphens.",
+      });
+      return undefined;
+    }
+
+    let cancelled = false;
+    setAvailability({ status: "checking" });
+    const timer = window.setTimeout(() => {
+      void checkUserIdAvailability(trimmed)
+        .then((res) => {
+          if (cancelled) return;
+          setAvailability({ status: res.available ? "available" : "taken" });
+        })
+        .catch((err) => {
+          if (cancelled) return;
+          if (err instanceof RequestError && err.status === 403) {
+            onInviteExpired();
+            return;
+          }
+          setAvailability({ status: "idle" });
+        });
+    }, 220);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [userId, onInviteExpired]);
+
+  const strength = evaluatePasswordStrength(password);
+  const confirmMismatch = confirmTouched && confirm.length > 0 && confirm !== password;
+
+  const handleSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    const trimmedUserId = userId.trim();
+    if (!USER_ID_PATTERN.test(trimmedUserId)) {
+      setAvailability({
+        status: "invalid",
+        message: "Use 3–32 letters, numbers, dots, underscores or hyphens.",
+      });
+      return;
+    }
+    if (availability.status === "taken") {
+      setFormError("That user ID is already taken. Choose another.");
+      return;
+    }
+    if (!strength.valid) {
+      setFormError(strength.label);
+      return;
+    }
+    if (password !== confirm) {
+      setConfirmTouched(true);
+      setFormError("Passwords don’t match.");
+      return;
+    }
+
+    setBusy(true);
+    setFormError("");
+    try {
+      const res = await signupWithInvite(trimmedUserId, password);
+      rememberInviteInviter(inviteInfo.inviter);
+      onSignedUp(res.user_id);
+    } catch (err) {
+      if (err instanceof RequestError) {
+        if (err.status === 403) {
+          onInviteExpired();
+          return;
+        }
+        if (err.status === 409) {
+          setAvailability({ status: "taken" });
+          setFormError("That user ID is already taken. Choose another.");
+          setBusy(false);
+          return;
+        }
+        if (err.status === 422) {
+          setFormError(err.message || "Choose a less common password of 10 to 128 characters.");
+          setBusy(false);
+          return;
+        }
+        if (err.status === 429) {
+          setFormError("Too many attempts. Please wait a minute and try again.");
+          setBusy(false);
+          return;
+        }
+      }
+      setFormError("Couldn’t create your account right now. Please try again.");
+      setBusy(false);
+    }
+  };
+
+  const weekdayExpiry = formatIstWeekdayDate(inviteInfo.expires_at);
+  const shortExpiry = formatIstShortDate(inviteInfo.expires_at);
+  const usesText =
+    inviteInfo.max_uses === 1 ? "works for one account" : `allows ${inviteInfo.max_uses} accounts`;
+
+  return (
+    <AuthCardShell
+      glow
+      headerActionLabel="Sign in"
+      headerHint="Have an account?"
+      label="Sign up, step 1"
+      onGoHome={onGoHome}
+      onHeaderAction={onGoSignIn}
+    >
+      <form className="inv-card-body" onSubmit={(event) => void handleSubmit(event)}>
+        <div className="inv-steps-bar">
+          <span className="inv-step-pip active" />
+          <span className="inv-step-pip" />
+          <span className="inv-step-label">Step 1 of 2</span>
+        </div>
+
+        <h1 className="inv-h1">Create your account</h1>
+
+        <div className="inv-invite-chip sq">
+          <strong>Invite from {inviteInfo.inviter}</strong>
+          <span className="inv-chip-desktop">
+            {" "}· valid until {weekdayExpiry} · {usesText}
+          </span>
+          <span className="inv-chip-phone">
+            {" "}· until {shortExpiry}
+          </span>
+        </div>
+
+        {formError ? (
+          <div className="inv-alert sq" role="alert">
+            {formError}
+          </div>
+        ) : null}
+
+        <label className="inv-field">
+          User ID
+          <input
+            autoCapitalize="none"
+            autoComplete="username"
+            autoCorrect="off"
+            className={`inv-input sq ${availability.status === "taken" || availability.status === "invalid" ? "invalid" : ""}`}
+            disabled={busy}
+            maxLength={32}
+            onChange={(event) => {
+              setUserId(event.target.value);
+              if (formError) setFormError("");
+            }}
+            placeholder="priya.r"
+            spellCheck={false}
+            type="text"
+            value={userId}
+          />
+          {availability.status === "available" ? (
+            <span className="inv-field-msg inv-field-msg--ok">Available</span>
+          ) : availability.status === "taken" ? (
+            <span className="inv-field-msg inv-field-msg--err">Already taken</span>
+          ) : availability.status === "invalid" ? (
+            <span className="inv-field-msg inv-field-msg--err">{availability.message}</span>
+          ) : availability.status === "checking" ? (
+            <span className="inv-field-msg inv-field-msg--muted">Checking…</span>
+          ) : null}
+        </label>
+
+        <label className="inv-field">
+          Password
+          <input
+            autoComplete="new-password"
+            className={`inv-input sq ${password.length > 0 && !strength.valid ? "invalid" : ""}`}
+            disabled={busy}
+            maxLength={128}
+            onChange={(event) => {
+              setPassword(event.target.value);
+              if (formError) setFormError("");
+            }}
+            type="password"
+            value={password}
+          />
+          <PasswordStrengthMeter password={password} />
+        </label>
+
+        <label className="inv-field">
+          Confirm password
+          <input
+            autoComplete="new-password"
+            className={`inv-input sq ${confirmMismatch ? "invalid" : ""}`}
+            disabled={busy}
+            maxLength={128}
+            onBlur={() => setConfirmTouched(true)}
+            onChange={(event) => {
+              setConfirm(event.target.value);
+              if (formError) setFormError("");
+            }}
+            type="password"
+            value={confirm}
+          />
+          {confirmMismatch ? (
+            <span className="inv-field-msg inv-field-msg--err">Passwords don’t match.</span>
+          ) : null}
+        </label>
+
+        <button
+          className="gw-btn gw-btn-primary sq inv-submit-btn"
+          disabled={busy}
+          type="submit"
+        >
+          {busy ? "Creating account…" : "Continue"}
+        </button>
+
+        <p className="inv-footnote">
+          Next you’ll connect one Google account. It stays linked to this GWiz account. By continuing you agree to the{" "}
+          <a href="/terms">Terms</a> and <a href="/privacy">Privacy policy</a>.
+        </p>
+      </form>
+    </AuthCardShell>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 3. Sign in ("Welcome back")
+// ---------------------------------------------------------------------------
+
+type SigninScreenProps = {
+  initialUserId?: string;
+  notice?: string | null;
+  bannerError?: string | null;
+  onGoHome: () => void;
+  onGoSignUp: () => void;
+  onSignedIn: (res: SigninResponse) => void;
+  onLocked: (userId: string, retryAt: number) => void;
+};
+
+export function SigninScreen({
+  initialUserId = "",
+  notice = null,
+  bannerError = null,
+  onGoHome,
+  onGoSignUp,
+  onSignedIn,
+  onLocked,
+}: SigninScreenProps) {
+  const [userId, setUserId] = useState(initialUserId);
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState<string | null>(bannerError);
+  const [passwordInvalid, setPasswordInvalid] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (initialUserId) {
+      setUserId(initialUserId);
+    }
+  }, [initialUserId]);
+
+  const handleSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    const trimmed = userId.trim();
+    if (!USER_ID_PATTERN.test(trimmed) || !password) {
+      setError("Enter your user ID and password.");
+      setPasswordInvalid(!password);
+      return;
+    }
+
+    setBusy(true);
+    setError(null);
+    setPasswordInvalid(false);
+    try {
+      const res = await signinWithPassword(trimmed, password);
+      onSignedIn(res);
+    } catch (err) {
+      if (err instanceof RequestError) {
+        if (err.status === 401 && err.code === "invalid_credentials") {
+          const triesLeft = typeof err.detailData?.tries_left === "number" ? err.detailData.tries_left : null;
+          if (triesLeft !== null) {
+            setError(
+              `That user ID and password don’t match. ${triesLeft} ${triesLeft === 1 ? "try" : "tries"} left before a 15-minute pause.`,
+            );
+          } else {
+            setError("That user ID and password don’t match.");
+          }
+          setPasswordInvalid(true);
+          setBusy(false);
+          return;
+        }
+        if (err.status === 429 && err.code === "locked") {
+          const retryAt =
+            typeof err.detailData?.retry_at === "number"
+              ? err.detailData.retry_at
+              : Math.floor(Date.now() / 1000) + 900;
+          onLocked(trimmed.toLowerCase(), retryAt);
+          return;
+        }
+        if (err.status === 429) {
+          setError("Too many sign-in attempts. Please wait a minute and try again.");
+          setBusy(false);
+          return;
+        }
+      }
+      setError("Couldn’t sign you in right now. Please try again.");
+      setBusy(false);
+    }
+  };
+
+  return (
+    <AuthCardShell
+      headerActionLabel="Sign up"
+      headerHint="New here?"
+      label="Sign in"
+      onGoHome={onGoHome}
+      onHeaderAction={onGoSignUp}
+    >
+      <form className="inv-card-body inv-card-body--centered" onSubmit={(event) => void handleSubmit(event)}>
+        <h1 className="inv-h1">Welcome back</h1>
+
+        {notice ? (
+          <div className="inv-success-alert sq" role="status">
+            {notice}
+          </div>
+        ) : null}
+
+        {error ? (
+          <div className="inv-alert sq" role="alert">
+            {error}
+          </div>
+        ) : null}
+
+        <label className="inv-field">
+          User ID
+          <input
+            autoCapitalize="none"
+            autoComplete="username"
+            autoCorrect="off"
+            className="inv-input sq"
+            disabled={busy}
+            maxLength={32}
+            onChange={(event) => {
+              setUserId(event.target.value);
+              if (error) setError(null);
+            }}
+            spellCheck={false}
+            type="text"
+            value={userId}
+          />
+        </label>
+
+        <label className="inv-field">
+          Password
+          <input
+            autoComplete="current-password"
+            className={`inv-input sq ${passwordInvalid ? "invalid" : ""}`}
+            disabled={busy}
+            maxLength={128}
+            onChange={(event) => {
+              setPassword(event.target.value);
+              if (passwordInvalid) setPasswordInvalid(false);
+              if (error) setError(null);
+            }}
+            type="password"
+            value={password}
+          />
+        </label>
+
+        <button
+          className="gw-btn gw-btn-primary sq inv-submit-btn"
+          disabled={busy}
+          type="submit"
+        >
+          {busy ? "Signing in…" : "Sign in"}
+        </button>
+
+        <p className="inv-footnote inv-footnote--md">
+          Forgot your password? Ask the person who invited you for a reset link.
+        </p>
+      </form>
+    </AuthCardShell>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 4. Password reset & owner one-time setup (#reset=<token>)
+// ---------------------------------------------------------------------------
+
+type ResetPasswordScreenProps = {
+  token: string;
+  onGoHome: () => void;
+  onGoSignIn: (userId?: string, notice?: string) => void;
+  onInvalidLink: () => void;
+};
+
+export function ResetPasswordScreen({
+  token,
+  onGoHome,
+  onGoSignIn,
+  onInvalidLink,
+}: ResetPasswordScreenProps) {
+  const [checking, setChecking] = useState(true);
+  const [needsUserId, setNeedsUserId] = useState(false);
+  const [userId, setUserId] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [confirmTouched, setConfirmTouched] = useState(false);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    setChecking(true);
+    setError("");
+    void checkResetToken(token)
+      .then((res) => {
+        if (cancelled) return;
+        setNeedsUserId(res.needs_user_id);
+        setChecking(false);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        if (err instanceof RequestError && err.status === 400) {
+          onInvalidLink();
+          return;
+        }
+        setError("Unable to verify this link. Please try again.");
+        setChecking(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [token, onInvalidLink]);
+
+  const strength = evaluatePasswordStrength(password);
+  const confirmMismatch = confirmTouched && confirm.length > 0 && confirm !== password;
+  const userIdInvalid = needsUserId && userId.trim().length > 0 && !USER_ID_PATTERN.test(userId.trim());
+
+  const handleSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    const trimmedUserId = userId.trim();
+    if (needsUserId && !USER_ID_PATTERN.test(trimmedUserId)) {
+      setError("Choose a user ID of 3–32 letters, numbers, dots, underscores or hyphens.");
+      return;
+    }
+    if (!strength.valid) {
+      setError(strength.label);
+      return;
+    }
+    if (password !== confirm) {
+      setConfirmTouched(true);
+      setError("Passwords don’t match.");
+      return;
+    }
+
+    setBusy(true);
+    setError("");
+    try {
+      const res = await submitPasswordReset(token, password, needsUserId ? trimmedUserId : undefined);
+      onGoSignIn(
+        res.user_id,
+        needsUserId
+          ? "Sign-in saved. Sign in with your user ID and password."
+          : "Password updated. Sign in with your new password.",
+      );
+    } catch (err) {
+      if (err instanceof RequestError) {
+        if (err.status === 400) {
+          onInvalidLink();
+          return;
+        }
+        if (err.status === 409) {
+          setError("That user ID is already taken. Choose another.");
+          setBusy(false);
+          return;
+        }
+        if (err.status === 422) {
+          if (err.message.toLowerCase().includes("user id")) {
+            setNeedsUserId(true);
+          }
+          setError(err.message || "Check your user ID and password.");
+          setBusy(false);
+          return;
+        }
+        if (err.status === 429) {
+          setError("Too many attempts. Please wait a minute and try again.");
+          setBusy(false);
+          return;
+        }
+      }
+      setError("Couldn’t save your password right now. Please try again.");
+      setBusy(false);
+    }
+  };
+
+  const title = needsUserId ? "Set up your sign-in" : "Set a new password";
+
+  return (
+    <AuthCardShell
+      glow
+      headerActionLabel="Sign in"
+      label={title}
+      onGoHome={onGoHome}
+      onHeaderAction={() => onGoSignIn()}
+    >
+      {checking ? (
+        <div className="inv-card-body inv-card-body--centered">
+          <h1 className="inv-h1">Checking your link…</h1>
+          <p className="inv-lead">Hold on a second while we verify your reset link.</p>
+        </div>
+      ) : (
+        <form className="inv-card-body" onSubmit={(event) => void handleSubmit(event)}>
+          <h1 className="inv-h1">{title}</h1>
+
+          {needsUserId ? (
+            <p className="inv-lead">Choose a user ID and password for your account.</p>
+          ) : (
+            <p className="inv-lead">Choose a new password. Your other sessions will be signed out.</p>
+          )}
+
+          {error ? (
+            <div className="inv-alert sq" role="alert">
+              {error}
+            </div>
+          ) : null}
+
+          {needsUserId ? (
+            <label className="inv-field">
+              User ID
+              <input
+                autoCapitalize="none"
+                autoComplete="username"
+                autoCorrect="off"
+                className={`inv-input sq ${userIdInvalid ? "invalid" : ""}`}
+                disabled={busy}
+                maxLength={32}
+                onChange={(event) => {
+                  setUserId(event.target.value);
+                  if (error) setError("");
+                }}
+                placeholder="yash"
+                spellCheck={false}
+                type="text"
+                value={userId}
+              />
+              {userIdInvalid ? (
+                <span className="inv-field-msg inv-field-msg--err">
+                  Use 3–32 letters, numbers, dots, underscores or hyphens.
+                </span>
+              ) : null}
+            </label>
+          ) : null}
+
+          <label className="inv-field">
+            Password
+            <input
+              autoComplete="new-password"
+              className={`inv-input sq ${password.length > 0 && !strength.valid ? "invalid" : ""}`}
+              disabled={busy}
+              maxLength={128}
+              onChange={(event) => {
+                setPassword(event.target.value);
+                if (error) setError("");
+              }}
+              type="password"
+              value={password}
+            />
+            <PasswordStrengthMeter password={password} />
+          </label>
+
+          <label className="inv-field">
+            Confirm password
+            <input
+              autoComplete="new-password"
+              className={`inv-input sq ${confirmMismatch ? "invalid" : ""}`}
+              disabled={busy}
+              maxLength={128}
+              onBlur={() => setConfirmTouched(true)}
+              onChange={(event) => {
+                setConfirm(event.target.value);
+                if (error) setError("");
+              }}
+              type="password"
+              value={confirm}
+            />
+            {confirmMismatch ? (
+              <span className="inv-field-msg inv-field-msg--err">Passwords don’t match.</span>
+            ) : null}
+          </label>
+
+          <button
+            className="gw-btn gw-btn-primary sq inv-submit-btn"
+            disabled={busy}
+            type="submit"
+          >
+            {busy ? "Saving…" : needsUserId ? "Save sign-in" : "Set new password"}
+          </button>
+        </form>
+      )}
+    </AuthCardShell>
+  );
+}

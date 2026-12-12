@@ -1,4 +1,5 @@
 import type {
+  AuthConfigResponse,
   AuthMeResponse,
   CalendarEventDetail,
   CalendarEventListResponse,
@@ -12,6 +13,14 @@ import type {
   DriveFileDetail,
   DriveFileListResponse,
   DriveFileSummary,
+  InviteBannerInfo,
+  OperatorCreateInvitePayload,
+  OperatorCreateInviteResponse,
+  OperatorInviteItem,
+  OperatorPersonItem,
+  OperatorStats,
+  SigninResponse,
+  SignupResponse,
   StagedUpload,
   EditConfirmationRequest,
   GenericPanelCollection,
@@ -34,6 +43,7 @@ import type {
   UpdatePreferencesRequest,
   UpdateSessionRequest,
   UpsertMemoryRequest,
+  UsageInfo,
   UserPreferences,
   ViewContext,
   ActionItem,
@@ -47,7 +57,12 @@ import type {
 class RequestError extends Error {
   status: number;
 
-  constructor(message: string, status: number, readonly code?: string) {
+  constructor(
+    message: string,
+    status: number,
+    readonly code?: string,
+    readonly detailData?: Record<string, unknown>,
+  ) {
     super(message);
     this.status = status;
   }
@@ -62,12 +77,30 @@ async function requestJson<T>(input: RequestInfo, init?: RequestInit): Promise<T
   if (!response.ok) {
     let message = `Request failed with status ${response.status}`;
     let code: string | undefined;
+    let detailData: Record<string, unknown> | undefined;
 
     try {
       const payload = await response.json();
       if (payload && typeof payload === "object") {
-        if (typeof payload.detail === "string") message = payload.detail;
-        if (typeof payload.code === "string") code = payload.code;
+        if (typeof payload.detail === "string") {
+          message = payload.detail;
+        } else if (payload.detail && typeof payload.detail === "object" && !Array.isArray(payload.detail)) {
+          detailData = payload.detail as Record<string, unknown>;
+          if (typeof detailData.code === "string") {
+            code = detailData.code;
+          }
+          if (typeof detailData.message === "string") {
+            message = detailData.message;
+          }
+        } else if (Array.isArray(payload.detail) && payload.detail.length > 0) {
+          const firstMsg = (payload.detail[0] as { msg?: unknown } | undefined)?.msg;
+          if (typeof firstMsg === "string") {
+            message = firstMsg;
+          }
+        }
+        if (!code && typeof payload.code === "string") {
+          code = payload.code;
+        }
       }
     } catch {
       const fallback = await response.text().catch(() => "");
@@ -76,10 +109,14 @@ async function requestJson<T>(input: RequestInfo, init?: RequestInit): Promise<T
       }
     }
 
-    throw new RequestError(message, response.status, code);
+    throw new RequestError(message, response.status, code, detailData);
   }
 
   return response.json() as Promise<T>;
+}
+
+export async function fetchAuthConfig(): Promise<AuthConfigResponse> {
+  return requestJson<AuthConfigResponse>("/auth/config");
 }
 
 export async function fetchAuthState(): Promise<AuthMeResponse> {
@@ -764,6 +801,115 @@ export async function fetchThreadActions(threadId: string): Promise<ActionItem[]
     `/actions/for-thread/${encodeURIComponent(threadId)}`,
   );
   return res.items;
+}
+
+// --- Invite-only auth & operator APIs ---------------------------------------
+
+export function isDailyLimitError(error: unknown): boolean {
+  return error instanceof RequestError && error.status === 429 && error.code === "daily_limit_reached";
+}
+
+export function extractDailyLimitResetAt(error: unknown): string | undefined {
+  if (error instanceof RequestError && typeof error.detailData?.reset_at === "string") {
+    return error.detailData.reset_at;
+  }
+  return undefined;
+}
+
+export async function fetchInviteBanner(): Promise<InviteBannerInfo> {
+  return requestJson<InviteBannerInfo>("/auth/invite");
+}
+
+export async function checkUserIdAvailability(userId: string): Promise<{ available: boolean }> {
+  return requestJson<{ available: boolean }>("/auth/availability", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ user_id: userId }),
+  });
+}
+
+export async function signupWithInvite(userId: string, password: string): Promise<SignupResponse> {
+  return requestJson<SignupResponse>("/auth/signup", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ user_id: userId, password }),
+  });
+}
+
+export async function signinWithPassword(userId: string, password: string): Promise<SigninResponse> {
+  return requestJson<SigninResponse>("/auth/signin", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ user_id: userId, password }),
+  });
+}
+
+export async function checkResetToken(token: string): Promise<{ needs_user_id: boolean }> {
+  return requestJson<{ needs_user_id: boolean }>("/auth/reset/check", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ token }),
+  });
+}
+
+export async function submitPasswordReset(
+  token: string,
+  password: string,
+  userId?: string,
+): Promise<{ user_id: string }> {
+  return requestJson<{ user_id: string }>("/auth/reset", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(userId ? { token, password, user_id: userId } : { token, password }),
+  });
+}
+
+export async function fetchUsage(): Promise<UsageInfo> {
+  return requestJson<UsageInfo>("/auth/usage");
+}
+
+export async function fetchOperatorStats(): Promise<OperatorStats> {
+  return requestJson<OperatorStats>("/operator/stats");
+}
+
+export async function fetchOperatorInvites(): Promise<OperatorInviteItem[]> {
+  return requestJson<OperatorInviteItem[]>("/operator/invites");
+}
+
+export async function createOperatorInvite(
+  payload: OperatorCreateInvitePayload,
+): Promise<OperatorCreateInviteResponse> {
+  return requestJson<OperatorCreateInviteResponse>("/operator/invites", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function revokeOperatorInvite(inviteId: string): Promise<{ status: string }> {
+  return requestJson<{ status: string }>(`/operator/invites/${encodeURIComponent(inviteId)}/revoke`, {
+    method: "POST",
+  });
+}
+
+export async function fetchOperatorPeople(): Promise<OperatorPersonItem[]> {
+  return requestJson<OperatorPersonItem[]>("/operator/people");
+}
+
+export async function manageOperatorPerson(
+  accountId: string,
+  action: "disable" | "enable" | "reset",
+): Promise<{ disabled?: boolean; link?: string }> {
+  return requestJson<{ disabled?: boolean; link?: string }>(
+    `/operator/people/${encodeURIComponent(accountId)}/${action}`,
+    { method: "POST" },
+  );
+}
+
+export async function allowTombstoneAccount(key: string): Promise<{ allowed: boolean }> {
+  return requestJson<{ allowed: boolean }>(`/operator/tombstones/${encodeURIComponent(key)}`, {
+    method: "DELETE",
+  });
 }
 
 export { RequestError };

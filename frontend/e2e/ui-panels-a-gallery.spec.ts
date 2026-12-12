@@ -73,6 +73,7 @@ const events = [
   is_all_day: false,
   location: index ? "" : "LHC 102",
   recurrence: [],
+  description: "",
   attendees: [],
 }));
 const image =
@@ -265,6 +266,13 @@ for (const [width, height] of dimensions)
       await shot("calendar-week");
       await view("Day");
       await expect(cal.getByText("Interview with Priya", { exact: true })).toBeVisible();
+      if (width >= 768) {
+        await cal.getByText("Interview with Priya", { exact: true }).click();
+        const details = cal.getByRole("dialog", { name: "Event details" });
+        await expect(details).toContainText("Interview with Priya");
+        await details.getByLabel("Close", { exact: true }).click();
+        if (width >= 1024) await expect(page.locator(".gw-context-chip")).toContainText("Interview with Priya");
+      }
       await shot("calendar-day");
       await view("Month");
       await expect(cal.locator(".cal-month-cell")).toHaveCount(42);
@@ -279,13 +287,26 @@ for (const [width, height] of dimensions)
       await button("Semester 7").click();
       await expect(button("Project report draft")).toBeVisible();
       await expect(page.locator(".files-ask")).toBeVisible();
+      await page.mouse.move(0, 0);
       await shot("drive-grid");
+      if (width === 1440) {
+        await page.getByRole("combobox", { name: "Filter by owner" }).selectOption({ label: "Ananya" });
+        await expect(page.locator(".files-open")).toHaveCount(1);
+        await page.getByRole("combobox", { name: "Filter by owner" }).selectOption("");
+      }
       await button("List layout").click();
       await shot("drive-list");
       await button("Project report draft").click();
       const preview = page.getByRole("dialog", { name: "Preview of Project report draft" });
       await expect(preview).toBeVisible();
       await shot("drive-preview");
+      if (width === 1440) {
+        await preview.getByLabel("Next file").click();
+        const next = page.getByRole("dialog", { name: "Preview of Placement tracker" });
+        await expect(next).toBeVisible();
+        await next.getByLabel("Previous file").click();
+        await expect(preview).toBeVisible();
+      }
       await preview.getByRole("button", { name: "Share Project report draft with the assistant" }).click();
       await preview.getByLabel("Close preview").click();
       await expect(page.getByRole("checkbox", { name: "Share Project report draft with the assistant" })).toBeChecked();
@@ -314,6 +335,9 @@ for (const [width, height] of dimensions)
       await view("Week");
       await expect(cal.getByText("Waiting for you")).toHaveCSS("visibility", "visible");
       await expect(cal.locator(".cal-event-block[data-tint=pending]")).toHaveCSS("border-top-style", "dashed");
+      const pendingBlock = cal.locator(".cal-event-block[data-tint=pending]");
+      await expect(pendingBlock).toBeInViewport();
+      expect(await pendingBlock.evaluate((el) => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
       await shot("calendar-pending");
     });
   }

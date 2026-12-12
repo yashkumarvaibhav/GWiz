@@ -1854,7 +1854,7 @@ export function CalendarPanel({
                         <button
                           data-tint={eventTint(placement.event, calendars)}
                           title={placement.event.title + " · " + formatCalendarEventTimeRange(placement.event)}
-                          className={`cal-event-block ${placement.height < 54 ? "compact" : ""} ${
+                          className={`cal-event-block ${placement.height < 54 ? "compact" : ""} ${placement.height < 40 ? "short" : ""} ${
                             activeCalendarEvent?.id === placement.event.id ? "active" : ""
                           }`}
                           key={`${placement.event.calendar_id}-${placement.event.id}-${placement.leftPercent}`}
@@ -1866,7 +1866,10 @@ export function CalendarPanel({
                             });
                           }}
                           style={{
-                            height: placement.height - 2,
+                            height:
+                              placement.event.status === "pending"
+                                ? Math.max(58, placement.height - 2)
+                                : placement.height - 2,
                             left: `${placement.leftPercent}%`,
                             top: placement.top + 2,
                             width: `calc(${placement.widthPercent}% - 6px)`,

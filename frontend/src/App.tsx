@@ -2948,17 +2948,31 @@ export default function App() {
       ).filter((node) => node.offsetParent !== null || node === document.activeElement);
 
     if (tabletSheetActive && !prevTabletSheetOpenRef.current) {
-      sheetReturnFocusRef.current =
-        (document.activeElement as HTMLElement | null) ?? chatHeaderWorkspaceBtnRef.current;
+      const activeEl = document.activeElement;
+      if (
+        !sheetReturnFocusRef.current &&
+        activeEl instanceof HTMLElement &&
+        activeEl !== document.body &&
+        activeEl !== document.documentElement
+      ) {
+        sheetReturnFocusRef.current = activeEl;
+      } else if (!sheetReturnFocusRef.current) {
+        sheetReturnFocusRef.current = chatHeaderWorkspaceBtnRef.current;
+      }
       const panel = workspacePanelRef.current;
       if (panel) {
         const focusables = getSheetFocusables(panel);
         (focusables[0] ?? panel).focus();
       }
     } else if (!tabletSheetActive && prevTabletSheetOpenRef.current) {
+      const candidate = sheetReturnFocusRef.current;
       const target =
-        (sheetReturnFocusRef.current?.isConnected ? sheetReturnFocusRef.current : null) ??
-        chatHeaderWorkspaceBtnRef.current;
+        (candidate &&
+        candidate.isConnected &&
+        candidate !== document.body &&
+        candidate !== document.documentElement
+          ? candidate
+          : null) ?? chatHeaderWorkspaceBtnRef.current;
       sheetReturnFocusRef.current = null;
       target?.focus();
     }
@@ -6300,6 +6314,13 @@ export default function App() {
       if (isPhone) {
         setPhoneTab("workspace");
       } else if (isTablet) {
+        const activeEl = document.activeElement;
+        sheetReturnFocusRef.current =
+          activeEl instanceof HTMLElement &&
+          activeEl !== document.body &&
+          activeEl !== document.documentElement
+            ? activeEl
+            : chatHeaderWorkspaceBtnRef.current;
         setTabletSheetOpen(true);
       } else {
         setServicePaneCollapsed(false);

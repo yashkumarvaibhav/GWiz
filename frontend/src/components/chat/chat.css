@@ -997,9 +997,17 @@
   color: var(--ok);
 }
 
+:root[data-theme="light"] .gw-result-chip--done {
+  background: rgba(4, 120, 87, 0.09);
+}
+
 .gw-result-chip--unsure {
   background: rgba(255, 139, 154, 0.10);
   color: var(--err);
+}
+
+:root[data-theme="light"] .gw-result-chip--unsure {
+  background: rgba(159, 18, 57, 0.08);
 }
 
 .gw-result-chip-icon {
@@ -1030,6 +1038,21 @@
   border: 1px solid var(--line-soft);
   background: var(--surface);
   font-size: 14px;
+}
+
+.gw-result-details .markdown-message blockquote {
+  margin: 6px 0 0;
+  padding: 8px 12px;
+  border-left: 3px solid var(--line-strong);
+  background: var(--raised);
+  border-radius: 0 10px 10px 0;
+  color: var(--text);
+}
+
+.gw-result-details .markdown-message a {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-color: var(--line-strong);
 }
 
 /* Approval card ----------------------------------------------------------- */

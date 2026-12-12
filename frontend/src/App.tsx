@@ -3814,10 +3814,12 @@ export default function App() {
   const confirmationSupportsSubject = confirmationEditableFields.includes("subject");
   const confirmationSupportsBody = confirmationEditableFields.includes("body");
   const confirmationRecipients = splitRecipients(confirmationDraft.to);
+  const confirmationRequiresBody =
+    confirmationSupportsBody && Boolean(pendingConfirmation?.preview.kind.startsWith("gmail"));
   const confirmationCanSubmit = !isEditableConfirmation || (
     (!confirmationSupportsRecipients || confirmationRecipients.length > 0) &&
     (!confirmationSupportsSubject || confirmationDraft.subject.trim().length > 0) &&
-    (!confirmationSupportsBody || confirmationDraft.body.trim().length > 0)
+    (!confirmationRequiresBody || confirmationDraft.body.trim().length > 0)
   );
 
   useEffect(() => {

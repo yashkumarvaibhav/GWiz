@@ -1,33 +1,28 @@
-import { Sparkles } from "lucide-react";
+import { footerLinks } from "./copy";
 
-export function LandingFooter() {
+type LandingFooterProps = {
+  isPhone: boolean;
+};
+
+export function LandingFooter({ isPhone }: LandingFooterProps) {
   return (
     <footer className="lp-footer">
-      <div className="lp-section-inner">
-        <div className="lp-footer-top">
-          <div className="lp-footer-brand">
-            <span className="lp-brand-mark">
-              <Sparkles size={22} aria-hidden="true" />
+      <div className="lp-footer-inner">
+        {!isPhone ? (
+          <>
+            <span className="lp-footer-wordmark">
+              g<span className="lp-accent">wiz</span>
             </span>
-            <div>
-              <strong>GWiz</strong>
-              <p>A Google Workspace assistant. Built at IIIT Delhi.</p>
-            </div>
-          </div>
-          <img alt="Indraprastha Institute of Information Technology Delhi" className="lp-footer-logo" src="/iiitd-logo.png" />
-        </div>
-
-        <div className="lp-footer-bottom">
-          <span>GWiz</span>
-          <nav aria-label="Footer links">
-            <a href="#features">Features</a>
-            <a href="#use-cases">Use cases</a>
-            <a href="#faq">FAQ</a>
-            <a href="/privacy">Privacy Policy</a>
-            <a href="/terms">Terms of Service</a>
-            <a href="mailto:support@trygwiz.live">Contact</a>
-          </nav>
-        </div>
+            <div className="lp-spacer" />
+          </>
+        ) : null}
+        <nav aria-label="Footer links" className="lp-footer-links">
+          {footerLinks.map((link) => (
+            <a className="lp-nl" href={link.href} key={link.href}>
+              {link.label}
+            </a>
+          ))}
+        </nav>
       </div>
     </footer>
   );

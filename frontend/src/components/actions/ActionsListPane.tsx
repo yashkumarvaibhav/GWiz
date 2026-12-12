@@ -121,10 +121,9 @@ export function ActionsListPane({
           </div>
         ) : scan.status === "error" ? (
           <div role="alert" className="actions-error">
-            <CircleAlert size={20} strokeWidth={1.8} aria-hidden="true" />
+            <CircleAlert size={18} strokeWidth={1.8} aria-hidden="true" />
             <div>
-              <strong>Couldn’t refresh actions</strong>
-              {scan.last_error && <p>{scan.last_error}</p>}
+              <strong>Couldn't check your mail just now.</strong>
               <button type="button" onClick={onRefresh}>Try again</button>
             </div>
           </div>

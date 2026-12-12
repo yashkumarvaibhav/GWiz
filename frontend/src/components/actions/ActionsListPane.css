@@ -196,15 +196,14 @@
 .actions-progress span:nth-child(2) { width: 85%; }
 .actions-error {
   flex-direction: row;
-  padding: 14px 16px;
+  padding: 14px 14px 14px 16px;
   gap: 12px;
   border-radius: 20px;
   border-color: color-mix(in srgb, var(--err) 25%, transparent);
   background: color-mix(in srgb, var(--err) 5%, transparent);
 }
-.actions-error svg { color: var(--err); flex: none; }
+.actions-error svg { margin-top: 2px; color: var(--err); flex: none; }
 .actions-error strong { color: var(--text); font-size: 15px; }
-.actions-error p { margin: 0; line-height: 1.5; }
 .actions-error button {
   display: block;
   margin-top: 10px;

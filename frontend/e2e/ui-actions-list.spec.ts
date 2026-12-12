@@ -7,6 +7,7 @@ test.use({ storageState: USER_STATE, reducedMotion: "reduce", timezoneId: "Asia/
 // Just after local midnight. The previous day's completion has the same UTC date.
 const now = Date.parse("2026-12-12T00:30:00+05:30");
 const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
+const rawError = "RuntimeError: private provider details";
 const longTitle = "Review the final accessibility report for " + "Project".repeat(16);
 
 function item(id: string, title: string, minutes: number, fields: Partial<ActionItem>): ActionItem {
@@ -68,6 +69,16 @@ async function openList(page: Page, data: ActionListResponse, theme = "dark", ga
 }
 
 for (const theme of ["dark", "light"]) {
+  test(`Actions error notice in ${theme}`, async ({ page }, info) => {
+    const data = inbox();
+    data.scan = { status: "error", found_count: 4, last_error: rawError };
+    const list = await openList(page, data, theme);
+    await expect(list.getByRole("alert")).toContainText("Couldn't check your mail just now.");
+    await expect(page.locator("body")).not.toContainText(rawError);
+    await page.evaluate(() => document.fonts.ready);
+    await page.screenshot({ path: info.outputPath(`actions-error-${info.project.name}-${theme}.png`) });
+  });
+
   test(`Actions list in ${theme}`, async ({ page }, info) => {
     const list = await openList(page, inbox(), theme);
     await expect(list.getByRole("button", { name: "To do 4" })).toHaveAttribute("aria-pressed", "true");
@@ -148,12 +159,24 @@ test("loads, refreshes, scans progressively and retries a failed check", async (
   await expect(list.getByText("Finding things that need you…")).toBeVisible();
   await expect(refresh).toBeDisabled();
   await expect(list.getByText("Share the project report draft")).toBeVisible();
-  data.scan = { status: "error", found_count: 4, last_error: "Check interrupted." };
-  await expect(list.getByRole("alert")).toContainText("Check interrupted.");
+  data.scan = { status: "error", found_count: 4, last_error: rawError };
+  await expect(list.getByRole("alert")).toContainText("Couldn't check your mail just now.");
+  await expect(page.locator("body")).not.toContainText(rawError);
   data.scan = { status: "idle", found_count: 4 };
   const retry = page.waitForRequest("**/actions/scan");
   await list.getByRole("button", { name: "Try again" }).click();
   expect((await retry).method()).toBe("POST");
   await expect(refresh).toBeEnabled();
   await expect(list.getByRole("alert")).toHaveCount(0);
+});
+
+test("failed replies keep exception details out of the pane", async ({ page }) => {
+  const data = inbox();
+  const reply = data.pending.find((entry) => entry.id === "interview")!;
+  reply.exec_status = "failed";
+  reply.exec_error = rawError;
+  const list = await openList(page, data);
+  await list.getByText(reply.title).click();
+  await expect(page.getByRole("alert")).toContainText("Couldn't send your reply.");
+  await expect(page.locator("body")).not.toContainText(rawError);
 });

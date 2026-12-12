@@ -143,8 +143,8 @@ export function ActionDetailPane({ item, busy, onUpdate, onRefine, onExecute, va
         </div>
       ) : null}
 
-      {item.exec_status === "failed" && item.exec_error ? (
-        <p className="act-detail-status act-scan-error">Send failed: {item.exec_error}</p>
+      {item.exec_status === "failed" ? (
+        <p role="alert" className="act-detail-status act-scan-error">Couldn't send your reply. Please try again.</p>
       ) : null}
       {item.exec_status === "unknown" ? (
         <p className="act-detail-status act-scan-error">Couldn’t confirm the send — check your Sent folder before retrying.</p>

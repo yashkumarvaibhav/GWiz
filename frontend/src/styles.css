@@ -1,57 +1,4 @@
-:root {
-  /* --- Brand source tokens (color-codes.png). Kept as compatibility aliases during the
-        phased revamp; semantic tokens below are the ones new code should reference. --- */
-  --iiitd-teal: #3fada8;
-  --ink-900: #333333;
-  --ink-800: #4d4d4d;
-  --ink-700: #666666;
-  --ink-500: #808080;
-
-  /* --- Semantic tokens (claude.ai-style flat white + teal system) --- */
-  /* Surfaces */
-  --bg-page: #ffffff;
-  --bg-sidebar: #f5f6f6;
-  --bg-raised: #ffffff;
-  --bg-user-bubble: #f1f1f0;
-  --bg-hover: rgba(51, 51, 51, 0.05);
-  --bg-code: #f4f6f6;
-
-  /* Accent */
-  --accent: var(--iiitd-teal);
-  --accent-hover: #359a95;
-  --accent-soft: rgba(63, 173, 168, 0.12);
-  --accent-contrast: #ffffff;
-
-  /* Text */
-  --text-strong: var(--ink-900);
-  --text-body: var(--ink-800);
-  --text-muted: var(--ink-700);
-  --text-faint: var(--ink-500);
-
-  /* Lines & elevation (flat: hairline borders, minimal shadow) */
-  --border: rgba(51, 51, 51, 0.1);
-  --border-strong: rgba(63, 173, 168, 0.35);
-  --danger: #8d2a2a;
-  --radius-lg: 16px;
-  --radius-md: 12px;
-  --radius-sm: 10px;
-  --shadow-sm: 0 1px 2px rgba(51, 51, 51, 0.06);
-  --shadow: 0 8px 24px rgba(51, 51, 51, 0.08);
-
-  /* Type */
-  --font-sans: Arial, "Helvetica Neue", "Segoe UI", Geneva, sans-serif;
-  --font-serif: "Newsreader", Georgia, "Times New Roman", serif;
-
-  /* --- Legacy aliases (so untouched phases keep rendering until migrated) --- */
-  --surface: var(--bg-raised);
-  --surface-soft: var(--bg-sidebar);
-  --line: var(--border);
-  --line-strong: var(--border-strong);
-
-  color: var(--text-strong);
-  font-family: var(--font-sans);
-  background: var(--bg-page);
-}
+/* Base element resets (theme tokens live in src/theme/tokens.css). */
 
 * {
   box-sizing: border-box;
@@ -441,8 +388,8 @@ button {
   width: min(100%, 420px);
   border: 1px solid var(--line);
   border-radius: 16px;
-  background: rgba(255, 255, 255, 0.92);
-  color: var(--ink-900);
+  background: var(--surface);
+  color: var(--text);
   font: inherit;
   padding: 10px 14px;
 }
@@ -651,8 +598,8 @@ button {
   align-items: center;
   border-radius: 999px;
   padding: 6px 10px;
-  background: rgba(63, 173, 168, 0.12);
-  color: var(--ink-800);
+  background: var(--accent-tint);
+  color: var(--accent-text);
   font-size: 0.74rem;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -706,8 +653,8 @@ button {
 .calendar-view-pill {
   border: 1px solid var(--line);
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.9);
-  color: var(--ink-800);
+  background: var(--surface);
+  color: var(--muted);
   cursor: pointer;
   font: inherit;
   padding: 8px 14px;
@@ -716,8 +663,8 @@ button {
 .calendar-view-pill.active,
 .calendar-event-row.active,
 .calendar-event-row:hover {
-  border-color: rgba(63, 173, 168, 0.3);
-  background: rgba(63, 173, 168, 0.1);
+  border-color: var(--border-strong);
+  background: var(--accent-tint);
 }
 
 .calendar-event-list,
@@ -742,7 +689,7 @@ button {
 .calendar-event-row {
   border: 1px solid var(--line);
   border-radius: 18px;
-  background: rgba(255, 255, 255, 0.86);
+  background: var(--surface);
   color: inherit;
   cursor: pointer;
   display: grid;
@@ -811,9 +758,9 @@ button {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  border: 1px solid rgba(63, 173, 168, 0.12);
+  border: 1px solid var(--line-soft);
   border-radius: 16px;
-  background: rgba(63, 173, 168, 0.06);
+  background: var(--surface);
   padding: 10px 12px;
 }
 
@@ -863,17 +810,17 @@ button {
 .drive-breadcrumb-button {
   border: 1px solid var(--line);
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.9);
-  color: var(--ink-800);
+  background: var(--surface);
+  color: var(--muted);
   cursor: pointer;
   font: inherit;
   padding: 7px 12px;
 }
 
 .drive-breadcrumb-button.active {
-  border-color: rgba(63, 173, 168, 0.32);
-  background: rgba(63, 173, 168, 0.12);
-  color: var(--ink-900);
+  border-color: var(--border-strong);
+  background: var(--accent-tint);
+  color: var(--text);
 }
 
 .drive-search-input {
@@ -881,8 +828,8 @@ button {
   flex: 1 1 220px;
   border: 1px solid var(--line);
   border-radius: 16px;
-  background: rgba(255, 255, 255, 0.92);
-  color: var(--ink-900);
+  background: var(--surface);
+  color: var(--text);
   font: inherit;
   padding: 10px 14px;
 }
@@ -899,14 +846,14 @@ button {
   align-items: flex-start;
   border: 1px solid var(--line);
   border-radius: 16px;
-  background: rgba(255, 255, 255, 0.78);
+  background: var(--surface);
   padding: 10px;
 }
 
 .drive-file-row.active,
 .drive-file-row.selected {
-  border-color: rgba(63, 173, 168, 0.32);
-  background: rgba(63, 173, 168, 0.1);
+  border-color: var(--border-strong);
+  background: var(--accent-tint);
 }
 
 .drive-file-button {
@@ -953,7 +900,7 @@ button {
   min-height: 420px;
   border: 1px solid var(--line);
   border-radius: 18px;
-  background: #ffffff;
+  background: var(--surface);
 }
 
 .drive-preview-image {
@@ -962,7 +909,7 @@ button {
   object-fit: contain;
   border: 1px solid var(--line);
   border-radius: 18px;
-  background: rgba(255, 255, 255, 0.92);
+  background: var(--surface);
   padding: 16px;
 }
 
@@ -978,9 +925,9 @@ button {
 }
 
 .gmail-mailbox-bar-shell {
-  border: 1px solid rgba(63, 173, 168, 0.18);
+  border: 1px solid var(--line-soft);
   border-radius: 16px;
-  background: rgba(63, 173, 168, 0.06);
+  background: var(--accent-tint);
   padding: 10px;
 }
 
@@ -993,7 +940,7 @@ button {
 }
 
 .gmail-mailbox-current {
-  color: var(--ink-700);
+  color: var(--muted);
   font-size: 0.77rem;
   letter-spacing: 0.02em;
   text-transform: uppercase;
@@ -1002,7 +949,7 @@ button {
 .gmail-inline-toggle {
   border: 0;
   background: transparent;
-  color: var(--iiitd-teal);
+  color: var(--accent-text);
   cursor: pointer;
   font: inherit;
   font-size: 0.8rem;
@@ -1019,8 +966,8 @@ button {
 .gmail-mailbox-pill {
   border: 1px solid var(--line);
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.9);
-  color: var(--ink-800);
+  background: var(--surface);
+  color: var(--muted);
   padding: 6px 10px;
   font: inherit;
   font-size: 0.8rem;
@@ -1031,9 +978,9 @@ button {
 }
 
 .gmail-mailbox-pill.active {
-  border-color: rgba(63, 173, 168, 0.34);
-  background: rgba(63, 173, 168, 0.14);
-  color: var(--ink-900);
+  border-color: var(--border-strong);
+  background: var(--accent-tint);
+  color: var(--text);
 }
 
 .gmail-mailbox-pill:disabled {
@@ -1135,25 +1082,25 @@ h3 {
 .inline-status,
 .status-chip,
 .scope-pill {
-  background: rgba(63, 173, 168, 0.1);
-  color: var(--ink-800);
+  background: var(--accent-tint);
+  color: var(--muted);
 }
 
 .inline-status.good,
 .setup-card.ready .setup-state {
-  background: rgba(63, 173, 168, 0.16);
-  color: #19635f;
+  background: var(--accent-tint);
+  color: var(--accent-text);
 }
 
 .inline-status.pending,
 .setup-card.pending .setup-state {
-  background: rgba(128, 128, 128, 0.14);
-  color: var(--ink-700);
+  background: var(--raised);
+  color: var(--muted);
 }
 
 .setup-card.advisory .setup-state {
-  background: rgba(63, 173, 168, 0.12);
-  color: #1b6c67;
+  background: var(--accent-tint);
+  color: var(--accent-text);
 }
 
 .milestone-card-grid,
@@ -1191,8 +1138,8 @@ h3 {
 
 .milestone-card span {
   padding: 5px 10px;
-  background: rgba(63, 173, 168, 0.12);
-  color: var(--ink-800);
+  background: var(--accent-tint);
+  color: var(--accent-text);
 }
 
 .milestone-card strong {
@@ -1226,8 +1173,9 @@ h3 {
 }
 
 .info-banner {
-  background: rgba(63, 173, 168, 0.12);
-  color: #175d59;
+  background: var(--accent-tint);
+  color: var(--text);
+  border: 1px solid var(--line-soft);
 }
 
 .scope-upgrade-banner {
@@ -1239,8 +1187,9 @@ h3 {
 }
 
 .scope-upgrade-banner.advisory {
-  background: rgba(222, 154, 34, 0.12);
-  color: #7a540c;
+  background: rgba(245, 196, 81, 0.12);
+  color: var(--text);
+  border: 1px solid rgba(245, 196, 81, 0.32);
 }
 
 .scope-upgrade-copy {
@@ -1305,7 +1254,7 @@ h3 {
 .loading-line {
   height: 16px;
   border-radius: 999px;
-  background: linear-gradient(90deg, rgba(63, 173, 168, 0.08), rgba(63, 173, 168, 0.18), rgba(63, 173, 168, 0.08));
+  background: linear-gradient(90deg, var(--surface), var(--raised), var(--surface));
   background-size: 200% 100%;
   animation: shimmer 1.4s linear infinite;
 }
@@ -1319,7 +1268,7 @@ h3 {
   justify-content: flex-start;
   padding: 14px;
   border-radius: 22px;
-  background: rgba(63, 173, 168, 0.08);
+  background: var(--surface);
 }
 
 .user-avatar {
@@ -1376,8 +1325,8 @@ h3 {
   display: grid;
   gap: 14px;
   border-radius: 24px;
-  border: 1px solid rgba(63, 173, 168, 0.26);
-  background: linear-gradient(180deg, rgba(63, 173, 168, 0.08), rgba(255, 255, 255, 0.92));
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
   padding: 18px;
 }
 
@@ -1409,8 +1358,8 @@ h3 {
 }
 
 .confirmation-risk.mutation {
-  background: rgba(63, 173, 168, 0.16);
-  color: #19635f;
+  background: var(--accent-tint);
+  color: var(--accent-text);
 }
 
 .confirmation-risk.destructive {
@@ -1442,16 +1391,16 @@ h3 {
 .confirmation-option {
   border: 1px solid var(--line);
   border-radius: 14px;
-  background: rgba(255, 255, 255, 0.82);
-  color: var(--ink-900);
+  background: var(--surface);
+  color: var(--text);
   cursor: pointer;
   padding: 10px 12px;
   text-align: left;
 }
 
 .confirmation-option.active {
-  border-color: rgba(63, 173, 168, 0.32);
-  background: rgba(63, 173, 168, 0.12);
+  border-color: var(--border-strong);
+  background: var(--accent-tint);
 }
 
 .confirmation-input,
@@ -1460,8 +1409,8 @@ h3 {
   width: 100%;
   border: 1px solid var(--line);
   border-radius: 16px;
-  background: rgba(255, 255, 255, 0.92);
-  color: var(--ink-900);
+  background: var(--surface);
+  color: var(--text);
   padding: 12px 14px;
   font: inherit;
 }
@@ -1474,7 +1423,7 @@ h3 {
 .raw-command {
   border-radius: 18px;
   border: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.82);
+  background: var(--panel);
   padding: 12px 14px;
 }
 
@@ -1569,15 +1518,15 @@ h3 {
   align-items: flex-start;
   border: 1px solid var(--line);
   border-radius: 16px;
-  background: rgba(255, 255, 255, 0.78);
+  background: var(--surface);
   padding: 10px;
 }
 
 .gmail-thread-row.active,
 .gmail-thread-row.selected,
 .reader-message-card.selected {
-  border-color: rgba(63, 173, 168, 0.32);
-  background: rgba(63, 173, 168, 0.1);
+  border-color: var(--border-strong);
+  background: var(--accent-tint);
 }
 
 .gmail-thread-button,
@@ -1682,9 +1631,9 @@ h3 {
 .reader-thread-meta {
   border-radius: 18px;
   border: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.72);
+  background: var(--panel);
   padding: 10px 12px;
-  color: var(--ink-700);
+  color: var(--muted);
   font-size: 0.82rem;
   display: grid;
   gap: 8px;
@@ -1742,8 +1691,8 @@ h3 {
   align-items: center;
   padding: 6px 10px;
   border-radius: 999px;
-  background: rgba(63, 173, 168, 0.1);
-  color: var(--ink-800);
+  background: var(--accent-tint);
+  color: var(--accent-text);
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1779,14 +1728,14 @@ h3 {
 .reader-message-chip {
   border: 1px solid var(--line);
   border-radius: 16px;
-  background: rgba(255, 255, 255, 0.84);
+  background: var(--surface);
   padding: 10px 12px;
 }
 
 .reader-message-chip.expanded,
 .reader-message-chip.selected {
-  border-color: rgba(63, 173, 168, 0.32);
-  background: rgba(63, 173, 168, 0.1);
+  border-color: var(--border-strong);
+  background: var(--accent-tint);
 }
 
 .reader-message-chip-topline {
@@ -1814,7 +1763,7 @@ h3 {
   gap: 12px;
   border: 1px solid var(--line);
   border-radius: 18px;
-  background: rgba(255, 255, 255, 0.88);
+  background: var(--surface);
   padding: 14px;
 }
 
@@ -1863,6 +1812,7 @@ h3 {
   border: 1px solid var(--line);
   border-radius: 16px;
   background: #ffffff;
+  color: #18181b;
   padding: 18px;
 }
 
@@ -1872,7 +1822,7 @@ h3 {
 }
 
 .reader-message-html a {
-  color: #19635f;
+  color: #c2410c;
   overflow-wrap: anywhere;
 }
 
@@ -1960,7 +1910,7 @@ h3 {
   text-align: left;
   border: 1px solid var(--line);
   border-radius: 18px;
-  background: rgba(255, 255, 255, 0.72);
+  background: var(--surface);
 }
 
 .session-row-title {
@@ -1974,8 +1924,8 @@ h3 {
 
 .session-row.active,
 .starter-button:hover {
-  border-color: rgba(63, 173, 168, 0.28);
-  background: rgba(63, 173, 168, 0.12);
+  border-color: var(--border-strong);
+  background: var(--hover);
 }
 
 /* --- Phase 2: flat claude.ai conversation rail --- */
@@ -2663,7 +2613,7 @@ h3 {
 .settings-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(15, 23, 42, 0.45);
+  background: var(--scrim);
   z-index: 1000;
   display: flex;
   align-items: center;
@@ -2672,13 +2622,15 @@ h3 {
 }
 
 .settings-modal {
-  background: #fff;
-  border-radius: 14px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 24px;
   width: min(760px, 100%);
   max-height: calc(100vh - 48px);
   display: flex;
   flex-direction: column;
-  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.25);
+  box-shadow: var(--shadow-menu);
   overflow: hidden;
 }
 
@@ -2687,12 +2639,13 @@ h3 {
   align-items: center;
   justify-content: space-between;
   padding: 18px 22px;
-  border-bottom: 1px solid #e2e8f0;
+  border-bottom: 1px solid var(--line-soft);
 }
 
 .settings-header h2 {
   margin: 0;
-  font-size: 1.05rem;
+  font-family: var(--font-display);
+  font-size: 1.25rem;
 }
 
 .settings-close {
@@ -2701,22 +2654,22 @@ h3 {
   cursor: pointer;
   font-size: 22px;
   line-height: 1;
-  color: #475569;
+  color: var(--muted);
   padding: 4px 10px;
-  border-radius: 6px;
+  border-radius: 10px;
 }
 
 .settings-close:hover,
 .settings-close:focus-visible {
-  background: rgba(15, 23, 42, 0.06);
-  outline: none;
+  background: var(--hover);
+  color: var(--text);
 }
 
 .settings-tabs {
   display: flex;
   gap: 4px;
   padding: 0 18px;
-  border-bottom: 1px solid #e2e8f0;
+  border-bottom: 1px solid var(--line-soft);
 }
 
 .settings-tab {
@@ -2725,14 +2678,14 @@ h3 {
   padding: 12px 16px;
   cursor: pointer;
   font-weight: 500;
-  color: #475569;
+  color: var(--muted);
   border-bottom: 2px solid transparent;
   margin-bottom: -1px;
 }
 
 .settings-tab.active {
-  color: #0f172a;
-  border-bottom-color: #2563eb;
+  color: var(--text);
+  border-bottom-color: var(--accent);
 }
 
 .settings-body {
@@ -2761,19 +2714,21 @@ h3 {
 
 .settings-field span {
   font-weight: 500;
-  color: #1e293b;
+  color: var(--text);
 }
 
 .settings-field small {
-  color: #64748b;
+  color: var(--faint);
   font-size: 0.78rem;
 }
 
 .settings-field select,
 .settings-field input[type="text"] {
   padding: 8px 10px;
-  border: 1px solid #cbd5e1;
-  border-radius: 6px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--text);
   font-size: 0.92rem;
 }
 
@@ -2785,20 +2740,20 @@ h3 {
 }
 
 .settings-saved {
-  color: #16a34a;
+  color: var(--ok);
   font-size: 0.85rem;
 }
 
 .settings-error {
-  color: #b91c1c;
-  background: #fee2e2;
-  border-radius: 6px;
+  color: var(--err);
+  background: rgba(255, 139, 154, 0.14);
+  border-radius: 10px;
   padding: 8px 12px;
   font-size: 0.9rem;
 }
 
 .settings-loading {
-  color: #64748b;
+  color: var(--faint);
   font-size: 0.9rem;
 }
 
@@ -2815,20 +2770,20 @@ h3 {
 }
 
 .settings-account-links a {
-  color: #246d69;
+  color: var(--accent-text);
   text-underline-offset: 0.15em;
 }
 
 .settings-account-delete {
   padding: 16px;
-  border: 1px solid rgba(141, 42, 42, 0.24);
+  border: 1px solid rgba(255, 139, 154, 0.3);
   border-radius: var(--radius-md);
-  background: #fdf8f8;
+  background: rgba(255, 139, 154, 0.06);
 }
 
 .settings-account-delete h3 {
   margin: 0;
-  color: var(--danger);
+  color: var(--err);
   font-size: 1rem;
 }
 
@@ -2836,16 +2791,17 @@ h3 {
   margin: 8px 0 16px;
   font-size: 0.9rem;
   line-height: 1.5;
+  color: var(--muted);
 }
 
 .settings-account-delete .danger-button {
-  color: var(--danger);
-  border-color: rgba(141, 42, 42, 0.35);
-  background: var(--bg-raised);
+  color: var(--err);
+  border-color: rgba(255, 139, 154, 0.4);
+  background: var(--surface);
 }
 
 .settings-account-delete .danger-button:hover:not(:disabled) {
-  background: #f9e8e8;
+  background: rgba(255, 139, 154, 0.14);
 }
 
 .settings-delete-actions {
@@ -2865,7 +2821,7 @@ h3 {
 }
 
 .memory-blurb {
-  color: #475569;
+  color: var(--muted);
   font-size: 0.88rem;
   margin: 0 0 12px 0;
   line-height: 1.5;
@@ -2874,7 +2830,7 @@ h3 {
 .memory-cap-bar {
   position: relative;
   height: 18px;
-  background: #f1f5f9;
+  background: var(--raised);
   border-radius: 999px;
   overflow: hidden;
   margin-bottom: 16px;
@@ -2883,7 +2839,7 @@ h3 {
 .memory-cap-fill {
   position: absolute;
   inset: 0 auto 0 0;
-  background: linear-gradient(90deg, #60a5fa, #2563eb);
+  background: var(--accent);
 }
 
 .memory-cap-label {
@@ -2894,7 +2850,7 @@ h3 {
   justify-content: center;
   font-size: 0.75rem;
   font-weight: 500;
-  color: #1e293b;
+  color: var(--text);
 }
 
 .memory-add-form {
@@ -2907,8 +2863,10 @@ h3 {
 
 .memory-add-form input[type="text"] {
   padding: 8px 10px;
-  border: 1px solid #cbd5e1;
-  border-radius: 6px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--text);
   font-size: 0.9rem;
 }
 
@@ -2917,7 +2875,7 @@ h3 {
   align-items: center;
   gap: 4px;
   font-size: 0.85rem;
-  color: #475569;
+  color: var(--muted);
   white-space: nowrap;
 }
 
@@ -2931,15 +2889,15 @@ h3 {
 }
 
 .memory-item {
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: 14px;
   padding: 12px 14px;
-  background: #f8fafc;
+  background: var(--panel);
 }
 
 .memory-item.pinned {
-  border-color: #fbbf24;
-  background: #fffbeb;
+  border-color: var(--warn);
+  background: rgba(245, 196, 81, 0.08);
 }
 
 .memory-item-head {
@@ -2953,27 +2911,27 @@ h3 {
 .memory-key {
   font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   font-size: 0.85rem;
-  color: #1e293b;
-  background: rgba(15, 23, 42, 0.06);
+  color: var(--text);
+  background: var(--raised);
   padding: 2px 6px;
-  border-radius: 4px;
+  border-radius: 6px;
 }
 
 .memory-source {
   font-size: 0.72rem;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: #64748b;
+  color: var(--faint);
 }
 
 .memory-source-llm {
-  color: #7c3aed;
+  color: var(--accent-text);
 }
 
 .memory-value {
   margin: 0 0 8px 0;
   font-size: 0.92rem;
-  color: #0f172a;
+  color: var(--text);
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -2984,7 +2942,7 @@ h3 {
   gap: 8px;
   flex-wrap: wrap;
   font-size: 0.78rem;
-  color: #64748b;
+  color: var(--faint);
 }
 
 .memory-ts {
@@ -2992,55 +2950,55 @@ h3 {
 }
 
 .memory-empty {
-  color: #64748b;
+  color: var(--faint);
   font-size: 0.9rem;
   text-align: center;
   padding: 18px;
-  border: 1px dashed #cbd5e1;
-  border-radius: 8px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 12px;
 }
 
 .ghost-button {
   background: transparent;
-  border: 1px solid #cbd5e1;
-  border-radius: 6px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
   padding: 4px 10px;
   cursor: pointer;
   font-size: 0.82rem;
-  color: #334155;
+  color: var(--muted);
 }
 
 .ghost-button:hover,
 .ghost-button:focus-visible {
-  background: #f1f5f9;
-  outline: none;
+  background: var(--hover);
+  color: var(--text);
 }
 
 .ghost-button.danger {
-  border-color: #fca5a5;
-  color: #b91c1c;
+  border-color: rgba(255, 139, 154, 0.4);
+  color: var(--err);
 }
 
 .ghost-button.danger:hover,
 .ghost-button.danger:focus-visible {
-  background: #fee2e2;
+  background: rgba(255, 139, 154, 0.14);
 }
 
 .gws-unavailable-banner {
-  border-color: rgba(220, 100, 60, 0.4);
-  background: rgba(255, 235, 220, 0.85);
+  border-color: rgba(245, 196, 81, 0.4);
+  background: rgba(245, 196, 81, 0.12);
 }
 
 .gws-unavailable-banner code {
   font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   font-size: 0.86em;
   padding: 1px 5px;
-  background: rgba(0, 0, 0, 0.05);
+  background: var(--raised);
   border-radius: 4px;
 }
 
 .gws-unavailable-banner a {
-  color: rgb(63, 173, 168);
+  color: var(--accent-text);
 }
 
 .mic-button {
@@ -3075,9 +3033,9 @@ h3 {
 
 .markdown-message {
   color: var(--ink-900);
-  font-family: var(--font-serif);
-  font-size: 1.04rem;
-  line-height: 1.68;
+  font-family: var(--font-sans);
+  font-size: 1rem;
+  line-height: 1.6;
 }
 
 /* One-shot reveal for replies that just arrived (not for loaded history):
@@ -3165,14 +3123,14 @@ h3 {
 }
 
 .markdown-message a {
-  color: rgb(63, 173, 168);
+  color: var(--accent-text);
   text-decoration: none;
-  border-bottom: 1px solid rgba(63, 173, 168, 0.35);
+  border-bottom: 1px solid var(--border-strong);
   transition: border-color 120ms ease;
 }
 
 .markdown-message a:hover {
-  border-bottom-color: rgb(63, 173, 168);
+  border-bottom-color: var(--accent-text);
 }
 
 .markdown-message code {
@@ -3304,9 +3262,9 @@ h3 {
 .markdown-message blockquote {
   margin: 10px 0;
   padding: 8px 14px;
-  border-left: 3px solid rgba(63, 173, 168, 0.5);
-  color: var(--ink-700);
-  background: rgba(63, 173, 168, 0.04);
+  border-left: 3px solid var(--border-strong);
+  color: var(--muted);
+  background: var(--accent-tint);
   border-radius: 0 8px 8px 0;
 }
 
@@ -3324,7 +3282,7 @@ h3 {
 }
 
 .markdown-message thead {
-  background: rgba(63, 173, 168, 0.08);
+  background: var(--raised);
 }
 
 .markdown-message th,
@@ -3358,9 +3316,9 @@ h3 {
 
 .prompt-option-chip {
   appearance: none;
-  border: 1px solid rgba(63, 173, 168, 0.45);
-  background: rgba(63, 173, 168, 0.1);
-  color: var(--ink-900);
+  border: 1px solid var(--border-strong);
+  background: var(--accent-tint);
+  color: var(--text);
   border-radius: 999px;
   padding: 6px 14px;
   font-size: 0.88rem;
@@ -3369,8 +3327,8 @@ h3 {
 }
 
 .prompt-option-chip:hover:not(:disabled) {
-  background: rgba(63, 173, 168, 0.2);
-  border-color: rgba(63, 173, 168, 0.7);
+  background: var(--raised);
+  border-color: var(--accent);
 }
 
 .prompt-option-chip:disabled {
@@ -4036,7 +3994,7 @@ h3 {
 .tlx-error {
   margin: 0;
   font-size: 0.82rem;
-  color: #b3261e;
+  color: var(--err);
 }
 
 .tlx-footer {
@@ -4045,37 +4003,6 @@ h3 {
   gap: 10px;
   padding: 12px 24px 18px;
   border-top: 1px solid var(--border);
-}
-
-.tlx-dock-button {
-  position: fixed;
-  right: 18px;
-  bottom: 18px;
-  z-index: 60;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  padding: 8px 14px;
-  background: var(--bg-raised);
-  color: var(--text-body);
-  font-size: 0.82rem;
-  font-weight: 500;
-  cursor: pointer;
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16);
-  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
-}
-
-.tlx-dock-button:hover {
-  background: var(--accent-soft);
-  border-color: var(--border-strong);
-  color: var(--text-strong);
-}
-
-.tlx-dock-button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
 }
 
 /* ---------------------------------------------------------------------------

@@ -26,7 +26,6 @@ import {
   FolderInput,
   FolderPlus,
   Forward,
-  Gauge,
   HardDrive,
   Hash,
   Home,
@@ -40,13 +39,10 @@ import {
   Mail,
   MailOpen,
   MapPin,
-  MoreHorizontal,
   MoreVertical,
   Music,
   Paperclip,
   PanelLeft,
-  PanelRightClose,
-  PanelRightOpen,
   Pencil,
   Phone,
   Plus,
@@ -64,9 +60,7 @@ import {
   UserPlus,
   Users,
   Video,
-  MessageSquare,
   X,
-  Zap,
 } from "lucide-react";
 import type { DriveCollection } from "./api";
 
@@ -141,6 +135,13 @@ import { ActionDetailPane } from "./components/actions/ActionDetailPane";
 import { GmailInsightBar } from "./components/actions/GmailInsightBar";
 import { ThinkingIndicator } from "./components/ThinkingIndicator";
 import { VoiceDictation } from "./components/VoiceDictation";
+import { ChatHeader } from "./components/shell/ChatHeader";
+import { PhoneAppChips, PhoneTabBar, PhoneTopBar } from "./components/shell/PhoneChrome";
+import { Sidebar, type SidebarVariant } from "./components/shell/Sidebar";
+import { WORKSPACE_SERVICES, type PhoneTab, type WorkspaceService } from "./components/shell/types";
+import { useViewportTier } from "./components/shell/useViewportTier";
+import { WorkspaceHeader } from "./components/shell/WorkspaceHeader";
+import { useTheme } from "./theme/theme";
 import { useAuthStore } from "./stores/authStore";
 import type {
   CalendarEventDetail,
@@ -259,7 +260,6 @@ function messageElementId(messageId: string): string {
 
 
 type ConfirmationAction = "approve" | "edit" | "cancel";
-type WorkspaceService = "gmail" | "calendar" | "drive" | "docs" | "sheets" | "slides" | "people" | "classroom" | "chat" | "tasks";
 type GenericPanelService = "docs" | "sheets" | "slides" | "people" | "classroom" | "chat" | "tasks";
 type CalendarViewMode = "day" | "week" | "month" | "schedule";
 type ScrollTarget = {
@@ -432,7 +432,7 @@ type ClassroomGradeSummary = {
   max?: number | null;
 };
 
-const CLASSROOM_BANNER_COLORS = ["#3fada8", "#359a95", "#2f7e7a", "#52958f", "#4d4d4d", "#5f7a78"];
+const CLASSROOM_BANNER_COLORS = ["#ff7438", "#c2410c", "#52525b", "#3f3f46", "#27272a", "#71717a"];
 
 function classroomBannerColor(value: string): string {
   let hash = 0;
@@ -671,20 +671,6 @@ function editableConfirmationPayload(
   return payload;
 }
 
-
-function formatSessionTimestamp(value: string): string {
-  const timestamp = new Date(value);
-  if (Number.isNaN(timestamp.getTime())) {
-    return "Updated recently";
-  }
-
-  return timestamp.toLocaleString([], {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
-}
 
 function formatGmailTimestamp(value: string | null | undefined, mode: "list" | "detail" = "list"): string {
   if (!value) {
@@ -1045,7 +1031,7 @@ const CALENDAR_FALLBACK_COLORS = [
 
 function calendarColor(calendarId: string, primary = false): string {
   if (primary || calendarId === "primary") {
-    return "#3fada8";
+    return "#ff7438";
   }
   let hash = 0;
   for (let index = 0; index < calendarId.length; index += 1) {
@@ -2355,18 +2341,6 @@ function isScopeGranted(scope: string, grantedScopes: string[]): boolean {
   const aliases = SCOPE_ALIASES[scope] ?? [scope];
   return aliases.some((alias) => grantedScopes.includes(alias));
 }
-const WORKSPACE_SERVICES = [
-  { id: "gmail", label: "Gmail" },
-  { id: "calendar", label: "Calendar" },
-  { id: "drive", label: "Drive" },
-  { id: "docs", label: "Docs" },
-  { id: "sheets", label: "Sheets" },
-  { id: "slides", label: "Slides" },
-  { id: "people", label: "People" },
-  { id: "classroom", label: "Classroom" },
-  { id: "chat", label: "Chat" },
-  { id: "tasks", label: "Tasks" },
-] as const;
 const GMAIL_MAILBOXES = [
   { labelId: "INBOX", label: "Inbox" },
   { labelId: "STARRED", label: "Starred" },
@@ -2410,7 +2384,7 @@ function parseSenderParts(value: string): { name: string; email: string | null }
 
 // Avatar tints stay inside the app palette (teal family + inks) instead of
 // Gmail's multicolour set, per the panel's "our colors, Gmail looks" rule.
-const GMAIL_AVATAR_COLORS = ["#3fada8", "#359a95", "#2f7e7a", "#52958f", "#5f7a78", "#666666"];
+const GMAIL_AVATAR_COLORS = ["#ff7438", "#c2410c", "#3dd68c", "#f5c451", "#9dc2ff", "#52525b"];
 
 function gmailAvatarColor(value: string): string {
   let hash = 0;
@@ -2724,7 +2698,12 @@ export default function App() {
   const [confirmationBusy, setConfirmationBusy] = useState<ConfirmationAction | null>(null);
   const [destructiveConfirmed, setDestructiveConfirmed] = useState(false);
   const [confirmationDraft, setConfirmationDraft] = useState({ to: "", subject: "", body: "" });
+  const viewportTier = useViewportTier();
+  const { themePreference, resolvedTheme, setTheme } = useTheme();
   const [conversationsCollapsed, setConversationsCollapsed] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [tabletSheetOpen, setTabletSheetOpen] = useState(false);
+  const [phoneTab, setPhoneTab] = useState<PhoneTab>("chat");
   const [pendingSearchFocus, setPendingSearchFocus] = useState(false);
   const [sessionSearch, setSessionSearch] = useState("");
   const [draft, setDraft] = useState("");
@@ -2789,10 +2768,6 @@ export default function App() {
   const [gmailSnackbar, setGmailSnackbar] = useState<string | null>(null);
   const [gmailActionBusy, setGmailActionBusy] = useState(false);
   const [chatActionsMenuOpen, setChatActionsMenuOpen] = useState(false);
-  const [rowMenuOpenId, setRowMenuOpenId] = useState<string | null>(null);
-  const [rowRenameId, setRowRenameId] = useState<string | null>(null);
-  const [rowRenameDraft, setRowRenameDraft] = useState("");
-  const [rowDeleteConfirmId, setRowDeleteConfirmId] = useState<string | null>(null);
   const [dismissedBanners, setDismissedBanners] = useState<Set<string>>(() => new Set());
   const dismissBanner = (key: string) =>
     setDismissedBanners((prev) => {
@@ -2849,7 +2824,7 @@ export default function App() {
   const signOut = useAuthStore((state) => state.signOut);
   const [scopeUpgradeBusy, setScopeUpgradeBusy] = useState(false);
   const status = useAuthStore((state) => state.status);
-  const [servicePaneWidth, setServicePaneWidth] = useState(760);
+  const [servicePaneWidth, setServicePaneWidth] = useState(520);
   const [servicePaneCollapsed, setServicePaneCollapsed] = useState(false);
   const [serviceResizeState, setServiceResizeState] = useState<{ startX: number; startWidth: number } | null>(null);
   const [threadLoading, setThreadLoading] = useState(false);
@@ -2944,58 +2919,42 @@ export default function App() {
     return () => document.removeEventListener("keydown", handleKeyDown);
   }, [editorsPreview]);
 
-  // Reset the menus when switching conversations.
+  // Reset the chat-options menu when switching conversations.
   useEffect(() => {
     setChatActionsMenuOpen(false);
-    setRowMenuOpenId(null);
-    setRowRenameId(null);
-    setRowDeleteConfirmId(null);
   }, [activeSession?.session.id]);
 
-  // Per-row conversation menu: close on outside click / Escape, listeners only while open.
+  // Close transient drawers/sheets cleanly when crossing viewport breakpoints.
   useEffect(() => {
-    if (!rowMenuOpenId) {
+    setDrawerOpen(false);
+    if (viewportTier !== "tablet") {
+      setTabletSheetOpen(false);
+    }
+  }, [viewportTier]);
+
+  // Close the tablet Workspace slide-over sheet on Escape.
+  useEffect(() => {
+    if (!tabletSheetOpen) {
       return undefined;
     }
-    const handleMouseDown = (event: MouseEvent) => {
-      const target = event.target as Element | null;
-      if (!target?.closest?.(".session-row-menu-wrap")) {
-        setRowMenuOpenId(null);
-        setRowDeleteConfirmId(null);
-      }
-    };
     const handleKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key === "Escape") {
-        setRowMenuOpenId(null);
-        setRowDeleteConfirmId(null);
+        setTabletSheetOpen(false);
       }
     };
-    document.addEventListener("mousedown", handleMouseDown);
     document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", handleMouseDown);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [rowMenuOpenId]);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [tabletSheetOpen]);
 
-  // When the collapsed-rail search icon expands the sidebar, the search input only mounts
-  // after the expand render, so focus it on the next frame once expanded.
+  // When the rail search icon expands the sidebar or opens the drawer, focus the search input.
   useEffect(() => {
-    if (!conversationsCollapsed && pendingSearchFocus) {
+    if (pendingSearchFocus && (!conversationsCollapsed || drawerOpen)) {
       const frame = requestAnimationFrame(() => railSearchRef.current?.focus());
       setPendingSearchFocus(false);
       return () => cancelAnimationFrame(frame);
     }
     return undefined;
-  }, [conversationsCollapsed, pendingSearchFocus]);
-
-  // Default the service pane collapsed on narrow viewports (open on desktop). Runs once on
-  // mount so it sets the initial state without fighting later manual toggles.
-  useEffect(() => {
-    if (typeof window !== "undefined" && window.innerWidth < 1024) {
-      setServicePaneCollapsed(true);
-    }
-  }, []);
+  }, [conversationsCollapsed, drawerOpen, pendingSearchFocus]);
 
   // Auto-grow the composer textarea from a min height up to a capped max, then scroll.
   // Runs on every draft change so programmatic updates (voice, starter chips) resize too.
@@ -3165,6 +3124,7 @@ export default function App() {
           setActiveSession(detail);
           syncSessionPath(detail.session.id, "replace");
           setChatError(null);
+          void loadActions().catch(() => {});
         }
       } catch (requestError) {
         if (!isDisposed) {
@@ -3247,13 +3207,13 @@ export default function App() {
         return;
       }
 
-      const conversationWidth = conversationsCollapsed ? 60 : 260;
-      const splitterWidth = 12;
-      const minServiceWidth = 500;
-      const minChatWidth = 300;
-      const maxServiceWidth = Math.max(
-        minServiceWidth,
-        container.clientWidth - conversationWidth - splitterWidth - minChatWidth,
+      const conversationWidth = viewportTier === "desktop" && !conversationsCollapsed ? 264 : 72;
+      const minServiceWidth = 400;
+      const maxServiceCap = 720;
+      const minChatWidth = 480;
+      const maxServiceWidth = Math.min(
+        maxServiceCap,
+        Math.max(minServiceWidth, container.clientWidth - conversationWidth - minChatWidth),
       );
       const nextWidth = Math.min(
         maxServiceWidth,
@@ -3272,32 +3232,30 @@ export default function App() {
       window.removeEventListener("mousemove", handleMouseMove);
       window.removeEventListener("mouseup", handleMouseUp);
     };
-  }, [conversationsCollapsed, serviceResizeState]);
+  }, [conversationsCollapsed, serviceResizeState, viewportTier]);
 
   useEffect(() => {
-    const container = workspaceColumnsRef.current;
-    if (!container) {
-      return;
-    }
-
-    // While the service pane is collapsed it has no grid track, so skip clamping and
-    // preserve the last open width for restore-on-expand.
-    if (servicePaneCollapsed) {
-      return;
-    }
-
-    const conversationWidth = conversationsCollapsed ? 60 : 260;
-    const splitterWidth = 12;
-    const minServiceWidth = 500;
-    const minChatWidth = 300;
-    const maxServiceWidth = Math.max(
-      minServiceWidth,
-      container.clientWidth - conversationWidth - splitterWidth - minChatWidth,
-    );
-    if (servicePaneWidth > maxServiceWidth) {
-      setServicePaneWidth(maxServiceWidth);
-    }
-  }, [conversationsCollapsed, servicePaneCollapsed, servicePaneWidth]);
+    const clampWidth = () => {
+      const container = workspaceColumnsRef.current;
+      if (!container || viewportTier !== "desktop" || servicePaneCollapsed) {
+        return;
+      }
+      const conversationWidth = conversationsCollapsed ? 72 : 264;
+      const minServiceWidth = 400;
+      const maxServiceCap = 720;
+      const minChatWidth = 480;
+      const maxServiceWidth = Math.min(
+        maxServiceCap,
+        Math.max(minServiceWidth, container.clientWidth - conversationWidth - minChatWidth),
+      );
+      if (servicePaneWidth > maxServiceWidth) {
+        setServicePaneWidth(maxServiceWidth);
+      }
+    };
+    clampWidth();
+    window.addEventListener("resize", clampWidth);
+    return () => window.removeEventListener("resize", clampWidth);
+  }, [conversationsCollapsed, servicePaneCollapsed, servicePaneWidth, viewportTier]);
 
   useEffect(() => {
     let isDisposed = false;
@@ -3993,9 +3951,10 @@ export default function App() {
     : "";
   const authStatusLabel =
     status === "loading" ? "Checking access" : status === "authenticated" ? "Connected" : "Ready for sign-in";
-  const gwsUnavailable = health?.gws.available === false;
+  const showDevNotices = import.meta.env.DEV;
+  const gwsUnavailable = showDevNotices && health?.gws.available === false;
   const gwsConfiguredPath = health?.gws.configured_path ?? "";
-  const demoMode = health?.demo_mode ?? false;
+  const demoMode = showDevNotices && (health?.demo_mode ?? false);
 
   const syncSessionSummary = (session: ChatSessionSummary) => {
     setSessions((currentSessions) => {
@@ -4130,7 +4089,6 @@ export default function App() {
   const renameSessionById = async (sessionId: string, nextTitleRaw: string) => {
     const nextTitle = nextTitleRaw.trim();
     if (!nextTitle) {
-      setRowRenameId(null);
       return;
     }
     try {
@@ -4144,8 +4102,6 @@ export default function App() {
       setChatError(null);
     } catch (requestError) {
       setChatError(requestError instanceof Error ? requestError.message : "Unable to rename the conversation.");
-    } finally {
-      setRowRenameId(null);
     }
   };
 
@@ -4154,8 +4110,6 @@ export default function App() {
       await deleteSession(sessionId);
       const remainingSessions = sessions.filter((session) => session.id !== sessionId);
       setSessions(remainingSessions);
-      setRowMenuOpenId(null);
-      setRowDeleteConfirmId(null);
       setChatError(null);
 
       // Only re-route the active conversation if it's the one being deleted.
@@ -5851,10 +5805,6 @@ export default function App() {
             }
           : null;
 
-  const workspaceColumnsStyle: CSSProperties = {
-    "--conversation-column-width": conversationsCollapsed ? "60px" : "260px",
-    "--service-column-width": `${servicePaneWidth}px`,
-  } as CSSProperties;
   // Every service now renders as a single full-width shell
   // (.service-grid.single-shell); the old two-column generic split is gone.
   const serviceGridStyle: CSSProperties = {
@@ -6293,584 +6243,415 @@ export default function App() {
   ) : null;
 
   if (status === "authenticated" && user) {
+    const isPhone = viewportTier === "phone";
+    const isTablet = viewportTier === "tablet";
+    const isLaptop = viewportTier === "laptop";
+    const isDesktop = viewportTier === "desktop";
+    const effectiveMode = isPhone
+      ? (phoneTab === "actions" ? "actions" : "chats")
+      : sidebarMode;
+    const hasMessages = Boolean(activeSession && activeSession.messages.length > 0);
+    const workspaceVisible = isPhone
+      ? phoneTab === "workspace"
+      : isTablet
+        ? effectiveMode === "chats" && tabletSheetOpen
+        : effectiveMode === "chats" && !servicePaneCollapsed;
+    const showChatHeaderWorkspaceBtn =
+      effectiveMode === "chats" && (isTablet ? !tabletSheetOpen : servicePaneCollapsed);
+
+    const openWorkspace = () => {
+      if (isPhone) {
+        setPhoneTab("workspace");
+      } else if (isTablet) {
+        setTabletSheetOpen(true);
+      } else {
+        setServicePaneCollapsed(false);
+      }
+    };
+
+    const closeOrHideWorkspace = () => {
+      if (isTablet) {
+        setTabletSheetOpen(false);
+      } else {
+        setServicePaneCollapsed(true);
+      }
+    };
+
+    const handleSelectMode = (mode: "chats" | "actions") => {
+      setSidebarMode(mode);
+      if (isPhone) {
+        setPhoneTab(mode === "actions" ? "actions" : "chat");
+      }
+    };
+
+    const handlePhoneTab = (tab: PhoneTab) => {
+      setPhoneTab(tab);
+      if (tab === "actions") {
+        setSidebarMode("actions");
+      } else if (tab === "chat") {
+        setSidebarMode("chats");
+      }
+    };
+
+    const sidebarVariant: SidebarVariant = isDesktop && !conversationsCollapsed ? "expanded" : "rail";
+    const showOverlayDrawer = !isPhone && !isDesktop && drawerOpen;
+    const showPhoneDrawer = isPhone && drawerOpen;
+
+    const sidebarProps = {
+      sidebarMode: effectiveMode,
+      actionPendingCount: actionPending.length,
+      sessions,
+      activeSessionId: activeSession?.session.id ?? null,
+      sessionSearch,
+      sessionsLoadingMore,
+      searchInputRef: railSearchRef,
+      user,
+      themePreference,
+      resolvedTheme,
+      onSelectTheme: setTheme,
+      onSelectMode: handleSelectMode,
+      onSessionSearchChange: setSessionSearch,
+      onNewChat: () => {
+        setSidebarMode("chats");
+        if (isPhone) setPhoneTab("chat");
+        void startNewSession();
+      },
+      onOpenSession: (sessionId: string) => {
+        setSidebarMode("chats");
+        if (isPhone) setPhoneTab("chat");
+        void openSession(sessionId);
+      },
+      onRenameSession: renameSessionById,
+      onDeleteSession: deleteSessionById,
+      onSessionListScroll: handleSessionListScroll,
+      onOpenSettings: () => setSettingsOpen(true),
+      onOpenWorkloadRating: () =>
+        setTlxPrompt({ taskId: activeSession ? `manual:${activeSession.session.id}` : "manual" }),
+      onSignOut: () => void signOut(),
+    };
+
+    const workspacePanelStyle: CSSProperties | undefined =
+      isDesktop && workspaceVisible ? { width: `${servicePaneWidth}px` } : undefined;
+
     return (
-      <div className="page-shell workspace-page-shell">
-        <div className="page-grid" />
-        <main className="workspace-layout">
-          <section className="workspace-frame">
-            <SettingsPanel
-              open={settingsOpen}
-              onClose={() => setSettingsOpen(false)}
-              onAccountDeleted={() => {
-                try {
-                  localStorage.removeItem(CALENDAR_HIDDEN_STORAGE_KEY);
-                } catch {
-                  // Browser storage can be disabled.
+      <div className={`gw-shell ${isPhone ? "gw-shell--phone" : ""}`}>
+        <SettingsPanel
+          open={settingsOpen}
+          onClose={() => setSettingsOpen(false)}
+          onAccountDeleted={() => {
+            try {
+              localStorage.removeItem(CALENDAR_HIDDEN_STORAGE_KEY);
+            } catch {
+              // Browser storage can be disabled.
+            }
+            window.location.replace("/?account_deleted=1");
+          }}
+        />
+        <NasaTlxModal
+          onClose={() => setTlxPrompt(null)}
+          open={Boolean(tlxPrompt)}
+          taskId={tlxPrompt?.taskId ?? ""}
+        />
+        {composeDraft ? (
+          <GmailCompose
+            draft={composeDraft}
+            key={composeNonce}
+            onClose={() => setComposeDraft(null)}
+            onSent={handleComposeSent}
+          />
+        ) : null}
+        {gmailSnackbar ? (
+          <div className="gm-snackbar" role="status">
+            {gmailSnackbar}
+          </div>
+        ) : null}
+
+        <div className="gw-shell-banners">
+          {demoMode ? (
+            <div className="demo-mode-banner" role="alert">
+              <strong>DEMO MODE</strong>
+              <span>
+                Workspace data shown for Gmail threads, Calendar events, and Drive files is canned. Disable <code>WORKSPACE_DEMO_MODE</code> in the backend <code>.env</code> to see real data.
+              </span>
+            </div>
+          ) : null}
+          {error ? (
+            <DismissibleBanner className="error-banner" onDismiss={() => useAuthStore.setState({ error: null })}>
+              {error}
+            </DismissibleBanner>
+          ) : null}
+          {healthError ? (
+            <DismissibleBanner className="error-banner" onDismiss={() => setHealthError(null)}>
+              {healthError}
+            </DismissibleBanner>
+          ) : null}
+          {chatError ? (
+            <DismissibleBanner className="error-banner" onDismiss={() => setChatError(null)}>
+              {chatError}
+            </DismissibleBanner>
+          ) : null}
+          {driveError ? (
+            <DismissibleBanner className="error-banner" onDismiss={() => setDriveError(null)}>
+              {driveError}
+            </DismissibleBanner>
+          ) : null}
+          {gmailError ? (
+            <DismissibleBanner className="error-banner" onDismiss={() => setGmailError(null)}>
+              {gmailError}
+            </DismissibleBanner>
+          ) : null}
+          {calendarError ? (
+            <DismissibleBanner className="error-banner" onDismiss={() => setCalendarError(null)}>
+              {calendarError}
+            </DismissibleBanner>
+          ) : null}
+          {genericPanel.error ? (
+            <DismissibleBanner
+              className="error-banner"
+              onDismiss={() => setGenericPanel((current) => ({ ...current, error: null }))}
+            >
+              {genericPanel.error}
+            </DismissibleBanner>
+          ) : null}
+          {gwsUnavailable && !dismissedBanners.has("gws-unavailable") ? (
+            <DismissibleBanner
+              className="info-banner gws-unavailable-banner"
+              onDismiss={() => dismissBanner("gws-unavailable")}
+            >
+              <div className="scope-upgrade-copy">
+                <strong>Workspace CLI not detected</strong>
+                <p className="panel-copy">
+                  The backend looked for the <code>gws</code> binary at <code>{gwsConfiguredPath || "(unset)"}</code> and did not find it. Without the CLI, all Workspace tool calls (Gmail, Calendar, Drive, etc.) will fail. Install the gws CLI from <a href="https://github.com/googleworkspace/cli" rel="noreferrer noopener" target="_blank">googleworkspace/cli</a> and restart the backend, or set <code>GWS_BIN_PATH</code> in your <code>.env</code>.
+                </p>
+              </div>
+              <div className="scope-upgrade-actions">
+                <button
+                  className="primary-button compact-button"
+                  onClick={() => window.location.reload()}
+                  type="button"
+                >
+                  Refresh status
+                </button>
+              </div>
+            </DismissibleBanner>
+          ) : null}
+          {workspaceScopeNotice && !dismissedBanners.has(workspaceScopeBannerKey) ? (
+            <DismissibleBanner
+              className="info-banner scope-upgrade-banner advisory"
+              onDismiss={() => dismissBanner(workspaceScopeBannerKey)}
+            >
+              <div className="scope-upgrade-copy">
+                <strong>{workspaceScopeNotice.title}</strong>
+                <p className="panel-copy">{workspaceScopeNotice.detail}</p>
+              </div>
+              <div className="scope-upgrade-actions">
+                <button
+                  className="primary-button compact-button"
+                  disabled={scopeUpgradeBusy}
+                  onClick={() => void requestServiceScopeUpgrade(workspaceScopeNotice.scopes)}
+                  type="button"
+                >
+                  {scopeUpgradeBusy ? "Redirecting..." : workspaceScopeNotice.buttonLabel}
+                </button>
+              </div>
+            </DismissibleBanner>
+          ) : null}
+          {!needsScopeReconnect && activeServiceScopeNotice && !dismissedBanners.has(`active-scope:${activeGenericPanelService ?? ""}`) ? (
+            <DismissibleBanner
+              className={`info-banner scope-upgrade-banner ${activeServiceScopeNotice.tone === "advisory" ? "advisory" : "missing"}`}
+              onDismiss={() => dismissBanner(`active-scope:${activeGenericPanelService ?? ""}`)}
+            >
+              <div className="scope-upgrade-copy">
+                <strong>{activeServiceScopeNotice.title}</strong>
+                <p className="panel-copy">{activeServiceScopeNotice.detail}</p>
+              </div>
+              <div className="scope-upgrade-actions">
+                <button
+                  className="primary-button compact-button"
+                  disabled={scopeUpgradeBusy}
+                  onClick={() => void requestServiceScopeUpgrade(activeServiceScopeNotice.scopes)}
+                  type="button"
+                >
+                  {scopeUpgradeBusy ? "Redirecting..." : activeServiceScopeNotice.buttonLabel}
+                </button>
+              </div>
+            </DismissibleBanner>
+          ) : null}
+          {activeGenericPanelService === "classroom" && hasClassroomAccess && !hasClassroomTeacherAccess && !dismissedBanners.has("classroom-teacher-scope") ? (
+            <DismissibleBanner
+              className="info-banner scope-upgrade-banner advisory"
+              onDismiss={() => dismissBanner("classroom-teacher-scope")}
+            >
+              <div className="scope-upgrade-copy">
+                <strong>Teaching a course?</strong>
+                <p className="panel-copy">
+                  Grant teacher-level Classroom access to view student rosters, grade submissions, and manage student-facing coursework. Student features keep working without this.
+                </p>
+              </div>
+              <div className="scope-upgrade-actions">
+                <button
+                  className="primary-button compact-button"
+                  disabled={scopeUpgradeBusy}
+                  onClick={() => void requestServiceScopeUpgrade(missingClassroomTeacherScopes)}
+                  type="button"
+                >
+                  {scopeUpgradeBusy ? "Redirecting..." : "Grant teacher access"}
+                </button>
+              </div>
+            </DismissibleBanner>
+          ) : null}
+        </div>
+
+        {isPhone ? (
+          <PhoneTopBar
+            actionRefreshing={actionsLoading || actionScan.status === "running"}
+            activeActionTitle={activeActionId && activeAction ? activeAction.title : null}
+            activeServiceLabel={activeServiceLabel}
+            chatTitle={activeSession?.session.title ?? "Conversation"}
+            hasMessages={hasMessages}
+            onBackFromAction={() => setActiveActionId(null)}
+            onNewChat={() => {
+              setPhoneTab("chat");
+              setSidebarMode("chats");
+              void startNewSession();
+            }}
+            onOpenDrawer={() => setDrawerOpen(true)}
+            onOpenSettings={() => setSettingsOpen(true)}
+            onOpenWorkloadRating={() =>
+              setTlxPrompt({ taskId: activeSession ? `manual:${activeSession.session.id}` : "manual" })
+            }
+            onRefreshActions={() => void refreshActions()}
+            onSelectTheme={setTheme}
+            onSignOut={() => void signOut()}
+            phoneTab={phoneTab}
+            resolvedTheme={resolvedTheme}
+            themePreference={themePreference}
+            user={user}
+          />
+        ) : null}
+
+        {isPhone && phoneTab === "workspace" ? (
+          <PhoneAppChips
+            activeService={activeService}
+            onSelectService={setActiveService}
+          />
+        ) : null}
+
+        <div className="gw-shell-body" ref={workspaceColumnsRef}>
+          {!isPhone ? (
+            <Sidebar
+              {...sidebarProps}
+              onCollapseOrClose={() => setConversationsCollapsed(true)}
+              onExpand={(focusSearch) => {
+                if (isDesktop) {
+                  setConversationsCollapsed(false);
+                } else {
+                  setDrawerOpen(true);
                 }
-                window.location.replace("/?account_deleted=1");
+                if (focusSearch) {
+                  setPendingSearchFocus(true);
+                }
               }}
+              variant={sidebarVariant}
             />
-            <NasaTlxModal
-              onClose={() => setTlxPrompt(null)}
-              open={Boolean(tlxPrompt)}
-              taskId={tlxPrompt?.taskId ?? ""}
+          ) : null}
+
+          {showOverlayDrawer || showPhoneDrawer ? (
+            <Sidebar
+              {...sidebarProps}
+              onCollapseOrClose={() => setDrawerOpen(false)}
+              onExpand={() => {}}
+              variant={showPhoneDrawer ? "phone-drawer" : "overlay"}
             />
-            <button
-              className="tlx-dock-button"
-              onClick={() =>
-                setTlxPrompt({ taskId: activeSession ? `manual:${activeSession.session.id}` : "manual" })
-              }
-              title="Rate the workload of your last task (NASA-TLX)"
-              type="button"
-            >
-              <Gauge size={15} aria-hidden="true" />
-              Rate workload
-            </button>
-            {composeDraft ? (
-              <GmailCompose
-                draft={composeDraft}
-                key={composeNonce}
-                onClose={() => setComposeDraft(null)}
-                onSent={handleComposeSent}
-              />
-            ) : null}
-            {gmailSnackbar ? (
-              <div className="gm-snackbar" role="status">
-                {gmailSnackbar}
-              </div>
-            ) : null}
+          ) : null}
 
-            {demoMode ? (
-              <div className="demo-mode-banner" role="alert">
-                <strong>DEMO MODE</strong>
-                <span>
-                  Workspace data shown for Gmail threads, Calendar events, and Drive files is canned. Disable <code>WORKSPACE_DEMO_MODE</code> in the backend <code>.env</code> to see real data.
-                </span>
-              </div>
-            ) : null}
-            {error ? (
-              <DismissibleBanner className="error-banner" onDismiss={() => useAuthStore.setState({ error: null })}>
-                {error}
-              </DismissibleBanner>
-            ) : null}
-            {healthError ? (
-              <DismissibleBanner className="error-banner" onDismiss={() => setHealthError(null)}>
-                {healthError}
-              </DismissibleBanner>
-            ) : null}
-            {chatError ? (
-              <DismissibleBanner className="error-banner" onDismiss={() => setChatError(null)}>
-                {chatError}
-              </DismissibleBanner>
-            ) : null}
-            {driveError ? (
-              <DismissibleBanner className="error-banner" onDismiss={() => setDriveError(null)}>
-                {driveError}
-              </DismissibleBanner>
-            ) : null}
-            {gmailError ? (
-              <DismissibleBanner className="error-banner" onDismiss={() => setGmailError(null)}>
-                {gmailError}
-              </DismissibleBanner>
-            ) : null}
-            {calendarError ? (
-              <DismissibleBanner className="error-banner" onDismiss={() => setCalendarError(null)}>
-                {calendarError}
-              </DismissibleBanner>
-            ) : null}
-            {genericPanel.error ? (
-              <DismissibleBanner
-                className="error-banner"
-                onDismiss={() => setGenericPanel((current) => ({ ...current, error: null }))}
-              >
-                {genericPanel.error}
-              </DismissibleBanner>
-            ) : null}
-            {gwsUnavailable && !dismissedBanners.has("gws-unavailable") ? (
-              <DismissibleBanner
-                className="info-banner gws-unavailable-banner"
-                onDismiss={() => dismissBanner("gws-unavailable")}
-              >
-                <div className="scope-upgrade-copy">
-                  <strong>Workspace CLI not detected</strong>
-                  <p className="panel-copy">
-                    The backend looked for the <code>gws</code> binary at <code>{gwsConfiguredPath || "(unset)"}</code> and did not find it. Without the CLI, all Workspace tool calls (Gmail, Calendar, Drive, etc.) will fail. Install the gws CLI from <a href="https://github.com/googleworkspace/cli" rel="noreferrer noopener" target="_blank">googleworkspace/cli</a> and restart the backend, or set <code>GWS_BIN_PATH</code> in your <code>.env</code>.
-                  </p>
-                </div>
-                <div className="scope-upgrade-actions">
-                  <button
-                    className="primary-button compact-button"
-                    onClick={() => window.location.reload()}
-                    type="button"
-                  >
-                    Refresh status
-                  </button>
-                </div>
-              </DismissibleBanner>
-            ) : null}
-            {workspaceScopeNotice && !dismissedBanners.has(workspaceScopeBannerKey) ? (
-              <DismissibleBanner
-                className="info-banner scope-upgrade-banner advisory"
-                onDismiss={() => dismissBanner(workspaceScopeBannerKey)}
-              >
-                <div className="scope-upgrade-copy">
-                  <strong>{workspaceScopeNotice.title}</strong>
-                  <p className="panel-copy">{workspaceScopeNotice.detail}</p>
-                </div>
-                <div className="scope-upgrade-actions">
-                  <button
-                    className="primary-button compact-button"
-                    disabled={scopeUpgradeBusy}
-                    onClick={() => void requestServiceScopeUpgrade(workspaceScopeNotice.scopes)}
-                    type="button"
-                  >
-                    {scopeUpgradeBusy ? "Redirecting..." : workspaceScopeNotice.buttonLabel}
-                  </button>
-                </div>
-              </DismissibleBanner>
-            ) : null}
-            {!needsScopeReconnect && activeServiceScopeNotice && !dismissedBanners.has(`active-scope:${activeGenericPanelService ?? ""}`) ? (
-              <DismissibleBanner
-                className={`info-banner scope-upgrade-banner ${activeServiceScopeNotice.tone === "advisory" ? "advisory" : "missing"}`}
-                onDismiss={() => dismissBanner(`active-scope:${activeGenericPanelService ?? ""}`)}
-              >
-                <div className="scope-upgrade-copy">
-                  <strong>{activeServiceScopeNotice.title}</strong>
-                  <p className="panel-copy">{activeServiceScopeNotice.detail}</p>
-                </div>
-                <div className="scope-upgrade-actions">
-                  <button
-                    className="primary-button compact-button"
-                    disabled={scopeUpgradeBusy}
-                    onClick={() => void requestServiceScopeUpgrade(activeServiceScopeNotice.scopes)}
-                    type="button"
-                  >
-                    {scopeUpgradeBusy ? "Redirecting..." : activeServiceScopeNotice.buttonLabel}
-                  </button>
-                </div>
-              </DismissibleBanner>
-            ) : null}
-            {activeGenericPanelService === "classroom" && hasClassroomAccess && !hasClassroomTeacherAccess && !dismissedBanners.has("classroom-teacher-scope") ? (
-              <DismissibleBanner
-                className="info-banner scope-upgrade-banner advisory"
-                onDismiss={() => dismissBanner("classroom-teacher-scope")}
-              >
-                <div className="scope-upgrade-copy">
-                  <strong>Teaching a course?</strong>
-                  <p className="panel-copy">
-                    Grant teacher-level Classroom access to view student rosters, grade submissions, and manage student-facing coursework. Student features keep working without this.
-                  </p>
-                </div>
-                <div className="scope-upgrade-actions">
-                  <button
-                    className="primary-button compact-button"
-                    disabled={scopeUpgradeBusy}
-                    onClick={() => void requestServiceScopeUpgrade(missingClassroomTeacherScopes)}
-                    type="button"
-                  >
-                    {scopeUpgradeBusy ? "Redirecting..." : "Grant teacher access"}
-                  </button>
-                </div>
-              </DismissibleBanner>
-            ) : null}
-
-            <div
-              className={`workspace-columns ${servicePaneCollapsed ? "service-collapsed" : ""}`}
-              ref={workspaceColumnsRef}
-              style={workspaceColumnsStyle}
-            >
-              <aside className={`workspace-conversations panel-surface ${conversationsCollapsed ? "collapsed" : ""}`}>
-                {!conversationsCollapsed ? (
-                  <div className="rail-brand">
-                    <span className="rail-wordmark" title="GWiz — Google WorkSpace assistant">GWiz</span>
-                  </div>
-                ) : (
-                  <div className="rail-brand collapsed">
-                    <span className="rail-wordmark-mark" title="GWiz — Google WorkSpace assistant" aria-label="GWiz">G</span>
-                  </div>
-                )}
-                <div className={`act-mode-toggle ${conversationsCollapsed ? "collapsed" : ""}`}>
-                  <button
-                    aria-label={actionPending.length ? `Actions (${actionPending.length} pending)` : "Actions"}
-                    className={`act-mode-tab ${sidebarMode === "actions" ? "active" : ""}`}
-                    onClick={() => setSidebarMode("actions")}
-                    title="Actions"
-                    type="button"
-                  >
-                    <Zap size={15} aria-hidden="true" />
-                    {!conversationsCollapsed ? <span>Actions</span> : null}
-                    {actionPending.length > 0 ? (
-                      <span aria-hidden="true" className="act-mode-badge">{actionPending.length}</span>
-                    ) : null}
-                  </button>
-                  <button
-                    aria-label="Chats"
-                    className={`act-mode-tab ${sidebarMode === "chats" ? "active" : ""}`}
-                    onClick={() => setSidebarMode("chats")}
-                    title="Chats"
-                    type="button"
-                  >
-                    <MessageSquare size={15} aria-hidden="true" />
-                    {!conversationsCollapsed ? <span>Chats</span> : null}
-                  </button>
-                </div>
-                <div className={`conversation-rail-toolbar ${conversationsCollapsed ? "collapsed" : ""}`}>
-                  <button
-                    aria-label={conversationsCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-                    className="icon-button workspace-menu-toggle"
-                    onClick={() => setConversationsCollapsed((currentValue) => !currentValue)}
-                    title={conversationsCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-                    type="button"
-                  >
-                    <PanelLeft size={18} aria-hidden="true" />
-                  </button>
-                  {sidebarMode === "chats" ? (
-                    !conversationsCollapsed ? (
-                      <button className="new-chat-button" onClick={() => void startNewSession()} type="button">
-                        <Plus size={16} aria-hidden="true" />
-                        <span>New chat</span>
-                      </button>
-                    ) : (
-                      <button
-                        aria-label="New chat"
-                        className="icon-button"
-                        onClick={() => void startNewSession()}
-                        title="New chat"
-                        type="button"
-                      >
-                        <Plus size={18} aria-hidden="true" />
-                      </button>
-                    )
-                  ) : null}
-                </div>
-
-                {sidebarMode === "chats" ? (
-                  <>
-                {!conversationsCollapsed ? (
-                  <div className="rail-search">
-                    <Search size={15} aria-hidden="true" className="rail-search-icon" />
-                    <input
-                      aria-label="Search conversations"
-                      className="rail-search-input"
-                      onChange={(event) => setSessionSearch(event.target.value)}
-                      placeholder="Search chats"
-                      ref={railSearchRef}
-                      type="text"
-                      value={sessionSearch}
-                    />
-                  </div>
-                ) : (
-                  <button
-                    aria-label="Search conversations"
-                    className="icon-button rail-collapsed-search"
-                    onClick={() => {
-                      setConversationsCollapsed(false);
-                      setPendingSearchFocus(true);
-                    }}
-                    title="Search"
-                    type="button"
-                  >
-                    <Search size={18} aria-hidden="true" />
-                  </button>
-                )}
-
-                {!conversationsCollapsed ? (
-                  <div className="session-list conversation-rail" onScroll={handleSessionListScroll}>
-                    <p className="eyebrow conversation-rail-label">Recents</p>
-                    {(() => {
-                      const query = sessionSearch.trim().toLowerCase();
-                      const visibleSessions = query
-                        ? sessions.filter((session) =>
-                            (session.title || "Untitled conversation").toLowerCase().includes(query),
-                          )
-                        : sessions;
-
-                      if (!visibleSessions.length) {
-                        return (
-                          <p className="session-list-note">
-                            {query ? "No conversations match your search." : "No conversations yet."}
-                          </p>
-                        );
-                      }
-
-                      return visibleSessions.map((session) => (
-                        <div
-                          className={`session-row ${activeSession?.session.id === session.id ? "active" : ""} ${rowMenuOpenId === session.id ? "menu-open" : ""}`}
-                          key={session.id}
-                        >
-                          {rowRenameId === session.id ? (
-                            <input
-                              aria-label="Rename conversation"
-                              autoFocus
-                              className="session-row-rename"
-                              onBlur={() => {
-                                // Commit on blur only when the title actually changed;
-                                // otherwise treat the blur as a cancel (no network call),
-                                // so accidental dismissals don't fire a rename.
-                                const next = rowRenameDraft.trim();
-                                if (!next || next === (session.title || "Untitled conversation")) {
-                                  setRowRenameId(null);
-                                  return;
-                                }
-                                void renameSessionById(session.id, rowRenameDraft);
-                              }}
-                              onChange={(event) => setRowRenameDraft(event.target.value)}
-                              onClick={(event) => event.stopPropagation()}
-                              onKeyDown={(event) => {
-                                if (event.key === "Enter") {
-                                  event.preventDefault();
-                                  void renameSessionById(session.id, rowRenameDraft);
-                                } else if (event.key === "Escape") {
-                                  setRowRenameId(null);
-                                }
-                              }}
-                              value={rowRenameDraft}
-                            />
-                          ) : (
-                            <button
-                              className="session-row-open"
-                              onClick={() => void openSession(session.id)}
-                              onDoubleClick={() => {
-                                setRowRenameId(session.id);
-                                setRowRenameDraft(session.title || "Untitled conversation");
-                              }}
-                              type="button"
-                            >
-                              <span className="session-row-title">{session.title || "Untitled conversation"}</span>
-                              <span className="session-row-meta">Updated {formatSessionTimestamp(session.updated_at)}</span>
-                            </button>
-                          )}
-                          <div className="session-row-menu-wrap">
-                            <button
-                              aria-expanded={rowMenuOpenId === session.id}
-                              aria-haspopup="menu"
-                              aria-label="Conversation actions"
-                              className="session-row-menu-btn"
-                              onClick={() => {
-                                setRowMenuOpenId((current) => (current === session.id ? null : session.id));
-                                setRowDeleteConfirmId(null);
-                              }}
-                              title="Conversation actions"
-                              type="button"
-                            >
-                              <MoreHorizontal size={16} aria-hidden="true" />
-                            </button>
-                            {rowMenuOpenId === session.id ? (
-                              <div className="chat-actions-menu" role="menu">
-                                {rowDeleteConfirmId === session.id ? (
-                                  <button
-                                    className="chat-actions-menu-item danger"
-                                    onClick={() => void deleteSessionById(session.id)}
-                                    role="menuitem"
-                                    type="button"
-                                  >
-                                    Confirm delete
-                                  </button>
-                                ) : (
-                                  <>
-                                    <button
-                                      className="chat-actions-menu-item"
-                                      onClick={() => {
-                                        setRowMenuOpenId(null);
-                                        setRowRenameId(session.id);
-                                        setRowRenameDraft(session.title || "Untitled conversation");
-                                      }}
-                                      role="menuitem"
-                                      type="button"
-                                    >
-                                      Rename
-                                    </button>
-                                    <button
-                                      className="chat-actions-menu-item danger"
-                                      onClick={() => setRowDeleteConfirmId(session.id)}
-                                      role="menuitem"
-                                      type="button"
-                                    >
-                                      Delete
-                                    </button>
-                                  </>
-                                )}
-                              </div>
-                            ) : null}
-                          </div>
-                        </div>
-                      ));
-                    })()}
-
-                    {sessionsLoadingMore ? <p className="session-list-note">Loading older conversations...</p> : null}
-                    {!sessionsHasMore && sessions.length > 0 && !sessionSearch.trim() ? (
-                      <p className="session-list-note">You are looking at the oldest saved conversations available.</p>
-                    ) : null}
-                  </div>
-                ) : null}
-                  </>
-                ) : null}
-
-                {!conversationsCollapsed ? (
-                  <div className="conversation-rail-footer">
-                    <div className="account-chip">
-                      {user.picture_url ? (
-                        <img alt={user.name ?? user.email} className="user-avatar account-avatar" src={user.picture_url} />
-                      ) : (
-                        <div className="user-avatar placeholder account-avatar">{(user.name ?? user.email).slice(0, 1)}</div>
-                      )}
-                      <span className="account-email">{user.email}</span>
-                    </div>
-                    <div className="account-actions">
-                      <button
-                        aria-label="Open settings"
-                        className="secondary-button compact-button"
-                        onClick={() => setSettingsOpen(true)}
-                        type="button"
-                      >
-                        Settings
-                      </button>
-                      <button className="secondary-button compact-button" onClick={() => void signOut()} type="button">
-                        Sign out
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <button
-                    aria-label="Expand sidebar"
-                    className="rail-collapsed-account"
-                    onClick={() => setConversationsCollapsed(false)}
-                    title={user.email}
-                    type="button"
-                  >
-                    {user.picture_url ? (
-                      <img alt={user.name ?? user.email} className="user-avatar account-avatar" src={user.picture_url} />
-                    ) : (
-                      <div className="user-avatar placeholder account-avatar">{(user.name ?? user.email).slice(0, 1)}</div>
-                    )}
-                  </button>
-                )}
-              </aside>
-
-              {sidebarMode === "actions" ? (
-                <ActionsListPane
-                  pending={actionPending}
-                  completed={actionCompleted}
-                  scan={actionScan}
-                  loading={actionsLoading}
-                  activeId={activeActionId}
-                  onSelect={setActiveActionId}
-                  onRefresh={() => void refreshActions()}
+          {effectiveMode === "actions" ? (
+            <div className="gw-actions-shell">
+              {isPhone && activeActionId && activeAction ? (
+                <ActionDetailPane
+                  key={activeAction.id}
+                  item={activeAction}
+                  busy={actionBusy}
+                  onUpdate={(payload) => {
+                    if (activeActionId) void patchAction(activeActionId, payload);
+                  }}
+                  onRefine={(instruction) =>
+                    activeActionId ? refineActionItem(activeActionId, instruction) : Promise.resolve(null)
+                  }
+                  onExecute={(draft) => {
+                    if (activeActionId) void executeActionItem(activeActionId, draft);
+                  }}
                 />
               ) : (
+                <>
+                  <ActionsListPane
+                    pending={actionPending}
+                    completed={actionCompleted}
+                    scan={actionScan}
+                    loading={actionsLoading}
+                    activeId={activeActionId}
+                    onSelect={setActiveActionId}
+                    onRefresh={() => void refreshActions()}
+                  />
+                  {!isPhone ? (
+                    <ActionDetailPane
+                      key={activeAction?.id ?? "none"}
+                      item={activeAction}
+                      busy={actionBusy}
+                      onUpdate={(payload) => {
+                        if (activeActionId) void patchAction(activeActionId, payload);
+                      }}
+                      onRefine={(instruction) =>
+                        activeActionId ? refineActionItem(activeActionId, instruction) : Promise.resolve(null)
+                      }
+                      onExecute={(draft) => {
+                        if (activeActionId) void executeActionItem(activeActionId, draft);
+                      }}
+                    />
+                  ) : null}
+                </>
+              )}
+            </div>
+          ) : null}
+
+          {effectiveMode === "chats" && (!isPhone || phoneTab === "chat") ? (
+            <main className="gw-main">
+              {!isPhone ? (
+                <ChatHeader
+                  chatActionsMenuOpen={chatActionsMenuOpen}
+                  chatActionsMenuRef={chatActionsMenuRef}
+                  chatActionsTriggerRef={chatActionsTriggerRef}
+                  hasMessages={hasMessages}
+                  onCancelDelete={() => setSessionDeleteConfirming(false)}
+                  onCancelRename={() => {
+                    setSessionRenameOpen(false);
+                    setSessionTitleDraft(activeSession?.session.title ?? "");
+                  }}
+                  onConfirmDelete={() => void deleteCurrentSession()}
+                  onOpenWorkspace={openWorkspace}
+                  onSaveRename={() => void renameCurrentSession()}
+                  onStartDelete={() => {
+                    setChatActionsMenuOpen(false);
+                    setSessionDeleteConfirming(true);
+                  }}
+                  onStartRename={() => {
+                    setChatActionsMenuOpen(false);
+                    setSessionTitleDraft(activeSession?.session.title ?? "");
+                    setSessionRenameOpen(true);
+                  }}
+                  onTitleDraftChange={setSessionTitleDraft}
+                  onToggleChatActionsMenu={() => setChatActionsMenuOpen((current) => !current)}
+                  sessionActionBusy={sessionActionBusy}
+                  sessionDeleteConfirming={sessionDeleteConfirming}
+                  sessionRenameOpen={sessionRenameOpen}
+                  sessionTitleDraft={sessionTitleDraft}
+                  showWorkspaceButton={showChatHeaderWorkspaceBtn}
+                  title={activeSession?.session.title ?? "Conversation"}
+                />
+              ) : null}
+
               <section className="workspace-chat-panel panel-surface">
                 <div className="chat-shell workspace-chat-shell">
-                  {activeSession && activeSession.messages.length > 0 ? (
-                  <div className="chat-toolbar">
-                    <div className="chat-toolbar-title">
-                      {sessionRenameOpen ? (
-                        <input
-                          className="session-title-input"
-                          disabled={sessionActionBusy === "rename"}
-                          onChange={(event) => setSessionTitleDraft(event.target.value)}
-                          value={sessionTitleDraft}
-                        />
-                      ) : (
-                        <div className="chat-title-wrap" ref={chatActionsMenuRef}>
-                          <h3
-                            onDoubleClick={() => {
-                              setSessionTitleDraft(activeSession?.session.title ?? "");
-                              setSessionRenameOpen(true);
-                            }}
-                            title="Double-click to rename"
-                          >
-                            {activeSession?.session.title ?? "Conversation"}
-                          </h3>
-                          <button
-                            aria-expanded={chatActionsMenuOpen}
-                            aria-haspopup="menu"
-                            aria-label="Conversation actions"
-                            className="chat-title-chevron"
-                            disabled={Boolean(sessionActionBusy)}
-                            onClick={() => setChatActionsMenuOpen((current) => !current)}
-                            ref={chatActionsTriggerRef}
-                            title="Conversation actions"
-                            type="button"
-                          >
-                            <ChevronDown size={16} aria-hidden="true" />
-                          </button>
-                          {chatActionsMenuOpen ? (
-                            <div className="chat-actions-menu" role="menu">
-                              <button
-                                className="chat-actions-menu-item"
-                                onClick={() => {
-                                  setChatActionsMenuOpen(false);
-                                  setSessionTitleDraft(activeSession?.session.title ?? "");
-                                  setSessionRenameOpen(true);
-                                }}
-                                role="menuitem"
-                                type="button"
-                              >
-                                Rename
-                              </button>
-                              <button
-                                className="chat-actions-menu-item danger"
-                                onClick={() => {
-                                  setChatActionsMenuOpen(false);
-                                  setSessionDeleteConfirming(true);
-                                }}
-                                role="menuitem"
-                                type="button"
-                              >
-                                Delete
-                              </button>
-                            </div>
-                          ) : null}
-                        </div>
-                      )}
-                    </div>
-                    <div className="chat-toolbar-actions">
-                      {sessionRenameOpen ? (
-                        <>
-                          <button
-                            className="secondary-button compact-button"
-                            disabled={Boolean(sessionActionBusy)}
-                            onClick={() => {
-                              setSessionRenameOpen(false);
-                              setSessionTitleDraft(activeSession?.session.title ?? "");
-                            }}
-                            type="button"
-                          >
-                            Cancel
-                          </button>
-                          <button
-                            className="primary-button compact-button"
-                            disabled={sessionActionBusy === "rename" || !sessionTitleDraft.trim()}
-                            onClick={() => void renameCurrentSession()}
-                            type="button"
-                          >
-                            {sessionActionBusy === "rename" ? "Saving..." : "Save"}
-                          </button>
-                        </>
-                      ) : sessionDeleteConfirming ? (
-                        <>
-                          <button
-                            className="secondary-button compact-button"
-                            disabled={Boolean(sessionActionBusy)}
-                            onClick={() => setSessionDeleteConfirming(false)}
-                            type="button"
-                          >
-                            Keep
-                          </button>
-                          <button
-                            className="secondary-button compact-button danger-button"
-                            disabled={sessionActionBusy === "delete"}
-                            onClick={() => void deleteCurrentSession()}
-                            type="button"
-                          >
-                            {sessionActionBusy === "delete" ? "Deleting..." : "Delete"}
-                          </button>
-                        </>
-                      ) : null}
-                    </div>
-                  </div>
-                  ) : null}
-
                   <div className="workspace-chat-content">
                     {contextLabel ? <div className="info-banner chat-context-banner">{contextLabel}</div> : null}
 
@@ -7074,16 +6855,16 @@ export default function App() {
                         </div>
                       </div>
 
-                      {composerForm}
+                      {!isPhone ? composerForm : null}
                       </>
                       ) : (
-                        <div className="chat-empty-cluster">
+                        <div className={`chat-empty-cluster ${isPhone ? "gw-phone-empty-cluster" : ""}`}>
                           <h1 className="greeting-headline">
                             <Sparkles className="greeting-mark" size={26} aria-hidden="true" />
                             <span>{greeting}</span>
                           </h1>
-                          {composerForm}
-                          {chatBusy ? <ThinkingIndicator /> : null}
+                          {!isPhone ? composerForm : null}
+                          {!isPhone && chatBusy ? <ThinkingIndicator /> : null}
                           <div className="starter-grid">
                             {starterPrompts.map((prompt) => (
                               <button
@@ -7100,81 +6881,56 @@ export default function App() {
                       )
                     ) : null}
                   </div>
+                  {isPhone && activeSession ? composerForm : null}
+                  {isPhone && activeSession && !activeSession.messages.length && chatBusy ? <ThinkingIndicator /> : null}
                 </div>
               </section>
-              )}
+            </main>
+          ) : null}
 
-              {!servicePaneCollapsed ? (
-                <div
-                  aria-label="Resize workspace service"
-                  className="workspace-splitter"
-                  onMouseDown={(event) => {
-                    event.preventDefault();
-                    setServiceResizeState({ startX: event.clientX, startWidth: servicePaneWidth });
-                  }}
-                  role="separator"
-                />
-              ) : null}
+          {isDesktop && effectiveMode === "chats" && !servicePaneCollapsed ? (
+            <div
+              aria-label="Resize workspace service"
+              className="gw-splitter"
+              onMouseDown={(event) => {
+                event.preventDefault();
+                setServiceResizeState({ startX: event.clientX, startWidth: servicePaneWidth });
+              }}
+              role="separator"
+            />
+          ) : null}
 
-              {sidebarMode === "actions" ? (
-                <ActionDetailPane
-                  key={activeAction?.id ?? "none"}
-                  item={activeAction}
-                  busy={actionBusy}
-                  onUpdate={(payload) => {
-                    if (activeActionId) void patchAction(activeActionId, payload);
-                  }}
-                  onRefine={(instruction) =>
-                    activeActionId ? refineActionItem(activeActionId, instruction) : Promise.resolve(null)
-                  }
-                  onExecute={(draft) => {
-                    if (activeActionId) void executeActionItem(activeActionId, draft);
-                  }}
-                />
-              ) : (
-              <section className={`workspace-service panel-surface ${servicePaneCollapsed ? "collapsed" : ""}`}>
-                <button
-                  aria-label="Open workspace panel"
-                  className="service-expand-tab"
-                  onClick={() => setServicePaneCollapsed(false)}
-                  title="Open workspace panel"
-                  type="button"
-                >
-                  <PanelRightOpen size={18} aria-hidden="true" />
-                </button>
-                <div className="workspace-pane-header service-pane-header">
-                  <div>
-                    <p className="eyebrow">Workspace service</p>
-                    <h3>{activeServiceLabel}</h3>
-                  </div>
-                  <div className="service-pane-header-actions">
-                    <select
-                      className="service-switcher"
-                      onChange={(event) => setActiveService(event.target.value as WorkspaceService)}
-                      value={activeService}
-                    >
-                      {WORKSPACE_SERVICES.map((service) => (
-                        <option key={service.id} value={service.id}>
-                          {service.label}
-                        </option>
-                      ))}
-                    </select>
-                    <button
-                      aria-label="Collapse workspace panel"
-                      className="icon-button"
-                      onClick={() => setServicePaneCollapsed(true)}
-                      title="Collapse panel"
-                      type="button"
-                    >
-                      <PanelRightClose size={18} aria-hidden="true" />
-                    </button>
-                  </div>
-                </div>
+          {isTablet && effectiveMode === "chats" && tabletSheetOpen ? (
+            <div
+              aria-hidden="true"
+              className="gw-scrim"
+              onClick={() => setTabletSheetOpen(false)}
+            />
+          ) : null}
 
-                <div
-                  className="service-grid single-shell"
-                  style={serviceGridStyle}
-                >
+          <section
+            aria-label={isTablet && tabletSheetOpen ? "Workspace" : undefined}
+            aria-modal={isTablet && tabletSheetOpen ? true : undefined}
+            className={`gw-ws-panel ${isLaptop ? "gw-ws-panel--laptop" : ""} ${isTablet ? "gw-ws-panel--sheet sq" : ""}`}
+            hidden={!workspaceVisible}
+            role={isTablet && tabletSheetOpen ? "dialog" : undefined}
+            style={workspacePanelStyle}
+          >
+            {!isPhone ? (
+              <WorkspaceHeader
+                activeService={activeService}
+                isSheet={isTablet}
+                onCloseOrHide={closeOrHideWorkspace}
+                onSelectService={setActiveService}
+                variant={isDesktop ? "tabs" : "menu"}
+              />
+            ) : null}
+
+            <div className="gw-ws-content">
+              <div
+                className="service-grid single-shell"
+                style={serviceGridStyle}
+              >
                   {activeService === "gmail" ? (
                     <section className="service-subpanel gm-shell">
                       <div className="gm-topbar">
@@ -10458,11 +10214,17 @@ export default function App() {
                     </section>
                   ) : null}
                 </div>
-              </section>
-              )}
-            </div>
+              </div>
           </section>
-        </main>
+        </div>
+
+        {isPhone ? (
+          <PhoneTabBar
+            actionPendingCount={actionPending.length}
+            onSelectTab={handlePhoneTab}
+            phoneTab={phoneTab}
+          />
+        ) : null}
       </div>
     );
   }

@@ -39,6 +39,8 @@ type Props = {
   scan: ActionScanStatus;
   loading: boolean;
   activeId: string | null;
+  busy: boolean;
+  onClearDigest?: (id: string) => void;
   onSelect: (id: string) => void;
   onRefresh: () => void;
 };
@@ -49,6 +51,8 @@ export function ActionsListPane({
   scan,
   loading,
   activeId,
+  busy,
+  onClearDigest,
   onSelect,
   onRefresh,
 }: Props) {
@@ -74,6 +78,19 @@ export function ActionsListPane({
     : null;
 
   function row(item: ActionItem) {
+    if (onClearDigest && item.kind === "bulk_digest" && item.status === "pending") {
+      const timestamp = Number(item.source_last_ts);
+      const when = new Date(timestamp).toDateString() === today ? "today" : age(timestamp, now);
+      return (
+        <div key={item.id} className="actions-digest">
+          <button type="button" onClick={() => onSelect(item.id)}>
+            <span className="actions-meta">Digest{when && ` · ${when}`}</span>
+            <span className="actions-title">{item.title}</span>
+          </button>
+          <button type="button" disabled={busy} onClick={() => onClearDigest(item.id)}>Clear all</button>
+        </div>
+      );
+    }
     return (
       <ActionRow key={item.id} item={item} active={activeId === item.id} onSelect={onSelect} now={now} />
     );

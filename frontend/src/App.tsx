@@ -6726,6 +6726,8 @@ export default function App() {
                     loading={actionsLoading}
                     activeId={activeActionId}
                     onSelect={setActiveActionId}
+                    busy={actionBusy}
+                    onClearDigest={isPhone ? (id) => void patchAction(id, { status: "completed", completion_reason: "read" }) : undefined}
                     onRefresh={() => void refreshActions()}
                   />
                   {!isPhone ? (

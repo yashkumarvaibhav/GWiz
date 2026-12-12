@@ -96,6 +96,8 @@ for (const theme of ["dark", "light"]) {
       await expect(first).toHaveAttribute("aria-current", "true");
       await page.mouse.move(0, 0);
     } else {
+      await list.getByRole("combobox", { name: "Sort" }).selectOption("newest");
+      await expect(list.getByRole("button", { name: "Clear all" })).toBeInViewport();
       for (const control of [...await list.locator("button:visible, select").all(), refresh]) {
         const box = await control.boundingBox();
         expect(Math.min(box!.width, box!.height)).toBeGreaterThanOrEqual(44);
@@ -179,4 +181,28 @@ test("failed replies keep exception details out of the pane", async ({ page }) =
   await list.getByText(reply.title).click();
   await expect(page.getByRole("alert")).toContainText("Couldn't send your reply.");
   await expect(page.locator("body")).not.toContainText(rawError);
+});
+
+test("phone Clear all completes the digest without opening it", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "Phone shortcut");
+  const data = inbox();
+  const digest = data.pending.find((entry) => entry.id === "digest")!;
+  await page.route("**/actions/digest", async (route) => {
+    data.pending = data.pending.filter((entry) => entry.id !== digest.id);
+    digest.status = "completed";
+    digest.completion_reason = "read";
+    digest.completed_at = ago(0);
+    data.completed.unshift(digest);
+    await route.fulfill({ json: digest });
+  });
+  const list = await openList(page, data);
+  await expect(page.getByRole("button", { name: "Refresh actions" })).toBeEnabled();
+  const update = page.waitForRequest("**/actions/digest");
+  await list.getByRole("button", { name: "Clear all" }).click();
+  const request = await update;
+  expect(request.method()).toBe("PATCH");
+  expect(request.postDataJSON()).toEqual({ status: "completed", completion_reason: "read" });
+  await expect(list.getByRole("button", { name: "To do 3" })).toBeVisible();
+  await expect(list.getByRole("button", { name: "Clear all" })).toHaveCount(0);
+  await expect(list.locator(".actions-completed").filter({ hasText: digest.title })).toContainText("Read");
 });

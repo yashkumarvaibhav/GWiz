@@ -216,7 +216,7 @@
 }
 
 @supports (corner-shape: squircle) {
-  .actions-list :is(button, select, [role="group"], [role="status"], [role="alert"], .actions-priority) {
+  .actions-list :is(button, select, [role="group"], [role="status"], [role="alert"], .actions-priority, .actions-digest) {
     corner-shape: squircle;
   }
 }
@@ -235,6 +235,34 @@
   .actions-controls { padding: 4px 12px 8px 16px; }
   .actions-list :is(button, select) { min-height: 44px; }
   .actions-scroll { gap: 8px; }
+  .actions-digest {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 12px;
+    position: relative;
+    padding: 16px;
+    border: 1px solid var(--line-soft);
+    border-radius: 22px;
+    background: var(--panel);
+  }
+  .actions-digest button:first-child {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 0;
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+  .actions-digest button:first-child::after { content: ""; position: absolute; inset: 0; }
+  .actions-digest button:first-child span { position: relative; z-index: 1; }
+  .actions-digest button:last-child {
+    position: relative;
+    padding: 0 12px;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    color: var(--text);
+  }
   .actions-scroll .actions-pending {
     grid-template-columns: auto 1fr;
     align-items: center;

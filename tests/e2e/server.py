@@ -28,7 +28,13 @@ E2E_USER = {"sub": "e2e-user-0001", "email": "e2e.tester@example.com", "name": "
 REPLY_PREFIX = "E2E reply:"
 
 
-def configure_environment(port: int, data_dir: Path) -> None:
+def configure_environment(
+    port: int,
+    data_dir: Path,
+    *,
+    invite_only: bool = False,
+    invite_daily_limit: int = 6,
+) -> None:
     origin = f"http://127.0.0.1:{port}"
     os.environ.update(
         {
@@ -43,7 +49,10 @@ def configure_environment(port: int, data_dir: Path) -> None:
             "GOOGLE_CLIENT_SECRET": "e2e-client-secret",
             "APP_TOKEN_KEY": base64.b64encode(secrets.token_bytes(32)).decode(),
             "APP_SESSION_SECRET": secrets.token_urlsafe(32),
-            "OPERATOR_EMAILS": "",
+            "OPERATOR_EMAILS": "owner@example.com,setup.operator@example.com" if invite_only else "",
+            "INVITE_ONLY": "true" if invite_only else "false",
+            "TOMBSTONE_PEPPER": secrets.token_urlsafe(32) if invite_only else "",
+            "INVITED_DAILY_AI_LIMIT": str(invite_daily_limit),
             "CHAT_PLANNER_MODE": "off",
             "LANGSMITH_TRACING": "false",
             "TRACE_CONTENT": "off",
@@ -149,30 +158,157 @@ def seed_sessions(auth_dir: Path) -> None:
             write_state(f"{account}.json", user_id)
 
 
-def install_fake_revoke() -> None:
+def install_fake_revoke(*, allow_fake_oauth: bool = False) -> None:
     from backend.api import auth
 
     def revoke(token: str) -> None:
-        if not token.startswith("e2e-refresh-delete-"):
-            raise RuntimeError("Expected a disposable browser test account")
+        if token.startswith("e2e-refresh-delete-"):
+            return
+        if allow_fake_oauth and token.startswith("fake-refresh-"):
+            return
+        raise RuntimeError("Expected a disposable browser test account")
 
     auth.revoke_google_token = revoke
+
+
+def install_fake_google_oauth() -> None:
+    from backend.api import auth
+    from backend.config.config import get_settings
+    from backend.services import google_oauth
+
+    async def fake_exchange(code: str, *, redirect_uri: str | None = None) -> dict:
+        tag = (code or "e2e-google").strip()
+        return {
+            "access_token": f"fake-access-{tag}",
+            "refresh_token": f"fake-refresh-{tag}",
+            "expires_in": 3600,
+            "scope": " ".join(get_settings().base_scopes),
+        }
+
+    async def fake_userinfo(access_token: str) -> dict:
+        tag = access_token.removeprefix("fake-access-").strip() or "e2e-google"
+        if tag == "unverified":
+            return {
+                "sub": "sub-unverified",
+                "email": "unverified@example.com",
+                "name": "Unverified User",
+                "email_verified": False,
+                "picture": "",
+            }
+        return {
+            "sub": f"sub-{tag}",
+            "email": f"{tag}@example.com",
+            "name": tag.replace("-", " ").replace(".", " ").title(),
+            "email_verified": True,
+            "picture": "",
+        }
+
+    auth.exchange_code_for_tokens = fake_exchange
+    auth.fetch_google_userinfo = fake_userinfo
+    google_oauth.exchange_code_for_tokens = fake_exchange
+    google_oauth.fetch_google_userinfo = fake_userinfo
+
+
+def seed_invite_only_state(auth_dir: Path) -> None:
+    import time
+    from pydantic import SecretStr
+
+    from backend.api.access import digest, password_hash
+    from backend.config.config import get_settings
+    from backend.persistence.db import connect, create_web_session, initialize_database, upsert_user_with_tokens
+    from backend.session import sign_session_id
+
+    settings = get_settings()
+    initialize_database()
+    now = int(time.time())
+
+    def write_state(name: str, user_id: str) -> None:
+        cookie = {
+            "name": settings.session_cookie_name,
+            "value": sign_session_id(create_web_session(user_id)),
+            "domain": "127.0.0.1",
+            "path": "/",
+            "expires": -1,
+            "httpOnly": True,
+            "secure": settings.session_cookie_secure,
+            "sameSite": "Lax",
+        }
+        (auth_dir / name).write_text(json.dumps({"cookies": [cookie], "origins": []}, indent=2))
+
+    auth_dir.mkdir(parents=True, exist_ok=True)
+
+    owner_id = upsert_user_with_tokens(
+        profile={"sub": "e2e-owner-0001", "email": "owner@example.com", "name": "Yash Kumar", "picture": ""},
+        refresh_token="fake-refresh-owner",
+        access_token="fake-access-owner",
+        expires_in=3600,
+        scopes=settings.base_scopes,
+    )
+    setup_owner_id = upsert_user_with_tokens(
+        profile={"sub": "e2e-owner-setup", "email": "setup.operator@example.com", "name": "Setup Owner", "picture": ""},
+        refresh_token="fake-refresh-setup-owner",
+        access_token="fake-access-setup-owner",
+        expires_in=3600,
+        scopes=settings.base_scopes,
+    )
+
+    owner_hash = password_hash(SecretStr("Correct-Owner-Pass123"))
+    with closing(connect()) as connection, connection:
+        connection.execute(
+            "UPDATE users SET user_id = ?, password_hash = ? WHERE id = ?",
+            ("yash.owner", owner_hash, owner_id),
+        )
+        connection.execute(
+            "INSERT OR REPLACE INTO password_resets VALUES(?,?,?)",
+            (digest("e2e-owner-setup-token"), setup_owner_id, now + 86400),
+        )
+        connection.execute(
+            """INSERT OR REPLACE INTO invites(id,token_hash,inviter,label,note,created_at,expires_at,max_uses,revoked)
+               VALUES(?,?,?,?,?,?,?,?,0)""",
+            ("inv-open-e2e", digest("e2e-open-invite"), "Yash", "For Sam", "try asking it to clean up your inbox", now - 60, now + 7 * 86400, 5),
+        )
+        connection.execute(
+            """INSERT OR REPLACE INTO invites(id,token_hash,inviter,label,note,created_at,expires_at,max_uses,revoked)
+               VALUES(?,?,?,?,?,?,?,?,0)""",
+            ("inv-expired-e2e", digest("e2e-expired-invite"), "Yash", "Old link", "", now - 10 * 86400, now - 60, 1),
+        )
+        connection.execute(
+            """INSERT OR REPLACE INTO invites(id,token_hash,inviter,label,note,created_at,expires_at,max_uses,revoked)
+               VALUES(?,?,?,?,?,?,?,?,0)""",
+            ("inv-used-e2e", digest("e2e-used-invite"), "Yash", "Used link", "", now - 3600, now + 7 * 86400, 1),
+        )
+        connection.execute("DELETE FROM invite_uses WHERE invite_id = ?", ("inv-used-e2e",))
+        connection.execute("INSERT INTO invite_uses VALUES(?,?,?)", ("inv-used-e2e", owner_id, now - 60))
+
+    write_state("owner.json", owner_id)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--auth-dir", type=Path, required=True)
+    parser.add_argument("--invite-only", action="store_true")
+    parser.add_argument("--invite-daily-limit", type=int, default=6)
     args = parser.parse_args()
 
     if not (ROOT / "backend" / "static" / "index.html").is_file():
         sys.exit("backend/static/index.html is missing: build the frontend and copy frontend/dist to backend/static.")
 
-    configure_environment(args.port, Path(tempfile.mkdtemp(prefix="gwiz-e2e-")))
+    configure_environment(
+        args.port,
+        Path(tempfile.mkdtemp(prefix="gwiz-e2e-invite-" if args.invite_only else "gwiz-e2e-")),
+        invite_only=args.invite_only,
+        invite_daily_limit=args.invite_daily_limit,
+    )
     sys.path.insert(0, str(ROOT))
     install_fake_llm()
-    seed_sessions(args.auth_dir.resolve())
-    install_fake_revoke()
+    if args.invite_only:
+        seed_invite_only_state(args.auth_dir.resolve())
+        install_fake_google_oauth()
+        install_fake_revoke(allow_fake_oauth=True)
+    else:
+        seed_sessions(args.auth_dir.resolve())
+        install_fake_revoke()
 
     import uvicorn
 

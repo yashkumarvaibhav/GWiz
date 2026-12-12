@@ -4,6 +4,7 @@ import { defineConfig, devices } from "@playwright/test";
 // (see tests/e2e/server.py). Build the SPA into backend/static first:
 //   npm run build:static && npm run test:e2e
 const port = Number(process.env.E2E_PORT ?? 8765);
+const invitePort = Number(process.env.E2E_INVITE_PORT ?? 8766);
 const python = process.env.E2E_PYTHON ?? "../.venv/bin/python";
 const ci = Boolean(process.env.CI);
 
@@ -27,12 +28,22 @@ export default defineConfig({
       use: { ...devices["Desktop Chrome"], viewport: { width: 360, height: 780 }, isMobile: true, hasTouch: true },
     },
   ],
-  webServer: {
-    command: `${python} ../tests/e2e/server.py --port ${port} --auth-dir e2e/.auth`,
-    url: `http://127.0.0.1:${port}/health`,
-    reuseExistingServer: !ci,
-    timeout: 60_000,
-    stdout: "pipe",
-    stderr: "pipe",
-  },
+  webServer: [
+    {
+      command: `${python} ../tests/e2e/server.py --port ${port} --auth-dir e2e/.auth`,
+      url: `http://127.0.0.1:${port}/health`,
+      reuseExistingServer: !ci,
+      timeout: 60_000,
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+    {
+      command: `${python} ../tests/e2e/server.py --port ${invitePort} --auth-dir e2e/.auth/invite --invite-only --invite-daily-limit 6`,
+      url: `http://127.0.0.1:${invitePort}/auth/config`,
+      reuseExistingServer: !ci,
+      timeout: 60_000,
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  ],
 });

@@ -358,6 +358,10 @@
   max-width: 100%;
 }
 
+.gw-phone-cards-strip:has(.gw-phone-suggestion-card:disabled) {
+  flex-shrink: 0;
+}
+
 .gw-phone-cards-strip::-webkit-scrollbar {
   display: none;
 }

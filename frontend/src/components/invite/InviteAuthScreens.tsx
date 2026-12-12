@@ -128,7 +128,7 @@ export function InviteOnlyGate({ onGoHome, onGoSignIn }: InviteOnlyGateProps) {
         ) : null}
         <label className="inv-field">
           Invite link
-          <span className="inv-inline-row">
+          <span className="inv-inline-row inv-link-row">
             <input
               aria-label="Invite link"
               className={`inv-input sq ${error ? "invalid" : ""}`}

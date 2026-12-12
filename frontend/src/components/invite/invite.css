@@ -1521,6 +1521,10 @@
     white-space: normal;
   }
 
+  .inv-link-row .inv-input {
+    flex: 0 0 52px;
+  }
+
   .inv-inline-row {
     flex-direction: column;
   }

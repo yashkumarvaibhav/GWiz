@@ -91,7 +91,11 @@ async function fixtures(page: Page, missing = false) {
   await page.route("https://docs.google.com/**", (r) =>
     r.fulfill({
       contentType: "text/html",
-      body: "<style>body{font:12px/1.6 system-ui;color:#52525b;margin:18px 22px;background:#f4f4f5}b{font-size:18px;color:#27272a}</style><b>Workspace Chat Companion</b><p>1. Introduction. Knowledge workers switch between email, calendars and documents throughout the day. This project explores a shared workspace for those tasks.</p><p>2. Related work. Prior systems focus on individual tools. We study how people move between them.</p>",
+      body: r.request().url().includes("/presentation/")
+        ? "<style>body{margin:0;padding:6%;font:14px system-ui;color:#f4f4f5;background:radial-gradient(circle at 90% 110%,#503f20 25%,#1d1a17 25%)}b{color:#f5c451}h1{font-size:7vw;line-height:1}</style><b>Mid-semester review</b><h1>Fewer tabs, same work</h1>Yash Vaibhav · CSE, Semester 7"
+        : r.request().url().includes("/spreadsheets/")
+          ? "<style>body{margin:0;color-scheme:light dark}table{font:13px system-ui;border-collapse:collapse;width:100%;text-align:left}td,th{padding:10px;border-bottom:1px solid #8884}th{background:#8882}</style><table><tr><th>Company<th>Stage<th>Next date<tr><td>Northwind Labs<td>Interview<td>Dec 17<tr><td>Adobe<td>Talk<td>Dec 14<tr><td>Contoso<td>Applied<td>—</table>"
+          : "<style>body{font:12px/1.6 system-ui;color:#52525b;margin:18px 22px;background:#f4f4f5}b{font-size:18px;color:#27272a}</style><b>Workspace Chat Companion</b><p>1. Introduction. Knowledge workers switch between email, calendars and documents throughout the day. This project explores a shared workspace for those tasks.</p><p>2. Related work. Prior systems focus on individual tools. We study how people move between them.</p>",
     }),
   );
   const contacts = ["Priya Raman", "Aarav Shah", "Ananya Iyer", "Prof. Mehta", "Rohan Das"].map((name, i) => ({
@@ -165,7 +169,12 @@ async function fixtures(page: Page, missing = false) {
       owner: ["You", "Ananya Iyer", "You", "Rohan Das"][i % 4],
       modified: "2026-12-" + (16 - i) + "T12:00:00Z",
       web_view_link: link,
-      preview_link: "https://docs.google.com/document/d/f" + i + "/preview",
+      preview_link:
+        "https://docs.google.com/" +
+        (service === "docs" ? "document" : service === "slides" ? "presentation" : "spreadsheets") +
+        "/d/f" +
+        i +
+        "/preview",
     }));
   await page.route("**/panels/generic/**", (r) => {
     const req = r.request(),
@@ -310,6 +319,10 @@ for (const [width, height] of dimensions)
         await shot(service.toLowerCase() + "-grid");
         await panel.locator(".pb-grid .pb-main").first().click();
         await expect(panel.getByRole("link", { name: "Open in " + service })).toBeVisible();
+        await expect(
+          panel.frameLocator("iframe").getByText(service === "Slides" ? "Mid-semester review" : "Northwind Labs"),
+        ).toBeVisible();
+        await shot(service.toLowerCase() + "-preview");
       }
       await select(page, width, "Contacts");
       await expect(panel.getByText("Priya Raman")).toBeVisible();
@@ -367,6 +380,18 @@ test("Permission notices and safe errors across Workspace and Settings", async (
   await page.goto("/");
   const dialog = await settings(page);
   await expect(dialog.getByText("Failed to load preferences.")).toBeVisible();
+  await expect(page.locator("body")).not.toContainText(raw);
+  await page.route("**/auth/scope_upgrade", (route) => route.fulfill({ status: 500, json: { detail: raw } }));
+  await dialog.getByRole("tab", { name: "Account" }).click();
+  const upgrade = page.waitForRequest("**/auth/scope_upgrade");
+  await dialog.getByRole("button", { name: "Reconnect" }).click();
+  expect((await upgrade).postDataJSON().scopes).toContain("https://www.googleapis.com/auth/contacts");
+  await expect(dialog.getByRole("alert")).toContainText("Couldn’t reconnect");
+  await expect(page.locator("body")).not.toContainText(raw);
+  await page.route("**/auth/logout", (route) => route.fulfill({ status: 500, json: { detail: raw } }));
+  await dialog.getByRole("button", { name: "Sign out" }).click();
+  await expect(dialog.getByText("Couldn’t sign out. Try again.")).toBeVisible();
+
   await expect(page.locator("body")).not.toContainText(raw);
   await dialog.getByRole("button", { name: "Close settings" }).click();
   const width = page.viewportSize()!.width;

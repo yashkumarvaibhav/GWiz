@@ -3,7 +3,38 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Workspace Chat Companion</title>
+    <meta name="theme-color" content="#101012" />
+    <meta name="description" content="Your Google Workspace, handled. You approve every send." />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <title>GWiz</title>
+    <script>
+      (function () {
+        var resolved = "dark";
+        try {
+          var saved = localStorage.getItem("gwiz.theme");
+          if (saved === "light" || saved === "dark") {
+            resolved = saved;
+          } else if (
+            saved === "system" &&
+            window.matchMedia &&
+            window.matchMedia("(prefers-color-scheme: light)").matches
+          ) {
+            resolved = "light";
+          }
+        } catch (_err) {
+          resolved = "dark";
+        }
+        document.documentElement.setAttribute("data-theme", resolved);
+        document.documentElement.style.colorScheme = resolved;
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) {
+          meta.setAttribute("content", resolved === "light" ? "#f4f4f5" : "#101012");
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

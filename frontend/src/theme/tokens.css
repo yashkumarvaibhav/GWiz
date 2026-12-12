@@ -1,0 +1,219 @@
+:root {
+  color-scheme: dark;
+
+  /* --- Core revamp tokens (dark by default) --- */
+  --bg: #101012;
+  --panel: #141416;
+  --surface: #18181b;
+  --raised: #202024;
+  --hover: #1c1c20;
+  --line-soft: #26262b;
+  --line: #303035;
+  --line-strong: #3f3f46;
+  --text: #f4f4f5;
+  --muted: #b4b4bc;
+  --faint: #8a8a96;
+  --accent: #ff7438;
+  --accent-text: #ff8f5a;
+  --accent-tint: #ff74381f;
+  --on-accent: #101012;
+  --ok: #3dd68c;
+  --warn: #f5c451;
+  --err: #ff8b9a;
+  --info: #9dc2ff;
+
+  /* --- Derived shell tokens --- */
+  --accent-hover: #ff8f5a;
+  --accent-glow: #ff743840;
+  --avatar-tint: #ff74382e;
+  --wordmark-accent: #ff7438;
+  --menu-bg: #1c1c20;
+  --scrim: #000000a6;
+  --tabbar-bg: #101012f2;
+  --shadow-composer: 0 24px 60px #00000059;
+  --shadow-menu: 0 24px 60px #000000a6;
+  --shadow-sheet: -30px 0 80px #00000080;
+  --motion-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* --- Two families only --- */
+  --font-display: "Bricolage Grotesque", sans-serif;
+  --font-sans: "DM Sans", sans-serif;
+
+  /* --- Compatibility aliases for untouched panels, chat, actions, settings, landing --- */
+  --ink-900: var(--text);
+  --ink-800: var(--muted);
+  --ink-700: var(--muted);
+  --ink-500: var(--faint);
+  --bg-page: var(--bg);
+  --bg-sidebar: var(--panel);
+  --bg-raised: var(--surface);
+  --bg-user-bubble: var(--raised);
+  --bg-hover: var(--hover);
+  --bg-code: var(--raised);
+  --accent-soft: var(--accent-tint);
+  --accent-contrast: var(--on-accent);
+  --text-strong: var(--text);
+  --text-body: var(--text);
+  --text-muted: var(--muted);
+  --text-faint: var(--faint);
+  --border: var(--line-soft);
+  --border-strong: rgba(255, 116, 56, 0.4);
+  --danger: var(--err);
+  --card-bg: var(--surface);
+  --card-border: var(--line-soft);
+  --hover-bg: var(--hover);
+  --input-border: var(--line);
+  --surface-0: var(--surface);
+  --surface-1: var(--raised);
+  --ink-100: var(--line-soft);
+  --ink-300: var(--line-strong);
+  --radius-lg: 20px;
+  --radius-md: 14px;
+  --radius-sm: 12px;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.24);
+  --shadow: var(--shadow-menu);
+  --font-serif: var(--font-display);
+  --surface-soft: var(--panel);
+
+  color: var(--text);
+  font-family: var(--font-sans);
+  background: var(--bg);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --bg: #f4f4f5;
+  --panel: #fafafa;
+  --surface: #ffffff;
+  --raised: #e9e9ec;
+  --hover: #efeff1;
+  --line-soft: #e4e4e7;
+  --line: #d4d4d8;
+  --line-strong: #a1a1aa;
+  --text: #18181b;
+  --muted: #52525b;
+  --faint: #62626c;
+  --accent: #ff7438;
+  --accent-text: #c2410c;
+  --accent-tint: #ff74381f;
+  --on-accent: #101012;
+  --ok: #047857;
+  --warn: #92400e;
+  --err: #9f1239;
+  --info: #1e40af;
+
+  --wordmark-accent: #c2410c;
+  --menu-bg: #ffffff;
+  --scrim: #00000059;
+  --tabbar-bg: #f4f4f5f2;
+  --shadow-composer: 0 24px 60px #0000001f;
+  --shadow-menu: 0 24px 60px #00000024;
+  --shadow-sheet: -30px 0 80px #00000026;
+  --shadow-sm: 0 1px 2px rgba(24, 24, 27, 0.06);
+}
+
+/* Squircles where supported, plain border-radius elsewhere */
+@supports (corner-shape: squircle) {
+  .sq {
+    corner-shape: squircle;
+  }
+}
+
+/* Motion primitives */
+.gw-btn {
+  transition:
+    transform 180ms var(--motion-ease),
+    background-color 180ms ease,
+    border-color 180ms ease,
+    color 180ms ease,
+    box-shadow 180ms ease;
+  cursor: pointer;
+}
+
+.gw-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+.gw-btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.gw-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.gw-btn-primary {
+  background: var(--accent);
+  color: var(--on-accent);
+  border: 0;
+  font-weight: 600;
+}
+
+.gw-btn-primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+  box-shadow: 0 8px 24px var(--accent-glow);
+}
+
+.gw-btn-secondary {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--line);
+}
+
+.gw-btn-secondary:hover:not(:disabled) {
+  background: var(--raised);
+  border-color: var(--line-strong);
+}
+
+.gw-btn-ghost {
+  background: transparent;
+  color: var(--muted);
+  border: 0;
+}
+
+.gw-btn-ghost:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.gw-row {
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.gw-row:hover {
+  background: var(--hover);
+}
+
+/* Accessible focus ring across every interactive element */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible,
+[role="button"]:focus-visible,
+[role="tab"]:focus-visible,
+[role="menuitem"]:focus-visible,
+[role="menuitemcheckbox"]:focus-visible,
+[role="menuitemradio"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .gw-btn:hover:not(:disabled),
+  .gw-btn:active:not(:disabled) {
+    transform: none !important;
+  }
+}

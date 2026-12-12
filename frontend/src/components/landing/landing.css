@@ -43,7 +43,7 @@ html {
   z-index: 30;
   min-height: var(--lp-nav-h);
   border-bottom: 1px solid var(--border);
-  background: rgba(255, 255, 255, 0.98);
+  background: var(--bg-page);
 }
 
 .lp-nav-inner,

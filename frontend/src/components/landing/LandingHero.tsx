@@ -4,8 +4,10 @@ import { heroContent } from "./copy";
 import { SignInButton } from "./SignInButton";
 
 type LandingHeroProps = {
+  inviteOnly?: boolean;
   isPhone: boolean;
   oauthConfigured: boolean;
+  onInviteSignUp?: () => void;
   onSignIn: () => void;
   status: AuthStatus;
 };
@@ -14,7 +16,14 @@ type LandingHeroProps = {
 // React 18's DOM prop map; passing lowercase `fetchpriority` sets the attribute cleanly.
 const HIGH_FETCH_PRIORITY = { fetchpriority: "high" } as ImgHTMLAttributes<HTMLImageElement>;
 
-export function LandingHero({ isPhone, oauthConfigured, onSignIn, status }: LandingHeroProps) {
+export function LandingHero({
+  inviteOnly = false,
+  isPhone,
+  oauthConfigured,
+  onInviteSignUp,
+  onSignIn,
+  status,
+}: LandingHeroProps) {
   const shot = isPhone ? heroContent.phoneShot : heroContent.desktopShot;
 
   return (
@@ -29,12 +38,22 @@ export function LandingHero({ isPhone, oauthConfigured, onSignIn, status }: Land
         {isPhone ? heroContent.phoneBody : heroContent.desktopBody}
       </p>
       <div className="lp-hero-actions lp-rise">
-        <SignInButton
-          className="lp-hero-cta"
-          oauthConfigured={oauthConfigured}
-          onSignIn={onSignIn}
-          status={status}
-        />
+        {inviteOnly ? (
+          <button
+            className="lp-b lp-bp sq lp-hero-cta"
+            onClick={onInviteSignUp ?? onSignIn}
+            type="button"
+          >
+            Sign up with your invite
+          </button>
+        ) : (
+          <SignInButton
+            className="lp-hero-cta"
+            oauthConfigured={oauthConfigured}
+            onSignIn={onSignIn}
+            status={status}
+          />
+        )}
         {!isPhone ? (
           <a className="lp-b lp-bg sq lp-hero-secondary" href="#how">
             {heroContent.secondaryCta}

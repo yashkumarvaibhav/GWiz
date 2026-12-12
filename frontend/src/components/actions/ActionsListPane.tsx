@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ArrowUpDown, Check, ChevronDown, CircleAlert, RotateCw } from "lucide-react";
+import { ArrowUpDown, Check, ChevronDown, CircleAlert, Clock, RotateCw } from "lucide-react";
 
 import type { ActionItem, ActionKind, ActionScanStatus } from "../../types";
 
@@ -46,6 +46,9 @@ type Props = {
   loading: boolean;
   busy: boolean;
   activeId: string | null;
+  inviteOnly?: boolean;
+  dailyLimitReached?: boolean;
+  dailyLimit?: number | null;
   onSelect: (id: string) => void;
   onRefresh: () => void;
   onClearDigest: (id: string) => void;
@@ -58,6 +61,9 @@ export function ActionsListPane({
   loading,
   busy,
   activeId,
+  inviteOnly = false,
+  dailyLimitReached = false,
+  dailyLimit = null,
   onSelect,
   onRefresh,
   onClearDigest,
@@ -111,13 +117,20 @@ export function ActionsListPane({
         <button
           type="button"
           aria-label="Refresh actions"
-          title="Check mail for new actions"
-          disabled={loading || scanning}
+          title={
+            inviteOnly
+              ? "Check your 10 newest emails for new actions"
+              : "Check mail for new actions"
+          }
+          disabled={loading || scanning || dailyLimitReached}
           onClick={onRefresh}
         >
           <RotateCw size={18} strokeWidth={1.8} aria-hidden="true" className={scanning ? "act-spin" : ""} />
         </button>
       </div>
+      {inviteOnly ? (
+        <p className="actions-invite-note">Checks your 10 newest emails per refresh.</p>
+      ) : null}
       <div className="actions-controls">
         <div role="group" aria-label="Action status">
           <button type="button" aria-pressed={!done} onClick={() => setDone(false)}>
@@ -143,6 +156,18 @@ export function ActionsListPane({
           <div role="status" className="actions-progress">
             Loading actions…
             {!items.length && [1, 2, 3].map((index) => <span key={index} aria-hidden="true" />)}
+          </div>
+        ) : !done && dailyLimitReached ? (
+          <div role="status" className="gw-limit-notice sq">
+            <Clock size={18} strokeWidth={1.8} aria-hidden="true" className="gw-limit-notice-icon" />
+            <div>
+              <div className="gw-limit-notice-title">
+                You’ve used today’s {dailyLimit ?? 30} AI requests
+              </div>
+              <div className="gw-limit-notice-body">
+                They reset at midnight (India time). Your mail, calendar and files still work in the panel.
+              </div>
+            </div>
           </div>
         ) : !done && scan.status === "error" ? (
           <div role="alert" className="actions-error">

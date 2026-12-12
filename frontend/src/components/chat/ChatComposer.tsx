@@ -1,5 +1,5 @@
 import { useId, type ChangeEvent, type FormEvent, type KeyboardEvent, type RefObject } from "react";
-import { ArrowUp, Paperclip, Plus, RotateCw, X } from "lucide-react";
+import { ArrowUp, Clock, Paperclip, Plus, RotateCw, X } from "lucide-react";
 
 import type { StagedUpload } from "../../types";
 import { ServiceIcon } from "../shell/WorkspaceHeader";
@@ -12,6 +12,10 @@ type ChatComposerProps = {
   draft: string;
   chatBusy: boolean;
   blockedByApproval?: boolean;
+  dailyLimitReached?: boolean;
+  dailyLimit?: number | null;
+  aiRemaining?: number | null;
+  aiUsed?: number | null;
   attachments: StagedUpload[];
   uploadBusy: boolean;
   contextChip: ChatContextChipInfo | null;
@@ -34,6 +38,10 @@ export function ChatComposer({
   draft,
   chatBusy,
   blockedByApproval = false,
+  dailyLimitReached = false,
+  dailyLimit = null,
+  aiRemaining = null,
+  aiUsed = null,
   attachments,
   uploadBusy,
   contextChip,
@@ -49,10 +57,19 @@ export function ChatComposer({
   onDismissContext,
 }: ChatComposerProps) {
   const hintId = useId();
-  const composerDisabled = chatBusy || blockedByApproval;
+  const composerDisabled = chatBusy || blockedByApproval || dailyLimitReached;
   const canSend = !composerDisabled && draft.trim().length > 0;
-  const placeholder =
-    variant === "empty"
+  const showLowLimitChip =
+    !dailyLimitReached &&
+    aiRemaining !== null &&
+    aiRemaining !== undefined &&
+    aiRemaining > 0 &&
+    aiRemaining <= 5 &&
+    ((dailyLimit !== null && dailyLimit !== undefined && dailyLimit > 5) ||
+      (aiUsed !== null && aiUsed !== undefined && aiUsed > 0));
+  const placeholder = dailyLimitReached
+    ? "Back at midnight"
+    : variant === "empty"
       ? isPhone
         ? "Ask GWiz…"
         : "Ask GWiz anything about your Workspace…"
@@ -100,6 +117,26 @@ export function ChatComposer({
     <div
       className={`gw-composer-wrap gw-composer-wrap--${variant} ${isPhone ? "gw-composer-wrap--phone" : ""}`}
     >
+      {dailyLimitReached && dailyLimit !== null && dailyLimit !== undefined ? (
+        <div className="gw-limit-notice sq" role="status">
+          <Clock aria-hidden="true" className="gw-limit-notice-icon" size={18} strokeWidth={1.8} />
+          <div>
+            <div className="gw-limit-notice-title">
+              You’ve used today’s {dailyLimit} AI requests
+            </div>
+            <div className="gw-limit-notice-body">
+              They reset at midnight (India time). Your mail, calendar and files still work in the panel.
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {showLowLimitChip ? (
+        <span className="gw-limit-chip sq">
+          {aiRemaining} AI {aiRemaining === 1 ? "request" : "requests"} left today
+        </span>
+      ) : null}
+
       {contextChip ? (
         <div className="gw-context-row">
           <span className="gw-context-chip sq">
@@ -220,11 +257,11 @@ export function ChatComposer({
         )}
       </form>
 
-      {blockedByApproval ? (
+      {blockedByApproval && !dailyLimitReached ? (
         <p className="gw-composer-disclaimer gw-composer-hint" id={hintId}>
           Approve or cancel the draft first
         </p>
-      ) : variant === "conversation" && !isPhone ? (
+      ) : variant === "conversation" && !isPhone && !dailyLimitReached ? (
         <p className="gw-composer-disclaimer">
           GWiz can make mistakes. Read drafts before you approve them.
         </p>

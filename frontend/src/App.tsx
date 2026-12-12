@@ -36,6 +36,9 @@ import {
   deleteSession,
   editConfirmation,
   deleteStagedUpload,
+  extractDailyLimitResetAt,
+  fetchInviteBanner,
+  isDailyLimitError,
   stageUpload,
   uploadContentUrl,
   isUploadAvailable,
@@ -59,6 +62,16 @@ import {
 } from "./api";
 import { GmailCompose } from "./components/GmailCompose";
 import { DismissibleBanner } from "./components/DismissibleBanner";
+import { AdminInvitesPage } from "./components/invite/AdminInvitesPage";
+import { ConnectGoogleScreen } from "./components/invite/ConnectGoogleScreen";
+import {
+  InviteOnlyGate,
+  ResetPasswordScreen,
+  SigninScreen,
+  SignupStep1Screen,
+} from "./components/invite/InviteAuthScreens";
+import { InviteStateCard, type InviteStateView } from "./components/invite/InviteStateCard";
+import { rememberInviteInviter } from "./components/invite/inviteUtils";
 import { LandingPage } from "./components/landing/LandingPage";
 import { NasaTlxModal } from "./components/NasaTlxModal";
 import { SettingsPanel } from "./components/SettingsPanel";
@@ -86,14 +99,24 @@ import {
 import { ChatHeader } from "./components/shell/ChatHeader";
 import { PhoneAppChips, PhoneTabBar, PhoneTopBar } from "./components/shell/PhoneChrome";
 import { Sidebar, type SidebarVariant } from "./components/shell/Sidebar";
-import { WORKSPACE_SERVICES, type PhoneTab, type WorkspaceService } from "./components/shell/types";
+import {
+  WORKSPACE_SERVICES,
+  type PhoneTab,
+  type SidebarMode,
+  type WorkspaceService,
+} from "./components/shell/types";
 import { useViewportTier } from "./components/shell/useViewportTier";
 import { WorkspaceHeader } from "./components/shell/WorkspaceHeader";
 import { useTheme } from "./theme/theme";
-import { useAuthStore } from "./stores/authStore";
+import {
+  selectDailyLimitReached,
+  selectWorkspaceAuthStatus,
+  useAuthStore,
+} from "./stores/authStore";
 import type {
   ChatSessionSummary,
   DriveFileSummary,
+  InviteBannerInfo,
   StagedUpload,
   MessageAttachment,
   GmailThreadSummary,
@@ -119,6 +142,26 @@ type ScrollTarget = {
 };
 
 const CHAT_BOTTOM_THRESHOLD_PX = 96;
+
+function extractResetTokenFromHash(hash: string): string | null {
+  if (!hash.startsWith("#reset=")) {
+    return null;
+  }
+  const raw = hash.slice("#reset=".length).split("&")[0] ?? "";
+  try {
+    const decoded = decodeURIComponent(raw).trim();
+    return decoded || null;
+  } catch {
+    return raw.trim() || null;
+  }
+}
+
+function clearResetHashFromUrl(): void {
+  if (!window.location.hash.startsWith("#reset=")) {
+    return;
+  }
+  window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
+}
 
 function isScrollableY(element: Element): boolean {
   const style = window.getComputedStyle(element);
@@ -236,8 +279,42 @@ export default function App() {
   const [activeSession, setActiveSession] = useState<SessionDetailResponse | null>(null);
   const [activeService, setActiveService] = useState<WorkspaceService>("gmail");
 
-  // --- Actions tab (feat/actions-tab) ---
-  const [sidebarMode, setSidebarMode] = useState<"chats" | "actions">("chats");
+  // --- Actions & Invites tabs ---
+  const [sidebarMode, setSidebarMode] = useState<SidebarMode>("chats");
+  const [newInviteTriggerNonce, setNewInviteTriggerNonce] = useState(0);
+  const [inviteBanner, setInviteBanner] = useState<InviteBannerInfo | null>(null);
+  const [anonView, setAnonView] = useState<"landing" | "signup" | "signin">(() =>
+    new URLSearchParams(window.location.search).get("signin") === "1" ? "signin" : "landing",
+  );
+  const [signinPrefill, setSigninPrefill] = useState<{ userId: string; notice: string | null }>({
+    userId: "",
+    notice: null,
+  });
+  const [justCreatedUserId, setJustCreatedUserId] = useState<string | null>(null);
+  const [connectAuthError, setConnectAuthError] = useState<string | null>(() => {
+    const err = new URLSearchParams(window.location.search).get("auth_error");
+    return err && err !== "wrong_google_account" ? err : null;
+  });
+  const [resetToken, setResetToken] = useState<string | null>(() =>
+    extractResetTokenFromHash(window.location.hash),
+  );
+  const [inviteStateView, setInviteStateView] = useState<InviteStateView | null>(() => {
+    const params = new URLSearchParams(window.location.search);
+    const inviteFlag = params.get("invite");
+    if (inviteFlag === "expired") return { kind: "expired" };
+    if (inviteFlag === "used") return { kind: "used" };
+    if (inviteFlag === "invalid") return { kind: "invalid", reason: "invite" };
+    if (params.get("auth_error") === "wrong_google_account") {
+      return { kind: "wrong_google_account" };
+    }
+    return null;
+  });
+  const [initialInviteFlag] = useState<string | null>(() =>
+    new URLSearchParams(window.location.search).get("invite"),
+  );
+  const [initialAuthErrorFlag] = useState<string | null>(() =>
+    new URLSearchParams(window.location.search).get("auth_error"),
+  );
   const [actionPending, setActionPending] = useState<ActionItem[]>([]);
   const [actionCompleted, setActionCompleted] = useState<ActionItem[]>([]);
   const [actionScan, setActionScan] = useState<ActionScanStatus>({ status: "idle", found_count: 0 });
@@ -254,11 +331,34 @@ export default function App() {
   const [pendingComposerFocus, setPendingComposerFocus] = useState(false);
   const actionRefreshSeqRef = useRef(0);
 
+  const syncInviteActionsLimit = async (): Promise<boolean> => {
+    const auth = useAuthStore.getState();
+    if (!auth.inviteOnly) {
+      return false;
+    }
+    const latestUsage = await auth.refreshUsage();
+    const exhausted = Boolean(
+      latestUsage && latestUsage.limit !== null && (latestUsage.remaining ?? 0) <= 0,
+    );
+    if (exhausted) {
+      setActionScan((current) => ({ ...current, status: "idle", last_error: null }));
+    }
+    return exhausted;
+  };
+
   const loadActions = async (refreshSeq?: number): Promise<boolean> => {
     const res = await fetchActions();
     if (refreshSeq !== undefined && refreshSeq !== actionRefreshSeqRef.current) return false;
     setActionPending(res.pending);
     setActionCompleted(res.completed);
+    if (useAuthStore.getState().inviteOnly && res.scan.status === "error") {
+      const latestUsage = await useAuthStore.getState().refreshUsage();
+      if (refreshSeq !== undefined && refreshSeq !== actionRefreshSeqRef.current) return false;
+      if (latestUsage && latestUsage.limit !== null && (latestUsage.remaining ?? 0) <= 0) {
+        setActionScan({ ...res.scan, status: "idle", last_error: null });
+        return true;
+      }
+    }
     setActionScan(res.scan);
     return true;
   };
@@ -284,8 +384,22 @@ export default function App() {
         tries += 1;
       }
       await loadActions(refreshSeq);
+      if (useAuthStore.getState().inviteOnly) {
+        await syncInviteActionsLimit();
+      }
     } catch (err) {
       if (refreshSeq === actionRefreshSeqRef.current) {
+        if (isDailyLimitError(err)) {
+          useAuthStore.getState().markDailyLimitReached(extractDailyLimitResetAt(err));
+          setActionScan((current) => ({ ...current, status: "idle", last_error: null }));
+          return;
+        }
+        const exhausted = await syncInviteActionsLimit();
+        if (refreshSeq !== actionRefreshSeqRef.current || exhausted) return;
+        if (err instanceof RequestError && err.code === "account_disabled") {
+          setInviteStateView({ kind: "access_ended" });
+          return;
+        }
         console.error("Failed to refresh actions", err);
         setActionScan((current) => ({ ...current, status: "error", last_error: null }));
       }
@@ -310,9 +424,16 @@ export default function App() {
     setActionBusy(true);
     try {
       const updated = await refineAction(actionId, instruction);
+      if (useAuthStore.getState().inviteOnly) {
+        void useAuthStore.getState().refreshUsage();
+      }
       await loadActions();
       return updated.ai_draft ?? updated.draft?.body ?? null;
     } catch (err) {
+      if (isDailyLimitError(err)) {
+        useAuthStore.getState().markDailyLimitReached(extractDailyLimitResetAt(err));
+        return null;
+      }
       console.error("Failed to refine reply", err);
       return null;
     } finally {
@@ -370,8 +491,11 @@ export default function App() {
     actionCompleted.find((item) => item.id === activeActionId) ??
     null;
 
+  const user = useAuthStore((state) => state.user);
+  const workspaceStatus = useAuthStore(selectWorkspaceAuthStatus);
+
   useEffect(() => {
-    if (sidebarMode === "actions") {
+    if (sidebarMode === "actions" && workspaceStatus === "authenticated") {
       void refreshActions();
       return () => {
         actionRefreshSeqRef.current += 1;
@@ -381,8 +505,7 @@ export default function App() {
     setActionsLoading(false);
     // Load when entering Actions; refreshActions reads current state via setters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sidebarMode]);
-  const user = useAuthStore((state) => state.user);
+  }, [sidebarMode, workspaceStatus]);
   const workspaceUserId = user?.id;
   const [reconnectRequiredFor, setReconnectRequiredFor] = useState<string | null>(null);
   const formatWorkspaceError = useCallback(
@@ -443,9 +566,16 @@ export default function App() {
     setActionBusy(true);
     try {
       const updated = await refineAction(id, instruction);
+      if (useAuthStore.getState().inviteOnly) {
+        void useAuthStore.getState().refreshUsage();
+      }
       await refreshThreadActions();
       return updated.ai_draft ?? updated.draft?.body ?? null;
     } catch (err) {
+      if (isDailyLimitError(err)) {
+        useAuthStore.getState().markDailyLimitReached(extractDailyLimitResetAt(err));
+        return null;
+      }
       console.error("Failed to refine reply", err);
       return null;
     } finally {
@@ -551,6 +681,14 @@ export default function App() {
   const signOut = useAuthStore((state) => state.signOut);
   const [scopeUpgradeBusy, setScopeUpgradeBusy] = useState(false);
   const status = useAuthStore((state) => state.status);
+  const inviteOnly = useAuthStore((state) => state.inviteOnly);
+  const configLoaded = useAuthStore((state) => state.configLoaded);
+  const isOperator = useAuthStore((state) => state.isOperator);
+  const accountDisabled = useAuthStore((state) => state.accountDisabled);
+  const usage = useAuthStore((state) => state.usage);
+  const refreshUsage = useAuthStore((state) => state.refreshUsage);
+  const markDailyLimitReached = useAuthStore((state) => state.markDailyLimitReached);
+  const dailyLimitReached = useAuthStore(selectDailyLimitReached);
   const [servicePaneWidth, setServicePaneWidth] = useState(520);
   const [servicePaneCollapsed, setServicePaneCollapsed] = useState(false);
   const resizeCleanupRef = useRef<(() => void) | null>(null);
@@ -583,7 +721,7 @@ export default function App() {
   // Assistant messages that arrived during this view of the session get a
   // one-shot reveal animation; history rendered on session load does not.
   const revealMessageIdsRef = useRef(new Set<string>());
-  const panels = useWorkspacePanels(activeService, status, grantedScopes, formatWorkspaceError);
+  const panels = useWorkspacePanels(activeService, workspaceStatus, grantedScopes, formatWorkspaceError);
   const { activeGenericPanelService } = panels;
 
   // Chat-actions (···) menu: close on outside click / Escape, with listeners attached
@@ -591,10 +729,18 @@ export default function App() {
   // Clear one-time redirect parameters on first render.
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    if (params.has("login") || params.has("auth_error") || params.has("account_deleted")) {
+    if (
+      params.has("login") ||
+      params.has("auth_error") ||
+      params.has("account_deleted") ||
+      params.has("invite") ||
+      params.has("signin")
+    ) {
       params.delete("login");
       params.delete("auth_error");
       params.delete("account_deleted");
+      params.delete("invite");
+      params.delete("signin");
       const newSearch = params.toString();
       window.history.replaceState(
         null,
@@ -603,6 +749,48 @@ export default function App() {
       );
     }
   }, []);
+
+  useEffect(() => {
+    const handleHashChange = () => {
+      const nextToken = extractResetTokenFromHash(window.location.hash);
+      if (nextToken) {
+        setResetToken(nextToken);
+        setInviteStateView(null);
+      }
+    };
+    window.addEventListener("hashchange", handleHashChange);
+    return () => window.removeEventListener("hashchange", handleHashChange);
+  }, []);
+
+  useEffect(() => {
+    if (!configLoaded || !inviteOnly || status !== "anonymous") {
+      return undefined;
+    }
+    if (
+      initialInviteFlag === "used" ||
+      initialInviteFlag === "expired" ||
+      initialInviteFlag === "invalid"
+    ) {
+      return undefined;
+    }
+    let isDisposed = false;
+    void fetchInviteBanner()
+      .then((info) => {
+        if (isDisposed) return;
+        setInviteBanner(info);
+        if (info?.inviter) {
+          rememberInviteInviter(info.inviter);
+        }
+      })
+      .catch(() => {
+        if (!isDisposed) {
+          setInviteBanner(null);
+        }
+      });
+    return () => {
+      isDisposed = true;
+    };
+  }, [configLoaded, initialInviteFlag, inviteOnly, status]);
 
   useEffect(() => {
     if (!chatActionsMenuOpen) {
@@ -795,23 +983,23 @@ export default function App() {
   }, [refresh]);
 
   useEffect(() => {
-    if (status === "loading") {
+    if (!configLoaded || status === "loading") {
       return;
     }
     let isDisposed = false;
 
-    if (status !== "authenticated") {
+    if (workspaceStatus !== "authenticated") {
       setHealth(null);
     }
 
     void (async () => {
       try {
-        if (status === "authenticated") {
+        if (workspaceStatus === "authenticated") {
           const details = await fetchSystemHealth();
           if (!isDisposed) {
             setHealth(details);
           }
-        } else {
+        } else if (!inviteOnly && status !== "authenticated") {
           const signInAvailable = await fetchGoogleSignInAvailable();
           if (!isDisposed) {
             setOauthConfigured(signInAvailable);
@@ -820,8 +1008,12 @@ export default function App() {
         if (!isDisposed) {
           setHealthError(null);
         }
-      } catch {
+      } catch (err) {
         if (!isDisposed) {
+          if (err instanceof RequestError && err.code === "account_disabled") {
+            setInviteStateView({ kind: "access_ended" });
+            return;
+          }
           setHealthError("Unable to reach the backend.");
         }
       }
@@ -830,12 +1022,12 @@ export default function App() {
     return () => {
       isDisposed = true;
     };
-  }, [status, workspaceUserId]);
+  }, [configLoaded, inviteOnly, status, workspaceStatus, workspaceUserId]);
 
   useEffect(() => {
     let isDisposed = false;
 
-    if (status !== "authenticated") {
+    if (workspaceStatus !== "authenticated") {
       chatAbortControllerRef.current?.abort();
       setUncertainResultChip(null);
       setInlineTlxOffer(null);
@@ -900,8 +1092,12 @@ export default function App() {
           setChatError(null);
           void loadActions().catch(() => {});
         }
-      } catch {
+      } catch (err) {
         if (!isDisposed) {
+          if (err instanceof RequestError && err.code === "account_disabled") {
+            setInviteStateView({ kind: "access_ended" });
+            return;
+          }
           setChatError("Unable to load chat sessions.");
         }
       } finally {
@@ -914,10 +1110,10 @@ export default function App() {
     return () => {
       isDisposed = true;
     };
-  }, [status]);
+  }, [workspaceStatus]);
 
   useEffect(() => {
-    if (status !== "authenticated") {
+    if (workspaceStatus !== "authenticated") {
       return undefined;
     }
 
@@ -968,7 +1164,7 @@ export default function App() {
     return () => {
       window.removeEventListener("popstate", handlePopState);
     };
-  }, [activeSession?.session.id, sessions, status]);
+  }, [activeSession?.session.id, sessions, workspaceStatus]);
 
   useEffect(() => {
     return () => {
@@ -1114,8 +1310,7 @@ export default function App() {
     });
   };
 
-  const query = new URLSearchParams(window.location.search);
-  const banner = query.get("auth_error")
+  const banner = !inviteOnly && initialAuthErrorFlag
     ? "Google sign-in could not be completed. Please try again."
     : "";
   const authStatusLabel =
@@ -1829,6 +2024,9 @@ export default function App() {
         buildViewContext(),
         abortController.signal,
       );
+      if (useAuthStore.getState().inviteOnly) {
+        void refreshUsage();
+      }
       setComposerAttachments([]);
       syncSessionSummary(response.session);
       pendingAssistantScrollIdRef.current = response.assistant_message.id;
@@ -1878,6 +2076,14 @@ export default function App() {
       if (requestError instanceof DOMException && requestError.name === "AbortError") {
         return;
       }
+      if (isDailyLimitError(requestError)) {
+        markDailyLimitReached(extractDailyLimitResetAt(requestError));
+        return;
+      }
+      if (requestError instanceof RequestError && requestError.code === "account_disabled") {
+        setInviteStateView({ kind: "access_ended" });
+        return;
+      }
       const busyErr = isAiBusyError(requestError);
       setChatBusyNotice({
         isBusyError: busyErr,
@@ -1918,6 +2124,9 @@ export default function App() {
         answer,
         abortController.signal,
       );
+      if (useAuthStore.getState().inviteOnly) {
+        void refreshUsage();
+      }
       syncSessionSummary(response.session);
       setActiveSession((currentSession) => {
         if (!currentSession || currentSession.session.id !== response.session.id) {
@@ -1952,6 +2161,14 @@ export default function App() {
       }
     } catch (requestError) {
       if (requestError instanceof DOMException && requestError.name === "AbortError") {
+        return;
+      }
+      if (isDailyLimitError(requestError)) {
+        markDailyLimitReached(extractDailyLimitResetAt(requestError));
+        return;
+      }
+      if (requestError instanceof RequestError && requestError.code === "account_disabled") {
+        setInviteStateView({ kind: "access_ended" });
         return;
       }
       const message = requestError instanceof Error
@@ -2000,7 +2217,18 @@ export default function App() {
         const response = await cancelConfirmation(pendingConfirmation.id);
         applyConfirmationResolution(response);
       }
+      if (useAuthStore.getState().inviteOnly) {
+        void refreshUsage();
+      }
     } catch (requestError) {
+      if (isDailyLimitError(requestError)) {
+        markDailyLimitReached(extractDailyLimitResetAt(requestError));
+        return;
+      }
+      if (requestError instanceof RequestError && requestError.code === "account_disabled") {
+        setInviteStateView({ kind: "access_ended" });
+        return;
+      }
       if (action !== "cancel") {
         const isServerOrNetwork =
           !(requestError instanceof RequestError) || requestError.status >= 500;
@@ -2046,7 +2274,7 @@ export default function App() {
   };
 
   const loadMoreSessions = async () => {
-    if (status !== "authenticated" || sessionsLoadingMore || !sessionsHasMore) {
+    if (workspaceStatus !== "authenticated" || sessionsLoadingMore || !sessionsHasMore) {
       return;
     }
 
@@ -2071,21 +2299,124 @@ export default function App() {
 
 
 
+  const resolvedStateView: InviteStateView | null =
+    inviteStateView?.kind === "wrong_google_account"
+      ? {
+          ...inviteStateView,
+          email: inviteStateView.email ?? (user?.email || null),
+          isConnected:
+            inviteStateView.isConnected ??
+            Boolean(inviteOnly && (usage ? usage.connected : Boolean(user?.email))),
+        }
+      : inviteStateView ?? (inviteOnly && accountDisabled ? { kind: "access_ended" } : null);
+
+  if (configLoaded && inviteOnly) {
+    if (resolvedStateView) {
+      return (
+        <InviteStateCard
+          onAccountDeleted={() => {
+            try {
+              localStorage.removeItem(CALENDAR_HIDDEN_STORAGE_KEY);
+            } catch {
+              // Browser storage can be disabled.
+            }
+            window.location.replace("/?account_deleted=1");
+          }}
+          onBackToApp={() => {
+            setInviteStateView(null);
+            setConnectAuthError(null);
+          }}
+          onChooseGoogleAccount={startGoogleLogin}
+          onGoHome={() => {
+            setInviteStateView(null);
+            setConnectAuthError(null);
+            setAnonView("landing");
+          }}
+          onGoSignIn={() => {
+            setInviteStateView(null);
+            setConnectAuthError(null);
+            setAnonView("signin");
+          }}
+          onSignOut={async () => {
+            await signOut();
+            setJustCreatedUserId(null);
+            setInviteStateView(null);
+            setConnectAuthError(null);
+            setAnonView("landing");
+          }}
+          state={resolvedStateView}
+        />
+      );
+    }
+
+    if (resetToken) {
+      return (
+        <ResetPasswordScreen
+          onGoHome={() => {
+            clearResetHashFromUrl();
+            setResetToken(null);
+            setAnonView("landing");
+          }}
+          onGoSignIn={(nextUserId, notice) => {
+            clearResetHashFromUrl();
+            setResetToken(null);
+            setSigninPrefill({
+              userId: nextUserId ?? "",
+              notice: notice ?? null,
+            });
+            setAnonView("signin");
+            if (status === "authenticated") {
+              void signOut();
+            }
+          }}
+          onInvalidLink={() => {
+            clearResetHashFromUrl();
+            setResetToken(null);
+            setInviteStateView({ kind: "invalid", reason: "reset" });
+          }}
+          token={resetToken}
+        />
+      );
+    }
+
+    const needsGoogleConnect =
+      status === "authenticated" &&
+      Boolean(usage ? !usage.connected : !user?.email);
+
+    if (status === "authenticated" && user && needsGoogleConnect) {
+      return (
+        <ConnectGoogleScreen
+          authError={connectAuthError}
+          inviter={inviteBanner?.inviter ?? null}
+          justCreated={Boolean(justCreatedUserId)}
+          onSignOut={async () => {
+            await signOut();
+            setJustCreatedUserId(null);
+            setConnectAuthError(null);
+            setAnonView("landing");
+          }}
+          userId={usage?.user_id || justCreatedUserId || user.id}
+        />
+      );
+    }
+  }
+
   if (status === "authenticated" && user) {
     const isPhone = viewportTier === "phone";
     const isTablet = viewportTier === "tablet";
     const isLaptop = viewportTier === "laptop";
     const isDesktop = viewportTier === "desktop";
-    const effectiveMode = isPhone
-      ? (phoneTab === "actions" ? "actions" : "chats")
-      : sidebarMode;
+    const effectiveMode: SidebarMode =
+      sidebarMode === "invites" && inviteOnly && isOperator
+        ? "invites"
+        : isPhone
+          ? (phoneTab === "actions" ? "actions" : "chats")
+          : sidebarMode;
     const isPhoneActionDetail = isPhone && effectiveMode === "actions" && Boolean(activeActionId && activeAction);
     const hasMessages = Boolean(activeSession && activeSession.messages.length > 0);
-    const workspaceVisible = isPhone
-      ? phoneTab === "workspace"
-      : isTablet
-        ? effectiveMode === "chats" && tabletSheetOpen
-        : effectiveMode === "chats" && !servicePaneCollapsed;
+    const workspaceVisible =
+      effectiveMode === "chats" &&
+      (isPhone ? phoneTab === "workspace" : isTablet ? tabletSheetOpen : !servicePaneCollapsed);
     const showChatHeaderWorkspaceBtn =
       effectiveMode === "chats" && (isTablet ? !tabletSheetOpen : servicePaneCollapsed);
 
@@ -2114,12 +2445,12 @@ export default function App() {
       }
     };
 
-    const handleSelectMode = (mode: "chats" | "actions") => {
+    const handleSelectMode = (mode: SidebarMode) => {
       setSidebarMode(mode);
-      if (mode === "actions") {
+      if (mode !== "chats") {
         setTabletSheetOpen(false);
       }
-      if (isPhone) {
+      if (isPhone && mode !== "invites") {
         setPhoneTab(mode === "actions" ? "actions" : "chat");
       }
     };
@@ -2146,6 +2477,9 @@ export default function App() {
       sessionsLoadingMore,
       searchInputRef: railSearchRef,
       user,
+      inviteOnly,
+      showInvitesNav: inviteOnly && isOperator,
+      usage,
       themePreference,
       resolvedTheme,
       onSelectTheme: setTheme,
@@ -2320,11 +2654,15 @@ export default function App() {
 
     const buildComposer = (variant: "empty" | "conversation") => (
       <ChatComposer
+        aiRemaining={usage?.remaining ?? null}
+        aiUsed={usage?.used ?? null}
         attachments={composerAttachments}
         blockedByApproval={Boolean(pendingConfirmation)}
         chatBusy={chatBusy}
         composerRef={composerRef}
         contextChip={contextChip}
+        dailyLimit={usage?.limit ?? null}
+        dailyLimitReached={dailyLimitReached}
         draft={draft}
         fileInputRef={composerFileInputRef}
         isPhone={isPhone}
@@ -2408,6 +2746,8 @@ export default function App() {
           onTheme={setTheme}
           name={user?.name ?? ""}
           email={user?.email ?? ""}
+          userId={usage?.user_id ?? user?.id}
+          inviteOnly={inviteOnly}
           onReconnect={() => startScopeUpgrade(recommendedScopes)}
           onSignOut={signOut}
           onClose={() => setSettingsOpen(false)}
@@ -2448,6 +2788,15 @@ export default function App() {
                 Workspace data shown for Gmail threads, Calendar events, and Drive files is canned. Disable <code>WORKSPACE_DEMO_MODE</code> in the backend <code>.env</code> to see real data.
               </span>
             </div>
+          ) : null}
+          {inviteOnly && connectAuthError ? (
+            <DismissibleBanner className="error-banner" onDismiss={() => setConnectAuthError(null)}>
+              {connectAuthError === "google_account_used"
+                ? "That Google account is already linked to another GWiz account."
+                : connectAuthError === "access_denied"
+                  ? "Google access was not granted."
+                  : "Google connection could not be completed. Please try again."}
+            </DismissibleBanner>
           ) : null}
           {error ? (
             <DismissibleBanner className="error-banner" onDismiss={() => useAuthStore.setState({ error: null })}>
@@ -2544,6 +2893,7 @@ export default function App() {
             activeServiceLabel={activeServiceLabel}
             chatTitle={activeSession?.session.title ?? "Conversation"}
             hasMessages={hasMessages}
+            inviteOnly={inviteOnly}
             onBackFromAction={() => setActiveActionId(null)}
             onFocusGmailSearch={() => {
               if (activeThread) {
@@ -2562,6 +2912,7 @@ export default function App() {
               setSidebarMode("chats");
               void startNewSession();
             }}
+            onNewInvite={() => setNewInviteTriggerNonce((current) => current + 1)}
             onOpenDrawer={() => setDrawerOpen(true)}
             onOpenSettings={() => setSettingsOpen(true)}
             onOpenWorkloadRating={() =>
@@ -2572,12 +2923,14 @@ export default function App() {
             onSignOut={() => void signOut()}
             phoneTab={phoneTab}
             resolvedTheme={resolvedTheme}
+            sidebarMode={effectiveMode}
             themePreference={themePreference}
+            usage={usage}
             user={user}
           />
         ) : null}
 
-        {isPhone && phoneTab === "workspace" ? (
+        {isPhone && effectiveMode === "chats" && phoneTab === "workspace" ? (
           <PhoneAppChips
             activeService={activeService}
             onSelectService={setActiveService}
@@ -2612,6 +2965,13 @@ export default function App() {
             />
           ) : null}
 
+          {effectiveMode === "invites" ? (
+            <AdminInvitesPage
+              dailyLimit={usage?.limit ?? 30}
+              newInviteTriggerNonce={newInviteTriggerNonce}
+            />
+          ) : null}
+
           {effectiveMode === "actions" ? (
             <div className="gw-actions-shell">
               {isPhone && activeActionId && activeAction ? (
@@ -2619,6 +2979,7 @@ export default function App() {
                   key={activeAction.id}
                   item={activeAction}
                   busy={actionBusy}
+                  dailyLimitReached={dailyLimitReached}
                   onBack={() => setActiveActionId(null)}
                   onUpdate={(payload) => {
                     if (activeActionId) void patchAction(activeActionId, payload);
@@ -2639,6 +3000,9 @@ export default function App() {
                     loading={actionsLoading}
                     busy={actionBusy}
                     activeId={activeActionId}
+                    inviteOnly={inviteOnly}
+                    dailyLimitReached={dailyLimitReached}
+                    dailyLimit={usage?.limit ?? null}
                     onSelect={setActiveActionId}
                     onRefresh={() => void refreshActions()}
                     onClearDigest={(id) => void patchAction(id, { status: "completed", completion_reason: "read" })}
@@ -2648,6 +3012,7 @@ export default function App() {
                       key={activeAction?.id ?? "none"}
                       item={activeAction}
                       busy={actionBusy}
+                      dailyLimitReached={dailyLimitReached}
                       onAskInChat={activeAction ? () => void askInChatFromAction(activeAction) : undefined}
                       onUpdate={(payload) => {
                         if (activeActionId) void patchAction(activeActionId, payload);
@@ -2777,6 +3142,7 @@ export default function App() {
                     <EmptyChat
                       actionPendingCount={actionPending.length}
                       composer={!isPhone ? buildComposer("empty") : null}
+                      dailyLimitReached={dailyLimitReached}
                       greeting={greeting}
                       isPhone={isPhone}
                       notices={chatNoticeStack}
@@ -2932,6 +3298,93 @@ export default function App() {
       ) : null}
     </>
   );
+
+  if (!configLoaded) {
+    return (
+      <div className="inv-page">
+        <div className="loading-state">
+          <div className="loading-line" />
+          <div className="loading-line short" />
+          <div className="loading-line" />
+        </div>
+      </div>
+    );
+  }
+
+  if (inviteOnly) {
+    if (anonView === "signup") {
+      if (inviteBanner) {
+        return (
+          <SignupStep1Screen
+            inviteInfo={inviteBanner}
+            onGoHome={() => setAnonView("landing")}
+            onGoSignIn={() => {
+              setSigninPrefill({ userId: "", notice: null });
+              setAnonView("signin");
+            }}
+            onInviteExpired={() => {
+              setInviteBanner(null);
+              setAnonView("landing");
+              setInviteStateView({ kind: "expired" });
+            }}
+            onSignedUp={(uid) => {
+              setJustCreatedUserId(uid);
+              setAnonView("landing");
+              void refresh();
+            }}
+          />
+        );
+      }
+      return (
+        <InviteOnlyGate
+          onGoHome={() => setAnonView("landing")}
+          onGoSignIn={() => {
+            setSigninPrefill({ userId: "", notice: null });
+            setAnonView("signin");
+          }}
+        />
+      );
+    }
+
+    if (anonView === "signin") {
+      return (
+        <SigninScreen
+          initialUserId={signinPrefill.userId}
+          notice={signinPrefill.notice}
+          onGoHome={() => setAnonView("landing")}
+          onGoSignUp={() => setAnonView("signup")}
+          onLocked={(uid, retryAt) => setInviteStateView({ kind: "locked", userId: uid, retryAt })}
+          onSignedIn={(res) => {
+            if (res.disabled) {
+              setInviteStateView({ kind: "access_ended" });
+              return;
+            }
+            setJustCreatedUserId(null);
+            setSigninPrefill({ userId: "", notice: null });
+            setAnonView("landing");
+            void refresh();
+          }}
+        />
+      );
+    }
+
+    return (
+      <LandingPage
+        authStatusLabel={authStatusLabel}
+        inviteInfo={inviteBanner}
+        inviteOnly={true}
+        oauthConfigured={oauthConfigured}
+        onInviteSignIn={() => {
+          setSigninPrefill({ userId: "", notice: null });
+          setAnonView("signin");
+        }}
+        onInviteSignUp={() => setAnonView("signup")}
+        onSignIn={() => setAnonView("signin")}
+        status={status}
+        systemBanners={landingSystemBanners}
+      />
+    );
+  }
 
   return (
     <LandingPage

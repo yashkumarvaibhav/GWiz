@@ -29,5 +29,5 @@ export const WORKSPACE_SERVICES: readonly WorkspaceServiceMeta[] = [
 ];
 
 export type ViewportTier = "desktop" | "laptop" | "tablet" | "phone";
-export type SidebarMode = "chats" | "actions";
+export type SidebarMode = "chats" | "actions" | "invites";
 export type PhoneTab = "chat" | "actions" | "workspace";

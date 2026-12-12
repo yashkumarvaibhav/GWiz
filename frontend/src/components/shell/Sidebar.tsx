@@ -1,5 +1,6 @@
 import { type RefObject, type UIEvent, useEffect, useRef, useState } from "react";
 import {
+  MailPlus,
   MessageSquare,
   MoreHorizontal,
   Plus,
@@ -10,7 +11,7 @@ import {
 } from "lucide-react";
 
 import type { ResolvedTheme, ThemePreference } from "../../theme/theme";
-import type { ChatSessionSummary, UserProfile } from "../../types";
+import type { ChatSessionSummary, UsageInfo, UserProfile } from "../../types";
 import { AccountMenu, type AccountMenuAnchor } from "./AccountMenu";
 import { AppMark, SplitPanelLeftIcon, Wordmark } from "./BrandMark";
 import { groupSessionsByRecency } from "./sessionGroups";
@@ -28,6 +29,9 @@ type SidebarProps = {
   sessionsLoadingMore: boolean;
   searchInputRef: RefObject<HTMLInputElement>;
   user: UserProfile;
+  inviteOnly?: boolean;
+  showInvitesNav?: boolean;
+  usage?: UsageInfo | null;
   themePreference: ThemePreference;
   resolvedTheme: ResolvedTheme;
   onSelectTheme: (theme: ThemePreference) => void;
@@ -56,6 +60,9 @@ export function Sidebar({
   sessionsLoadingMore,
   searchInputRef,
   user,
+  inviteOnly = false,
+  showInvitesNav = false,
+  usage = null,
   themePreference,
   resolvedTheme,
   onSelectTheme,
@@ -129,7 +136,7 @@ export function Sidebar({
     return () => document.removeEventListener("keydown", handleKeyDown);
   }, [isDrawer, accountMenuOpen, rowMenuOpenId, onCollapseOrClose]);
 
-  const displayName = user.name?.trim() || user.email;
+  const displayName = user.name?.trim() || usage?.user_id || user.email;
   const userInitial = (displayName.slice(0, 1) || "G").toUpperCase();
 
   const renderAvatar = () =>
@@ -193,6 +200,19 @@ export function Sidebar({
           ) : null}
         </button>
 
+        {showInvitesNav ? (
+          <button
+            aria-current={sidebarMode === "invites" ? "page" : undefined}
+            aria-label="Invites"
+            className={`gw-rail-nav-btn gw-btn-ghost sq ${sidebarMode === "invites" ? "active" : ""}`}
+            onClick={() => onSelectMode("invites")}
+            title="Invites"
+            type="button"
+          >
+            <MailPlus aria-hidden="true" size={18} strokeWidth={1.8} />
+          </button>
+        ) : null}
+
         <button
           aria-label="Search chats"
           className="gw-rail-nav-btn gw-btn gw-btn-ghost sq"
@@ -220,6 +240,7 @@ export function Sidebar({
           </button>
           <AccountMenu
             anchor="rail"
+            inviteOnly={inviteOnly}
             onClose={() => setAccountMenuOpen(false)}
             onOpenSettings={onOpenSettings}
             onOpenWorkloadRating={onOpenWorkloadRating}
@@ -229,6 +250,7 @@ export function Sidebar({
             resolvedTheme={resolvedTheme}
             themePreference={themePreference}
             triggerRef={accountTriggerRef}
+            usage={usage}
             user={user}
           />
         </div>
@@ -316,6 +338,39 @@ export function Sidebar({
                 {actionPendingCount}
               </span>
             ) : null}
+          </button>
+          {showInvitesNav ? (
+            <button
+              aria-current={sidebarMode === "invites" ? "page" : undefined}
+              className={`gw-sidebar-nav-item gw-btn-ghost sq ${sidebarMode === "invites" ? "active" : ""}`}
+              onClick={() => {
+                onSelectMode("invites");
+                if (variant === "overlay") {
+                  onCollapseOrClose();
+                }
+              }}
+              type="button"
+            >
+              <MailPlus aria-hidden="true" size={18} strokeWidth={1.8} />
+              <span>Invites</span>
+              <span className="inv-sidebar-tag">Operator</span>
+            </button>
+          ) : null}
+        </nav>
+      ) : showInvitesNav ? (
+        <nav aria-label="Operator" className="gw-sidebar-nav">
+          <button
+            aria-current={sidebarMode === "invites" ? "page" : undefined}
+            className={`gw-sidebar-nav-item gw-btn-ghost sq ${sidebarMode === "invites" ? "active" : ""}`}
+            onClick={() => {
+              onSelectMode("invites");
+              onCollapseOrClose();
+            }}
+            type="button"
+          >
+            <MailPlus aria-hidden="true" size={18} strokeWidth={1.8} />
+            <span>Invites</span>
+            <span className="inv-sidebar-tag">Operator</span>
           </button>
         </nav>
       ) : null}
@@ -522,6 +577,7 @@ export function Sidebar({
 
         <AccountMenu
           anchor={menuAnchor}
+          inviteOnly={inviteOnly}
           onClose={() => setAccountMenuOpen(false)}
           onOpenSettings={() => {
             if (isDrawer) {
@@ -541,6 +597,7 @@ export function Sidebar({
           resolvedTheme={resolvedTheme}
           themePreference={themePreference}
           triggerRef={accountTriggerRef}
+          usage={usage}
           user={user}
         />
       </div>

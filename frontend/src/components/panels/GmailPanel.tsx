@@ -29,11 +29,13 @@ import {
 } from "lucide-react";
 
 import {
+  extractDailyLimitResetAt,
   fetchGmailInsight,
   fetchThreadActions,
   fetchGmailThread,
   fetchGmailThreads,
   gmailAttachmentUrl,
+  isDailyLimitError,
   modifyGmailThread,
   trashGmailThread,
 } from "../../api";
@@ -42,7 +44,11 @@ import { ActionDetailPane } from "../actions/ActionDetailPane";
 import { GmailInsightBar } from "../actions/GmailInsightBar";
 import { ChatNotice } from "../chat/ChatNotice";
 import { type WorkspaceService } from "../shell/types";
-import { useAuthStore } from "../../stores/authStore";
+import {
+  selectDailyLimitReached,
+  selectWorkspaceAuthStatus,
+  useAuthStore,
+} from "../../stores/authStore";
 import type {
   GmailAttachment,
   GmailThreadDetail,
@@ -259,7 +265,7 @@ export function useGmailPanel({
   formatWorkspaceError: (error: unknown, fallback: string) => string | null;
   setChatActionThreadContext: (value: null) => void;
 }) {
-  const status = useAuthStore((state) => state.status);
+  const status = useAuthStore(selectWorkspaceAuthStatus);
   const [activeThread, setActiveThread] = useState<GmailThreadDetail | null>(null);
   const [gmailInsight, setGmailInsight] = useState<GmailInsight | null>(null);
   const [gmailInsightLoading, setGmailInsightLoading] = useState(false);
@@ -278,9 +284,15 @@ export function useGmailPanel({
     fetchGmailInsight(threadId)
       .then((res) => {
         if (!cancelled) setGmailInsight(res);
+        if (useAuthStore.getState().inviteOnly) {
+          void useAuthStore.getState().refreshUsage();
+        }
       })
-      .catch(() => {
+      .catch((err) => {
         if (!cancelled) setGmailInsight(null);
+        if (isDailyLimitError(err)) {
+          useAuthStore.getState().markDailyLimitReached(extractDailyLimitResetAt(err));
+        }
       })
       .finally(() => {
         if (!cancelled) setGmailInsightLoading(false);
@@ -288,9 +300,15 @@ export function useGmailPanel({
     fetchThreadActions(threadId)
       .then((items) => {
         if (!cancelled) setThreadActions(items);
+        if (useAuthStore.getState().inviteOnly) {
+          void useAuthStore.getState().refreshUsage();
+        }
       })
-      .catch(() => {
+      .catch((err) => {
         if (!cancelled) setThreadActions([]);
+        if (isDailyLimitError(err)) {
+          useAuthStore.getState().markDailyLimitReached(extractDailyLimitResetAt(err));
+        }
       });
     return () => {
       cancelled = true;
@@ -818,6 +836,7 @@ export function GmailPanel({
   };
   model: ReturnType<typeof useGmailPanel>;
 }) {
+  const dailyLimitReached = useAuthStore(selectDailyLimitReached);
   const {
     activeThread,
     gmailInsight,
@@ -1148,11 +1167,12 @@ export function GmailPanel({
                   </div>
 
                   {threadActions.length > 0 ? (
-                    <ActionDetailPane
-                      key={`bar-${threadActions[0].id}`}
-                      variant="bar"
-                      item={threadActions[0]}
-                      busy={actionBusy}
+                      <ActionDetailPane
+                        key={`bar-${threadActions[0].id}`}
+                        variant="bar"
+                        item={threadActions[0]}
+                        busy={actionBusy}
+                        dailyLimitReached={dailyLimitReached}
                       onUpdate={(payload) => {
                         if (threadActions[0]) void barUpdate(threadActions[0].id, payload);
                       }}

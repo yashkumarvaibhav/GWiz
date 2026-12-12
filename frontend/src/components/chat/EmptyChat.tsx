@@ -6,6 +6,7 @@ type EmptyChatProps = {
   greeting: string;
   actionPendingCount: number;
   urgentActionCount: number;
+  dailyLimitReached?: boolean;
   notices?: ReactNode;
   composer?: ReactNode;
   workingIndicator?: ReactNode;
@@ -65,6 +66,7 @@ export function EmptyChat({
   greeting,
   actionPendingCount,
   urgentActionCount,
+  dailyLimitReached = false,
   notices,
   composer,
   workingIndicator,
@@ -180,6 +182,7 @@ export function EmptyChat({
           {PROMPT_SUGGESTIONS.map((item) => (
             <button
               className="gw-phone-suggestion-card gw-btn sq"
+              disabled={dailyLimitReached}
               key={item.id}
               onClick={() => onSendPrompt(item.prompt)}
               type="button"
@@ -249,6 +252,7 @@ export function EmptyChat({
           {PROMPT_SUGGESTIONS.map((item) => (
             <button
               className="gw-suggestion-card gw-btn sq"
+              disabled={dailyLimitReached}
               key={item.id}
               onClick={() => onSendPrompt(item.prompt)}
               type="button"

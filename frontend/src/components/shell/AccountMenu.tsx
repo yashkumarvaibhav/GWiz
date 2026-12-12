@@ -2,7 +2,7 @@ import { type RefObject, useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, ChevronRight, Gauge, LogOut, Moon, Shield, SlidersHorizontal, Sun } from "lucide-react";
 
 import type { ResolvedTheme, ThemePreference } from "../../theme/theme";
-import type { UserProfile } from "../../types";
+import type { UsageInfo, UserProfile } from "../../types";
 
 export type AccountMenuAnchor = "sidebar" | "rail" | "phone-top" | "drawer";
 
@@ -16,6 +16,8 @@ type AccountMenuProps = {
   open: boolean;
   anchor: AccountMenuAnchor;
   user: UserProfile;
+  inviteOnly?: boolean;
+  usage?: UsageInfo | null;
   themePreference: ThemePreference;
   resolvedTheme: ResolvedTheme;
   triggerRef: RefObject<HTMLElement>;
@@ -31,6 +33,8 @@ export function AccountMenu({
   open,
   anchor,
   user,
+  inviteOnly = false,
+  usage = null,
   themePreference,
   resolvedTheme,
   triggerRef,
@@ -153,7 +157,18 @@ export function AccountMenu({
     return null;
   }
 
-  const displayName = user.name?.trim() || user.email;
+  const displayName = user.name?.trim() || usage?.user_id || user.email;
+  const headerPrimary = inviteOnly && usage?.user_id ? usage.user_id : displayName;
+  const headerSecondary = inviteOnly && usage
+    ? user.email
+      ? `Google: ${user.email}`
+      : "Not connected"
+    : user.email;
+  const usageFull = Boolean(usage && usage.limit !== null && usage.remaining !== null && usage.remaining <= 0);
+  const usagePercent =
+    usage && usage.limit && usage.limit > 0
+      ? Math.min(100, Math.round((usage.used / usage.limit) * 100))
+      : 0;
   const themeStateLabel =
     themePreference === "system"
       ? "System"
@@ -175,9 +190,33 @@ export function AccountMenu({
       role="menu"
     >
       <div className="gw-account-menu-head">
-        <div className="gw-account-menu-name el">{displayName}</div>
-        <div className="gw-account-menu-email el">{user.email}</div>
+        <div className="gw-account-menu-name el">{headerPrimary}</div>
+        <div className="gw-account-menu-email el">{headerSecondary}</div>
       </div>
+
+      {inviteOnly && usage ? (
+        <div className="gw-account-meter" data-testid="account-usage-meter">
+          <div className="gw-account-meter-row">
+            <span>AI requests today</span>
+            <span className={`gw-account-meter-count ${usageFull ? "is-full" : ""}`}>
+              {usage.limit !== null ? `${usage.used} of ${usage.limit}` : `${usage.used} · No limit`}
+            </span>
+          </div>
+          {usage.limit !== null ? (
+            <div aria-hidden="true" className="gw-account-meter-track">
+              <span
+                className={`gw-account-meter-fill ${usageFull ? "is-full" : ""}`}
+                style={{ width: `${usagePercent}%` }}
+              />
+            </div>
+          ) : null}
+          <span className="gw-account-meter-hint">
+            {usage.limit !== null
+              ? "Resets at midnight. Actions checks your 10 newest emails per refresh."
+              : "Actions checks your 10 newest emails per refresh."}
+          </span>
+        </div>
+      ) : null}
 
       <button
         className="gw-account-menu-item gw-btn-ghost sq"

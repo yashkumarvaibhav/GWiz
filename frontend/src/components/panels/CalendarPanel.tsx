@@ -29,7 +29,7 @@ import {
 } from "../../api";
 import { ChatNotice } from "../chat/ChatNotice";
 import { type WorkspaceService } from "../shell/types";
-import { useAuthStore } from "../../stores/authStore";
+import { selectWorkspaceAuthStatus, useAuthStore } from "../../stores/authStore";
 import type { ConfirmationRecord, CalendarEventDetail, CalendarEventSummary, CalendarListEntry } from "../../types";
 
 type CalendarViewMode = "day" | "week" | "month" | "schedule";
@@ -943,7 +943,7 @@ export function useCalendarPanel({
   compact: boolean;
   pending?: ConfirmationRecord | null;
 }) {
-  const status = useAuthStore((state) => state.status);
+  const status = useAuthStore(selectWorkspaceAuthStatus);
   const user = useAuthStore((state) => state.user);
   const [activeCalendarEvent, setActiveCalendarEvent] = useState<CalendarEventDetail | null>(null);
   const [calendarAnchorDate, setCalendarAnchorDate] = useState<string>(() => startOfLocalDay(new Date()).toISOString());

@@ -50,7 +50,7 @@ import {
 } from "../../api";
 import { ChatNotice } from "../chat/ChatNotice";
 import { type WorkspaceService } from "../shell/types";
-import { useAuthStore } from "../../stores/authStore";
+import { selectWorkspaceAuthStatus, useAuthStore } from "../../stores/authStore";
 import type { DriveFileDetail, DriveAbout, DriveFileSummary } from "../../types";
 import { gmailAvatarColor, formatDriveFileSize } from "./format";
 
@@ -169,7 +169,7 @@ export function useDrivePanel({
   activeService: WorkspaceService;
   formatWorkspaceError: (error: unknown, fallback: string) => string | null;
 }) {
-  const status = useAuthStore((state) => state.status);
+  const status = useAuthStore(selectWorkspaceAuthStatus);
   const grantedScopes = useAuthStore((state) => state.scopes);
   const [activeDriveFile, setActiveDriveFile] = useState<DriveFileDetail | null>(null);
   const [driveDetailLoading, setDriveDetailLoading] = useState(false);

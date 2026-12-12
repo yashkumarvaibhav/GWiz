@@ -9,6 +9,7 @@ import "./ActionDetailPane.css";
 type Props = {
   item: ActionItem | null;
   busy: boolean;
+  dailyLimitReached?: boolean;
   onUpdate: (payload: UpdateActionRequest) => void;
   onRefine: (instruction: string) => Promise<string | null>;
   onExecute: (draft: ActionDraft) => void;
@@ -74,6 +75,7 @@ function scrollFieldIntoView(field: HTMLElement) {
 export function ActionDetailPane({
   item,
   busy,
+  dailyLimitReached = false,
   onUpdate,
   onRefine,
   onExecute,
@@ -301,10 +303,10 @@ export function ActionDetailPane({
                 void submitRefine();
               }}>
                 <Sparkles size={16} strokeWidth={1.8} aria-hidden="true" />
-                <input aria-label="Change the reply" disabled={locked} value={refineInput}
+                <input aria-label="Change the reply" disabled={locked || dailyLimitReached} value={refineInput}
                   onChange={(e) => setRefineInput(e.target.value)} onFocus={keepFieldInView}
-                  placeholder="Tell GWiz how to change it…" />
-                <button type="submit" className="gw-btn gw-btn-secondary sq" disabled={locked || !refineInput.trim()}>
+                  placeholder={dailyLimitReached ? "AI limit reached until midnight" : "Tell GWiz how to change it…"} />
+                <button type="submit" className="gw-btn gw-btn-secondary sq" disabled={locked || dailyLimitReached || !refineInput.trim()}>
                   {refining ? "Rewriting…" : "Rewrite"}
                 </button>
               </form>
@@ -382,7 +384,7 @@ export function ActionDetailPane({
             <Sparkles size={14} aria-hidden="true" />
             <input
               className="act-input"
-              disabled={locked}
+              disabled={locked || dailyLimitReached}
               onChange={(e) => setRefineInput(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
@@ -390,12 +392,12 @@ export function ActionDetailPane({
                   void submitRefine();
                 }
               }}
-              placeholder="Tell the assistant how to change this reply…"
+              placeholder={dailyLimitReached ? "AI limit reached until midnight" : "Tell the assistant how to change this reply…"}
               value={refineInput}
             />
             <button
               className="secondary-button compact-button"
-              disabled={locked || !refineInput.trim()}
+              disabled={locked || dailyLimitReached || !refineInput.trim()}
               onClick={() => void submitRefine()}
               type="button"
             >

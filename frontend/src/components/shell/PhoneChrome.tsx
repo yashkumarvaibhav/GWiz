@@ -1,15 +1,16 @@
 import { useRef, useState } from "react";
-import { ArrowLeft, LayoutGrid, Menu, MessageSquare, RotateCw, Search, SquarePen, Zap } from "lucide-react";
+import { ArrowLeft, LayoutGrid, Menu, MessageSquare, Plus, RotateCw, Search, SquarePen, Zap } from "lucide-react";
 
 import type { ResolvedTheme, ThemePreference } from "../../theme/theme";
-import type { UserProfile } from "../../types";
+import type { UsageInfo, UserProfile } from "../../types";
 import { AccountMenu } from "./AccountMenu";
 import { Wordmark } from "./BrandMark";
-import { WORKSPACE_SERVICES, type PhoneTab, type WorkspaceService } from "./types";
+import { WORKSPACE_SERVICES, type PhoneTab, type SidebarMode, type WorkspaceService } from "./types";
 import { ServiceIcon } from "./WorkspaceHeader";
 
 type PhoneTopBarProps = {
   phoneTab: PhoneTab;
+  sidebarMode?: SidebarMode;
   hasMessages: boolean;
   chatTitle: string;
   activeService: WorkspaceService;
@@ -17,11 +18,14 @@ type PhoneTopBarProps = {
   activeActionTitle: string | null;
   actionRefreshing: boolean;
   user: UserProfile;
+  inviteOnly?: boolean;
+  usage?: UsageInfo | null;
   themePreference: ThemePreference;
   resolvedTheme: ResolvedTheme;
   onSelectTheme: (theme: ThemePreference) => void;
   onOpenDrawer: () => void;
   onNewChat: () => void;
+  onNewInvite?: () => void;
   onBackFromAction: () => void;
   onRefreshActions: () => void;
   onFocusGmailSearch: () => void;
@@ -33,6 +37,7 @@ type PhoneTopBarProps = {
 /** 56px phone top bar across Chat, Actions, and Workspace tabs. */
 export function PhoneTopBar({
   phoneTab,
+  sidebarMode = "chats",
   hasMessages,
   chatTitle,
   activeService,
@@ -40,11 +45,14 @@ export function PhoneTopBar({
   activeActionTitle,
   actionRefreshing,
   user,
+  inviteOnly = false,
+  usage = null,
   themePreference,
   resolvedTheme,
   onSelectTheme,
   onOpenDrawer,
   onNewChat,
+  onNewInvite,
   onBackFromAction,
   onRefreshActions,
   onFocusGmailSearch,
@@ -55,7 +63,7 @@ export function PhoneTopBar({
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const avatarButtonRef = useRef<HTMLButtonElement>(null);
 
-  const displayName = user.name?.trim() || user.email;
+  const displayName = user.name?.trim() || usage?.user_id || user.email;
   const userInitial = (displayName.slice(0, 1) || "G").toUpperCase();
 
   const renderAvatarButton = () => (
@@ -79,6 +87,7 @@ export function PhoneTopBar({
       </button>
       <AccountMenu
         anchor="phone-top"
+        inviteOnly={inviteOnly}
         onClose={() => setAccountMenuOpen(false)}
         onOpenSettings={onOpenSettings}
         onOpenWorkloadRating={onOpenWorkloadRating}
@@ -88,10 +97,35 @@ export function PhoneTopBar({
         resolvedTheme={resolvedTheme}
         themePreference={themePreference}
         triggerRef={avatarButtonRef}
+        usage={usage}
         user={user}
       />
     </div>
   );
+
+  if (sidebarMode === "invites") {
+    return (
+      <header className="gw-phone-topbar gw-phone-topbar--bordered">
+        <button
+          aria-label="Open chats"
+          className="gw-phone-icon-btn gw-btn gw-btn-ghost sq"
+          onClick={onOpenDrawer}
+          type="button"
+        >
+          <Menu aria-hidden="true" size={22} strokeWidth={1.8} />
+        </button>
+        <h1 className="gw-phone-heading el">Invites</h1>
+        <button
+          aria-label="New invite"
+          className="gw-phone-icon-btn gw-btn gw-btn-ghost sq"
+          onClick={onNewInvite}
+          type="button"
+        >
+          <Plus aria-hidden="true" size={20} strokeWidth={2} />
+        </button>
+      </header>
+    );
+  }
 
   if (phoneTab === "workspace") {
     return (

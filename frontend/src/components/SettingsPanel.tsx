@@ -18,6 +18,8 @@ type Appearance = { theme: ThemePreference; onTheme: (theme: ThemePreference) =>
 type Account = {
   name: string;
   email: string;
+  userId?: string | null;
+  inviteOnly?: boolean;
   onSignOut: () => Promise<void>;
   onReconnect: () => Promise<void>;
 };
@@ -100,7 +102,15 @@ export function SettingsPanel({
   );
 }
 
-function AccountTab({ name, email, onSignOut, onReconnect, onDeleted }: Account & { onDeleted: () => void }) {
+function AccountTab({
+  name,
+  email,
+  userId = null,
+  inviteOnly = false,
+  onSignOut,
+  onReconnect,
+  onDeleted,
+}: Account & { onDeleted: () => void }) {
   const [signOutFailed, setSignOutFailed] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -124,13 +134,20 @@ function AccountTab({ name, email, onSignOut, onReconnect, onDeleted }: Account 
     onDeleted();
   };
 
+  const primaryName = inviteOnly && userId ? userId : name || email;
+  const subtext = inviteOnly
+    ? email
+      ? `${email} · connected Google account`
+      : "No Google account connected"
+    : `${email} · signed in with Google`;
+
   return (
     <div className="pref-account">
       <div className="pref-profile">
-        <span aria-hidden="true">{(name || email).slice(0, 1).toUpperCase()}</span>
+        <span aria-hidden="true">{primaryName.slice(0, 1).toUpperCase()}</span>
         <div>
-          <strong>{name || email}</strong>
-          <p>{email} · signed in with Google</p>
+          <strong>{primaryName}</strong>
+          <p>{subtext}</p>
         </div>
       </div>
       <nav aria-label="Privacy and support" className="pref-account-links">

@@ -1,7 +1,7 @@
 import { E2E_USER, REPLY_PREFIX, SIGNOUT_STATE, USER_STATE, expect, test } from "./fixtures";
 
 const composer = (page: import("@playwright/test").Page) =>
-  page.getByRole("textbox", { name: "How can I help with your workspace?" });
+  page.getByRole("textbox", { name: "Message GWiz" });
 
 test.describe("signed in", () => {
   test.use({ storageState: USER_STATE });

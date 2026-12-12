@@ -1,7 +1,8 @@
 import { ChangeEvent, KeyboardEvent, useEffect, useRef, useState } from "react";
-import { Minus, Paperclip, Trash2, X } from "lucide-react";
+import { File as FileIcon, Minus, Paperclip, Send, Trash2, X } from "lucide-react";
 
 import { sendGmailMessage, sendGmailMessageWithAttachments } from "../api";
+import "./GmailCompose.css";
 
 const ATTACHMENTS_MAX_TOTAL_BYTES = 15 * 1024 * 1024;
 
@@ -87,8 +88,8 @@ export function GmailCompose({ draft, onClose, onSent }: GmailComposeProps) {
     return () => cancelAnimationFrame(frame);
   }, [draft]);
 
-  const title =
-    draft.mode === "reply" ? "Reply" : draft.mode === "forward" ? "Forward" : subject.trim() || "New Message";
+  const newTitle = minimized && subject.trim() ? subject.trim() : "New message";
+  const title = draft.mode === "reply" ? "Reply" : draft.mode === "forward" ? "Forward" : newTitle;
 
   const handleSend = async () => {
     if (busy) {
@@ -129,13 +130,13 @@ export function GmailCompose({ draft, onClose, onSent }: GmailComposeProps) {
   return (
     <section
       aria-label={title}
-      className={`gmc-card ${minimized ? "minimized" : ""}`}
+      className={`gmail-compose-card ${minimized ? "minimized" : ""}`}
       onKeyDown={handleComposeKeyDown}
       role="dialog"
     >
       <header
         aria-expanded={!minimized}
-        className="gmc-header"
+        className="gmail-compose-header"
         onClick={() => setMinimized((currentValue) => !currentValue)}
         onKeyDown={(event) => {
           // Only when the header itself is focused — Enter on the inner
@@ -148,11 +149,11 @@ export function GmailCompose({ draft, onClose, onSent }: GmailComposeProps) {
         role="button"
         tabIndex={0}
       >
-        <span className="gmc-title">{title}</span>
-        <div className="gmc-header-actions">
+        <span className="gmail-compose-title">{title}</span>
+        <div className="gmail-compose-header-actions">
           <button
             aria-label={minimized ? "Expand compose" : "Minimize compose"}
-            className="gmc-header-button"
+            className="gmail-compose-header-button"
             onClick={(event) => {
               event.stopPropagation();
               setMinimized((currentValue) => !currentValue);
@@ -160,11 +161,11 @@ export function GmailCompose({ draft, onClose, onSent }: GmailComposeProps) {
             title={minimized ? "Expand" : "Minimize"}
             type="button"
           >
-            <Minus aria-hidden="true" size={14} />
+            <Minus aria-hidden="true" size={16} />
           </button>
           <button
             aria-label="Close compose"
-            className="gmc-header-button"
+            className="gmail-compose-header-button"
             onClick={(event) => {
               event.stopPropagation();
               onClose();
@@ -172,44 +173,44 @@ export function GmailCompose({ draft, onClose, onSent }: GmailComposeProps) {
             title="Discard and close"
             type="button"
           >
-            <X aria-hidden="true" size={14} />
+            <X aria-hidden="true" size={16} />
           </button>
         </div>
       </header>
 
       {!minimized ? (
         <>
-          <div className="gmc-fields">
-            <div className="gmc-field-row">
-              <span className="gmc-field-label">To</span>
+          <div className="gmail-compose-fields">
+            <div className="gmail-compose-field-row">
+              <span className="gmail-compose-field-label">To</span>
               <input
                 aria-label="To recipients"
-                className="gmc-field-input"
+                className="gmail-compose-field-input"
                 onChange={(event) => setTo(event.target.value)}
                 placeholder="Recipients"
                 ref={toRef}
                 type="text"
                 value={to}
               />
-              <div className="gmc-ccbcc">
+              <div className="gmail-compose-ccbcc">
                 {!showCc ? (
-                  <button className="gmc-ccbcc-toggle" onClick={() => setShowCc(true)} type="button">
+                  <button className="gmail-compose-ccbcc-toggle" onClick={() => setShowCc(true)} type="button">
                     Cc
                   </button>
                 ) : null}
                 {!showBcc ? (
-                  <button className="gmc-ccbcc-toggle" onClick={() => setShowBcc(true)} type="button">
+                  <button className="gmail-compose-ccbcc-toggle" onClick={() => setShowBcc(true)} type="button">
                     Bcc
                   </button>
                 ) : null}
               </div>
             </div>
             {showCc ? (
-              <div className="gmc-field-row">
-                <span className="gmc-field-label">Cc</span>
+              <div className="gmail-compose-field-row">
+                <span className="gmail-compose-field-label">Cc</span>
                 <input
                   aria-label="Cc recipients"
-                  className="gmc-field-input"
+                  className="gmail-compose-field-input"
                   onChange={(event) => setCc(event.target.value)}
                   type="text"
                   value={cc}
@@ -217,23 +218,23 @@ export function GmailCompose({ draft, onClose, onSent }: GmailComposeProps) {
               </div>
             ) : null}
             {showBcc ? (
-              <div className="gmc-field-row">
-                <span className="gmc-field-label">Bcc</span>
+              <div className="gmail-compose-field-row">
+                <span className="gmail-compose-field-label">Bcc</span>
                 <input
                   aria-label="Bcc recipients"
-                  className="gmc-field-input"
+                  className="gmail-compose-field-input"
                   onChange={(event) => setBcc(event.target.value)}
                   type="text"
                   value={bcc}
                 />
               </div>
             ) : null}
-            <div className="gmc-field-row">
+            <div className="gmail-compose-field-row">
+              <span className="gmail-compose-field-label">Subject</span>
               <input
                 aria-label="Subject"
-                className="gmc-field-input gmc-subject"
+                className="gmail-compose-field-input gmail-compose-subject"
                 onChange={(event) => setSubject(event.target.value)}
-                placeholder="Subject"
                 type="text"
                 value={subject}
               />
@@ -242,22 +243,22 @@ export function GmailCompose({ draft, onClose, onSent }: GmailComposeProps) {
 
           <textarea
             aria-label="Message body"
-            className="gmc-body"
+            className="gmail-compose-body"
             onChange={(event) => setBody(event.target.value)}
             ref={bodyRef}
             value={body}
           />
 
           {attachments.length ? (
-            <div className="gmc-attachments">
+            <div className="gmail-compose-attachments">
               {attachments.map((file, index) => (
-                <span className="gmc-attachment-chip" key={`${file.name}-${index}`}>
-                  <Paperclip aria-hidden="true" size={12} />
-                  <span className="gmc-attachment-name">{file.name}</span>
-                  <span className="gmc-attachment-size">{formatAttachmentSize(file.size)}</span>
+                <span className="gmail-compose-attachment-chip" key={`${file.name}-${index}`}>
+                  <FileIcon aria-hidden="true" size={15} />
+                  <span className="gmail-compose-attachment-name">{file.name}</span>
+                  <span className="gmail-compose-attachment-size">{formatAttachmentSize(file.size)}</span>
                   <button
                     aria-label={`Remove ${file.name}`}
-                    className="gmc-attachment-remove"
+                    className="gmail-compose-attachment-remove"
                     disabled={busy}
                     onClick={() => setAttachments((current) => current.filter((_, i) => i !== index))}
                     type="button"
@@ -269,21 +270,22 @@ export function GmailCompose({ draft, onClose, onSent }: GmailComposeProps) {
             </div>
           ) : null}
 
-          {error ? <p className="gmc-error">{error}</p> : null}
+          {error ? <p role="alert" className="gmail-compose-error">{error}</p> : null}
 
-          <footer className="gmc-footer">
-            <button className="gmc-send" disabled={busy} onClick={() => void handleSend()} type="button">
+          <footer className="gmail-compose-footer">
+            <button aria-keyshortcuts="Control+Enter Meta+Enter" className="gmail-compose-send" disabled={busy} onClick={() => void handleSend()} type="button">
+              <Send aria-hidden="true" size={16} />
               {busy ? "Sending…" : "Send"}
             </button>
             <button
               aria-label="Attach files"
-              className="gmc-attach"
+              className="gmail-compose-attach"
               disabled={busy}
               onClick={() => fileInputRef.current?.click()}
               title="Attach files"
               type="button"
             >
-              <Paperclip aria-hidden="true" size={16} />
+              <Paperclip aria-hidden="true" size={18} />
             </button>
             <input
               hidden
@@ -292,16 +294,15 @@ export function GmailCompose({ draft, onClose, onSent }: GmailComposeProps) {
               ref={fileInputRef}
               type="file"
             />
-            <span className="gmc-hint">Ctrl+Enter to send</span>
             <button
               aria-label="Discard draft"
-              className="gmc-discard"
+              className="gmail-compose-discard"
               disabled={busy}
               onClick={onClose}
               title="Discard draft"
               type="button"
             >
-              <Trash2 aria-hidden="true" size={16} />
+              <Trash2 aria-hidden="true" size={17} />
             </button>
           </footer>
         </>

@@ -264,7 +264,7 @@ export function PhoneTabBar({
   actionPendingCount,
   onSelectTab,
 }: {
-  phoneTab: PhoneTab;
+  phoneTab: PhoneTab | null;
   actionPendingCount: number;
   onSelectTab: (tab: PhoneTab) => void;
 }) {

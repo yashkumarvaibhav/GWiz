@@ -3255,7 +3255,7 @@ export default function App() {
           <PhoneTabBar
             actionPendingCount={actionPending.length}
             onSelectTab={handlePhoneTab}
-            phoneTab={phoneTab}
+            phoneTab={effectiveMode === "invites" ? null : phoneTab}
           />
         ) : null}
       </div>

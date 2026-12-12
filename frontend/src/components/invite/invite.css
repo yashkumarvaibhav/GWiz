@@ -1367,6 +1367,8 @@
   padding: 0 18px;
   border-radius: 15px;
   font-size: 15px;
+  white-space: nowrap;
+  flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1602,6 +1604,7 @@
 
   .inv-dialog-body {
     padding: 22px 20px;
+    max-height: calc(100dvh - 24px);
   }
 
   .inv-dialog-grid2 {
@@ -1611,6 +1614,10 @@
   .inv-dialog-input,
   .inv-dialog-textarea {
     font-size: 16px;
+  }
+
+  .inv-dialog-textarea {
+    max-height: 156px;
   }
 
   .inv-dialog-btn,

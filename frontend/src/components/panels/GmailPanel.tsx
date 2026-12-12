@@ -29,6 +29,8 @@ import {
 } from "lucide-react";
 
 import {
+  fetchGmailInsight,
+  fetchThreadActions,
   fetchGmailThread,
   fetchGmailThreads,
   gmailAttachmentUrl,
@@ -259,6 +261,43 @@ export function useGmailPanel({
 }) {
   const status = useAuthStore((state) => state.status);
   const [activeThread, setActiveThread] = useState<GmailThreadDetail | null>(null);
+  const [gmailInsight, setGmailInsight] = useState<GmailInsight | null>(null);
+  const [gmailInsightLoading, setGmailInsightLoading] = useState(false);
+  const [threadActions, setThreadActions] = useState<ActionItem[]>([]);
+  useEffect(() => {
+    if (!activeThread) {
+      setGmailInsight(null);
+      setThreadActions([]);
+      return;
+    }
+    let cancelled = false;
+    const threadId = activeThread.id;
+    setGmailInsight(null);
+    setThreadActions([]);
+    setGmailInsightLoading(true);
+    fetchGmailInsight(threadId)
+      .then((res) => {
+        if (!cancelled) setGmailInsight(res);
+      })
+      .catch(() => {
+        if (!cancelled) setGmailInsight(null);
+      })
+      .finally(() => {
+        if (!cancelled) setGmailInsightLoading(false);
+      });
+    fetchThreadActions(threadId)
+      .then((items) => {
+        if (!cancelled) setThreadActions(items);
+      })
+      .catch(() => {
+        if (!cancelled) setThreadActions([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeThread?.id]);
+
   const [gmailError, setGmailError] = useState<string | null>(null);
   const [gmailLabelId, setGmailLabelId] = useState<string>("INBOX");
   const [gmailSearchDraft, setGmailSearchDraft] = useState("");
@@ -711,7 +750,11 @@ export function useGmailPanel({
   const currentGmailMailboxName = currentGmailMailbox.label;
   const gmailPageNumber = gmailPageHistory.length + 1;
   return {
+    threadActions,
+    setThreadActions,
     activeThread,
+    gmailInsight,
+    gmailInsightLoading,
     gmailError,
     setGmailError,
     gmailLabelId,
@@ -763,8 +806,6 @@ export function useGmailPanel({
 
 export function GmailPanel({
   model,
-  gmailInsight,
-  gmailInsightLoading,
   actions,
 }: {
   actions: {
@@ -775,11 +816,11 @@ export function GmailPanel({
     barExecute: (id: string, draft: ActionDraft) => Promise<void>;
   };
   model: ReturnType<typeof useGmailPanel>;
-  gmailInsight: GmailInsight | null;
-  gmailInsightLoading: boolean;
 }) {
   const {
     activeThread,
+    gmailInsight,
+    gmailInsightLoading,
     gmailError,
     setGmailError,
     gmailLabelId,
@@ -1271,7 +1312,7 @@ export function GmailPanel({
                   <p className="panel-copy">
                     {gmailSearchQuery
                       ? "Try different keywords or Gmail operators like from:, subject:, or has:attachment."
-                      : "Switch mailboxes on the left to browse Inbox, Sent, Drafts, and other Gmail folders."}
+                      : "Try a different mailbox or search all mail."}
                   </p>
                 </div>
               ) : (

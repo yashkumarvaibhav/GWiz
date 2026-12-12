@@ -85,7 +85,7 @@ test.describe("invite-only UI and flows", () => {
     await page.getByLabel("User ID", { exact: true }).fill("sam.e2e");
     await expect(page.getByText("Available")).toBeVisible();
     await page.getByLabel("Password", { exact: true }).fill("Correct-Horse-42!");
-    await expect(page.getByText(/Strong\./)).toBeVisible();
+    await expect(page.getByText(/Very strong\./)).toBeVisible();
     await page.getByLabel("Confirm password", { exact: true }).fill("Correct-Horse-42!");
     const consent = page.getByRole("checkbox", { name: /I agree to the Terms and Privacy policy/ });
     const next = page.getByRole("button", { name: "Continue" });
@@ -139,12 +139,14 @@ test.describe("invite-only UI and flows", () => {
     await page.getByRole("button", { name: "Account menu" }).click();
     await page.getByRole("menuitem", { name: "Settings" }).click();
     await page.getByRole("tab", { name: "Account" }).click();
-    await expect(page.getByText("Account: sam.e2e · sam-google@example.com")).toBeVisible();
-    await page.getByRole("button", { name: /Reconnect Google/i }).click();
+    const profile = page.locator(".pref-profile");
+    await expect(profile).toContainText("sam.e2e");
+    await expect(profile).toContainText("sam-google@example.com · connected Google account");
+    await page.getByRole("button", { name: "Reconnect" }).click();
 
     await expect(page.getByRole("heading", { name: "That’s a different Google account" })).toBeVisible();
-    await expect(page.getByText("You originally connected s***e@example.com.")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Choose Google account" })).toBeVisible();
+    await expect(page.getByText("This GWiz account is linked to s•••@example.com.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Choose s•••@example.com" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Back to GWiz" })).toBeVisible();
   });
 
@@ -221,7 +223,7 @@ test.describe("invite-only UI and flows", () => {
       await opPage.getByRole("button", { name: "Done" }).click();
 
       await opPage.getByRole("button", { name: "More for Alex — Demo" }).click();
-      await opPage.getByRole("menuitem", { name: "Revoke invite" }).click();
+      await opPage.getByRole("menuitem", { name: "Revoke" }).click();
       const alexRow = opPage.locator(".inv-table-row", { hasText: "Alex — Demo" });
       await expect(alexRow).toContainText("Revoked");
 
@@ -241,6 +243,7 @@ test.describe("invite-only UI and flows", () => {
       await expect(mayaPage.getByText("Available")).toBeVisible();
       await mayaPage.getByLabel("Password", { exact: true }).fill("Maya-Init-Pass11!");
       await mayaPage.getByLabel("Confirm password", { exact: true }).fill("Maya-Init-Pass11!");
+      await mayaPage.getByRole("checkbox", { name: /I agree to the Terms/ }).check();
       await mayaPage.getByRole("button", { name: "Continue" }).click();
       await mayaPage.getByRole("button", { name: "Connect Google" }).click();
       await expect(mayaPage.getByPlaceholder("Ask GWiz anything about your Workspace…")).toBeVisible();

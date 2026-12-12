@@ -36,7 +36,8 @@ test.describe("a signed-in Workspace user", () => {
 
   test("submits a NASA-TLX rating through the real authenticated API", async ({ page }, info) => {
     await page.goto("/");
-    await page.getByRole("button", { name: "Rate workload" }).click();
+    await page.getByRole("button", { name: /Account menu|Account and settings/ }).click();
+    await page.getByRole("menuitem", { name: "Rate my last task" }).click();
     const dialog = page.getByRole("dialog", { name: "NASA-TLX workload rating" });
     await expect(dialog).toBeVisible();
     const notes = `CI-only rating from ${info.project.name}`;

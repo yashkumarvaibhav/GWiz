@@ -9,7 +9,8 @@ test.describe("signed in", () => {
   test("opens the workspace for the signed-in user", async ({ page }) => {
     await page.goto("/");
     await expect(composer(page)).toBeVisible();
-    await expect(page.getByText("DEMO MODE")).toBeVisible();
+    await expect(page.getByText("DEMO MODE")).toHaveCount(0);
+    await expect(page.getByText("Workspace CLI not detected", { exact: false })).toHaveCount(0);
     const me = await page.request.get("/auth/me");
     expect(me.ok()).toBe(true);
     expect((await me.json()).user).toMatchObject({ email: E2E_USER.email, name: E2E_USER.name });
@@ -74,8 +75,10 @@ test.describe("signed in", () => {
   test("switches the workspace service panel", async ({ page }, testInfo) => {
     test.skip(testInfo.project.name === "mobile-360", "The service panel is a desktop side panel.");
     await page.goto("/");
-    await page.getByRole("combobox").filter({ has: page.getByRole("option", { name: "Calendar" }) }).selectOption("Calendar");
-    await expect(page.getByRole("heading", { level: 3, name: "Calendar" })).toBeVisible();
+    const calendarTab = page.getByRole("tab", { name: "Calendar" });
+    await calendarTab.click();
+    await expect(calendarTab).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("button", { name: "Today" })).toBeVisible();
   });
 });
 
@@ -86,7 +89,8 @@ test.describe("sign out", () => {
     test.skip(testInfo.project.name !== "desktop-1280", "One sign-out per run: it destroys the seeded session.");
     await page.goto("/");
     await expect(page.getByText(E2E_USER.email)).toBeVisible();
-    await page.getByRole("button", { name: "Sign out" }).click();
+    await page.getByRole("button", { name: "Account menu" }).click();
+    await page.getByRole("menuitem", { name: "Sign out" }).click();
     await expect(page.getByRole("button", { name: "Continue with Google" }).first()).toBeVisible();
   });
 });

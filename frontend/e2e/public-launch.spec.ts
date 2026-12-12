@@ -70,7 +70,8 @@ test.describe("delete a disposable account", () => {
     expect(me.ok()).toBe(true);
     expect((await me.json()).user.email).toBe(`delete-${testInfo.project.name}-${testInfo.retry}@example.com`);
 
-    await page.getByRole("button", { name: "Open settings" }).click();
+    await page.getByRole("button", { name: /Account menu|Account and settings/ }).click();
+    await page.getByRole("menuitem", { name: "Settings" }).click();
     const settings = page.getByRole("dialog", { name: "Settings" });
     await settings.getByRole("tab", { name: "Account" }).click();
     for (const { title, path } of legalPages) {

@@ -355,7 +355,7 @@ async function installChatGalleryFixtures(page: Page, ctrl: ChatGalleryControlle
     await route.continue();
   });
 
-  await page.route("**/telemetry/nasa-tlx", async (route) => {
+  await page.route("**/evaluation/nasa-tlx", async (route) => {
     if (route.request().method() === "POST") {
       await route.fulfill({ status: 201, json: { ok: true } });
       return;

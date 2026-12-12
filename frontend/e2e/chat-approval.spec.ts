@@ -246,7 +246,7 @@ async function installChatBehaviorRoutes(page: import("@playwright/test").Page, 
     await route.continue();
   });
 
-  await page.route("**/telemetry/nasa-tlx", async (route) => {
+  await page.route("**/evaluation/nasa-tlx", async (route) => {
     if (route.request().method() === "POST") {
       state.tlxPosts.push(route.request().postDataJSON() as Record<string, unknown>);
       await route.fulfill({ status: 201, json: { ok: true } });

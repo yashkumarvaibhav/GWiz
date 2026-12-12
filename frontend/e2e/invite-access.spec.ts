@@ -53,7 +53,7 @@ test.describe("invite-only UI and flows", () => {
 
     await page.goto(INVITE_BASE_URL);
     await expect(page.getByRole("button", { name: /Sign in with Google/i })).toHaveCount(0);
-    await page.locator(".lp-nav").getByRole("button", { name: "Sign up", exact: true }).click();
+    await page.locator(".lp-header").getByRole("button", { name: "Sign up", exact: true }).click();
 
     await expect(page.getByRole("heading", { name: "GWiz is invite-only for now" })).toBeVisible();
     await page.getByLabel("Invite link").fill(`https://trygwiz.live/invite/e2e-open-invite`);
@@ -260,7 +260,10 @@ test.describe("invite-only UI and flows", () => {
       // Operator disables Maya; Maya signs in and sees Access ended -> Delete my data.
       await mayaRow.getByRole("button", { name: "Disable" }).click();
       await expect(opPage.getByRole("heading", { name: "Disable maya.u?" })).toBeVisible();
-      await opPage.getByRole("button", { name: "Disable account" }).click();
+      await opPage
+        .getByRole("dialog", { name: "Disable person" })
+        .getByRole("button", { name: "Disable", exact: true })
+        .click();
       await expect(mayaRow).toContainText("Disabled");
 
       // Re-enable temporarily -> verify Enable works -> disable again -> delete data -> tombstone cleared.
@@ -268,7 +271,10 @@ test.describe("invite-only UI and flows", () => {
       await expect(mayaRow).toContainText("Active");
 
       await mayaRow.getByRole("button", { name: "Disable" }).click();
-      await opPage.getByRole("button", { name: "Disable account" }).click();
+      await opPage
+        .getByRole("dialog", { name: "Disable person" })
+        .getByRole("button", { name: "Disable", exact: true })
+        .click();
 
       await mayaPage.getByLabel("User ID", { exact: true }).fill("maya.u");
       await mayaPage.getByLabel("Password").fill("Maya-New-Pass22!");

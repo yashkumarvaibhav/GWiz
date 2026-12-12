@@ -337,10 +337,13 @@ test.describe("UI actions gallery", () => {
         // 6. Done tab
         await list.getByRole("button", { name: /^Done / }).click();
         await expect(list.locator(".actions-completed").first()).toBeVisible();
+        await list.locator(".actions-completed").first().click();
+        await expect(detail.getByRole("button", { name: "Reopen" })).toBeVisible();
         await saveShot(page, info, `${vp.name}-done-${theme}`);
 
         // 7. Scanning state
         await list.getByRole("button", { name: /^To do / }).click();
+        await list.getByRole("button", { name: /Register for the Adobe talk/ }).click();
         env.setState({
           ...env.getState(),
           scan: { status: "running", found_count: 3 },
@@ -405,10 +408,10 @@ test.describe("UI actions gallery", () => {
         await saveShot(page, info, `${vp.name}-phone-detail-${theme}`);
 
         // 5. Phone detail with editor focused (keyboard-up height simulation)
-        await page.setViewportSize({ width: vp.width, height: 500 });
         const replyBody = detail.getByLabel("Reply body");
         await replyBody.focus();
         await expect(replyBody).toBeFocused();
+        await page.setViewportSize({ width: vp.width, height: 500 });
         await expect(replyBody).toBeInViewport({ ratio: 0.5 });
         await expect(detail.getByRole("button", { name: "Send reply" })).toBeInViewport({ ratio: 1 });
         await saveShot(page, info, `${vp.name}-phone-detail-editor-${theme}`);

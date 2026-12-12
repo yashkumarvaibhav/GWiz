@@ -1,4 +1,4 @@
-import { useEffect, useState, type FocusEvent } from "react";
+import { useEffect, useRef, useState, type FocusEvent } from "react";
 import { ArrowLeft, Check, CircleAlert, CornerUpLeft, ExternalLink, RotateCcw, Send, Sparkles } from "lucide-react";
 
 import type { ActionDraft, ActionItem, UpdateActionRequest } from "../../types";
@@ -50,6 +50,22 @@ function messageDate(timestamp: string | null | undefined) {
   return `${day}, ${date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`;
 }
 
+function scrollFieldIntoView(field: HTMLElement) {
+  const scroller = field.closest(".gw-detail-scroll");
+  if (!(scroller instanceof HTMLElement)) {
+    field.scrollIntoView({ block: "center" });
+    return;
+  }
+  const fieldRect = field.getBoundingClientRect();
+  const scrollerRect = scroller.getBoundingClientRect();
+  const padding = 12;
+  if (fieldRect.top < scrollerRect.top + padding) {
+    scroller.scrollTop -= scrollerRect.top + padding - fieldRect.top;
+  } else if (fieldRect.bottom > scrollerRect.bottom - padding) {
+    scroller.scrollTop += fieldRect.bottom - (scrollerRect.bottom - padding);
+  }
+}
+
 export function ActionDetailPane({
   item,
   busy,
@@ -67,12 +83,34 @@ export function ActionDetailPane({
   const [body, setBody] = useState(item?.draft?.body ?? item?.ai_draft ?? "");
   const [refineInput, setRefineInput] = useState("");
   const [refining, setRefining] = useState(false);
+  const paneRef = useRef<HTMLElement | null>(null);
 
   // The parent persists the draft before executing and refreshing the item.
   const [sendRequested, setSendRequested] = useState(false);
   useEffect(() => {
     if (!busy) setSendRequested(false);
   }, [busy]);
+
+  // Keep the focused editor field scrolled into view when a mobile keyboard resizes the viewport.
+  useEffect(() => {
+    if (variant !== "pane") return undefined;
+    const handleViewportResize = () => {
+      const active = document.activeElement;
+      if (
+        active instanceof HTMLElement &&
+        (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) &&
+        paneRef.current?.contains(active)
+      ) {
+        window.requestAnimationFrame(() => scrollFieldIntoView(active));
+      }
+    };
+    window.addEventListener("resize", handleViewportResize);
+    window.visualViewport?.addEventListener("resize", handleViewportResize);
+    return () => {
+      window.removeEventListener("resize", handleViewportResize);
+      window.visualViewport?.removeEventListener("resize", handleViewportResize);
+    };
+  }, [variant]);
 
   if (!item) {
     if (variant === "bar") return null;
@@ -137,7 +175,9 @@ export function ActionDetailPane({
   };
 
   const keepFieldInView = (event: FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-    event.currentTarget.scrollIntoView({ block: "nearest" });
+    const field = event.currentTarget;
+    scrollFieldIntoView(field);
+    window.requestAnimationFrame(() => scrollFieldIntoView(field));
   };
 
   const statusContent = inFlight ? (
@@ -192,7 +232,7 @@ export function ActionDetailPane({
     ) : null;
 
     return (
-      <section className="act-detail-shell gw-detail" aria-label="Action detail">
+      <section className="act-detail-shell gw-detail" aria-label="Action detail" ref={paneRef}>
         <header className={onBack ? "gw-detail-header--phone" : undefined}>
           {onBack ? (
             <>

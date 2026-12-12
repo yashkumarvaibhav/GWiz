@@ -35,6 +35,8 @@
 }
 
 .gw-detail-kind {
+  justify-self: start;
+  width: fit-content;
   border-radius: 14px;
   padding: 0 12px;
   font: 600 13px/28px var(--font-sans);

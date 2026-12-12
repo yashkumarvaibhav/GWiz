@@ -8,6 +8,9 @@ test.use({ storageState: USER_STATE, reducedMotion: "reduce", timezoneId: "Asia/
 const now = Date.parse("2026-12-12T00:30:00+05:30");
 const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
 const longTitle = "Review the final accessibility report for " + "Project".repeat(16);
+const digestTitle = "3 newsletters, 2 receipts";
+const rawScanError = "TimeoutError: mail service timed out on scan";
+const rawSendError = "GmailError: internal send diagnostic";
 
 function item(id: string, title: string, minutes: number, fields: Partial<ActionItem>): ActionItem {
   return {
@@ -31,7 +34,7 @@ function inbox(): ActionListResponse {
         urgency: "high", context: { sender: '"Hiring team" <team@example.test>' },
         summary: "Can you move it from 11 am to 3 pm?",
       }),
-      item("digest", "3 newsletters, 2 receipts", 10, {
+      item("digest", digestTitle, 10, {
         kind: "bulk_digest", urgency: "low", summary: "Nothing to answer.",
       }),
     ],
@@ -79,12 +82,15 @@ for (const theme of ["dark", "light"]) {
     await expect(list.getByText(longTitle)).toHaveCount(0);
     const refresh = page.getByRole("button", { name: "Refresh actions" });
     await expect(refresh).toBeEnabled();
+    const clear = list.getByRole("button", { name: "Clear all", exact: true });
     if (info.project.name === "desktop-1280") {
+      await expect(clear).toHaveCount(0);
       const first = list.getByRole("button", { name: /Confirm Thursday/ });
       await first.click();
       await expect(first).toHaveAttribute("aria-current", "true");
       await page.mouse.move(0, 0);
     } else {
+      await expect(clear).toBeVisible();
       for (const control of [...await list.locator("button:visible, select").all(), refresh]) {
         const box = await control.boundingBox();
         expect(Math.min(box!.width, box!.height)).toBeGreaterThanOrEqual(44);
@@ -92,6 +98,62 @@ for (const theme of ["dark", "light"]) {
     }
     await page.evaluate(() => document.fonts.ready);
     await page.screenshot({ path: info.outputPath(`actions-list-${info.project.name}-${theme}.png`) });
+    if (info.project.name === "mobile-360") {
+      const digest = list.locator(".actions-digest");
+      await expect(digest.getByText("Nothing to answer.")).toBeHidden();
+      await digest.screenshot({ path: info.outputPath(`actions-digest-${info.project.name}-${theme}.png`) });
+    }
+  });
+
+  test(`shows a safe scan notice and retries in ${theme}`, async ({ page }, info) => {
+    const data = inbox();
+    const pending = data.pending;
+    data.pending = [];
+    data.completed = [];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const list = await openList(page, data, theme, gate);
+    const refresh = page.getByRole("button", { name: "Refresh actions" });
+    await expect(list.getByText("Loading actions…")).toBeVisible();
+    await expect(refresh).toBeDisabled();
+    release();
+    await expect(list.getByText("You’re all caught up")).toBeVisible();
+    data.pending = pending;
+    data.scan = { status: "running", found_count: 4 };
+    await refresh.click();
+    await expect(list.getByText("Finding things that need you…")).toBeVisible();
+    await expect(refresh).toBeDisabled();
+    await expect(list.getByText("Share the project report draft")).toBeVisible();
+    data.scan = { status: "error", found_count: 4, last_error: rawScanError };
+    const notice = list.getByRole("alert");
+    await expect(notice.getByText("Couldn't check your mail just now.", { exact: true })).toBeVisible();
+    await expect(page.locator("body")).not.toContainText(rawScanError);
+    await expect(refresh).toBeEnabled();
+    await page.mouse.move(0, 0);
+    await page.evaluate(() => document.fonts.ready);
+    await page.screenshot({ path: info.outputPath(`actions-scan-error-${info.project.name}-${theme}.png`) });
+
+    data.scan = { status: "idle", found_count: 4 };
+    const retry = page.waitForRequest("**/actions/scan");
+    await notice.getByRole("button", { name: "Try again" }).click();
+    expect((await retry).method()).toBe("POST");
+    await expect(refresh).toBeEnabled();
+    await expect(notice).toHaveCount(0);
+  });
+
+  test(`shows a safe send failure notice in ${theme}`, async ({ page }, info) => {
+    const data = inbox();
+    const reply = data.pending.find((action) => action.id === "interview")!;
+    reply.exec_status = "failed";
+    reply.exec_error = rawSendError;
+    const list = await openList(page, data, theme);
+    await list.getByRole("button", { name: /Confirm Thursday/ }).click();
+    await expect(page.getByRole("alert").filter({ hasText: "Couldn't send your reply." })).toBeVisible();
+    await expect(page.locator("body")).not.toContainText(rawSendError);
+    await expect(page.getByRole("button", { name: "Proceed (send)" })).toBeEnabled();
+    await page.mouse.move(0, 0);
+    await page.evaluate(() => document.fonts.ready);
+    await page.screenshot({ path: info.outputPath(`actions-send-error-${info.project.name}-${theme}.png`) });
   });
 }
 
@@ -100,7 +162,7 @@ test("sorts each view independently and opens pending, recent and older actions"
   const sort = list.getByRole("combobox", { name: "Sort" });
   const titles = list.locator(".actions-title");
   for (const [value, title] of [
-    ["urgency", "Confirm Thursday interview time"], ["newest", "3 newsletters, 2 receipts"],
+    ["urgency", "Confirm Thursday interview time"], ["newest", digestTitle],
     ["oldest", "Share the project report draft"], ["kind", "Register for the design talk"],
   ]) {
     await sort.selectOption(value);
@@ -126,34 +188,27 @@ test("sorts each view independently and opens pending, recent and older actions"
   await select(longTitle);
   await list.getByRole("button", { name: "To do 4" }).click();
   await select("Library book due Monday");
-  await select("3 newsletters, 2 receipts");
+  await select(digestTitle);
 });
 
-test("loads, refreshes, scans progressively and retries a failed check", async ({ page }) => {
+test("clears the phone digest without opening its detail", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "The list shortcut is available on phones.");
   const data = inbox();
-  const pending = data.pending;
-  data.pending = [];
-  data.completed = [];
-  let release!: () => void;
-  const gate = new Promise<void>((resolve) => { release = resolve; });
-  const list = await openList(page, data, "dark", gate);
-  const refresh = page.getByRole("button", { name: "Refresh actions" });
-  await expect(list.getByText("Loading actions…")).toBeVisible();
-  await expect(refresh).toBeDisabled();
-  release();
-  await expect(list.getByText("You’re all caught up")).toBeVisible();
-  data.pending = pending;
-  data.scan = { status: "running", found_count: 4 };
-  await refresh.click();
-  await expect(list.getByText("Finding things that need you…")).toBeVisible();
-  await expect(refresh).toBeDisabled();
-  await expect(list.getByText("Share the project report draft")).toBeVisible();
-  data.scan = { status: "error", found_count: 4, last_error: "Check interrupted." };
-  await expect(list.getByRole("alert")).toContainText("Check interrupted.");
-  data.scan = { status: "idle", found_count: 4 };
-  const retry = page.waitForRequest("**/actions/scan");
-  await list.getByRole("button", { name: "Try again" }).click();
-  expect((await retry).method()).toBe("POST");
-  await expect(refresh).toBeEnabled();
-  await expect(list.getByRole("alert")).toHaveCount(0);
+  const digest = data.pending.find((action) => action.id === "digest")!;
+  await page.route("**/actions/digest", async (route) => {
+    const completed: ActionItem = { ...digest, status: "completed", completion_reason: "read", completed_at: ago(0) };
+    data.pending = data.pending.filter((action) => action.id !== digest.id);
+    data.completed.unshift(completed);
+    await route.fulfill({ json: completed });
+  });
+  const list = await openList(page, data);
+  const update = page.waitForRequest("**/actions/digest");
+  const clear = list.getByRole("button", { name: "Clear all", exact: true });
+  await clear.tap();
+  const request = await update;
+  expect(request.method()).toBe("PATCH");
+  expect(request.postDataJSON()).toEqual({ status: "completed", completion_reason: "read" });
+  await expect(list.getByRole("button", { name: "To do 3" })).toBeVisible();
+  await expect(list.getByRole("button", { name: `${digestTitle} Read` })).toBeVisible();
+  await expect(clear).toHaveCount(0);
 });

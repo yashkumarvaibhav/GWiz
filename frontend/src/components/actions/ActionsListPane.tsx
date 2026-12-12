@@ -38,9 +38,11 @@ type Props = {
   completed: ActionItem[];
   scan: ActionScanStatus;
   loading: boolean;
+  busy: boolean;
   activeId: string | null;
   onSelect: (id: string) => void;
   onRefresh: () => void;
+  onClearDigest: (id: string) => void;
 };
 
 export function ActionsListPane({
@@ -48,9 +50,11 @@ export function ActionsListPane({
   completed,
   scan,
   loading,
+  busy,
   activeId,
   onSelect,
   onRefresh,
+  onClearDigest,
 }: Props) {
   const [pendingSort, setPendingSort] = useState<ActionSortMode>("urgency");
   const [completedSort, setCompletedSort] = useState<ActionSortMode>("newest");
@@ -74,8 +78,23 @@ export function ActionsListPane({
     : null;
 
   function row(item: ActionItem) {
-    return (
+    const actionRow = (
       <ActionRow key={item.id} item={item} active={activeId === item.id} onSelect={onSelect} now={now} />
+    );
+    if (item.kind !== "bulk_digest" || item.status !== "pending") return actionRow;
+
+    return (
+      <div key={item.id} className="actions-digest">
+        {actionRow}
+        <button
+          className="actions-digest-clear"
+          type="button"
+          disabled={busy}
+          onClick={() => onClearDigest(item.id)}
+        >
+          Clear all
+        </button>
+      </div>
     );
   }
 
@@ -121,10 +140,9 @@ export function ActionsListPane({
           </div>
         ) : scan.status === "error" ? (
           <div role="alert" className="actions-error">
-            <CircleAlert size={20} strokeWidth={1.8} aria-hidden="true" />
+            <CircleAlert size={18} strokeWidth={1.8} aria-hidden="true" />
             <div>
-              <strong>Couldn’t refresh actions</strong>
-              {scan.last_error && <p>{scan.last_error}</p>}
+              <strong>Couldn't check your mail just now.</strong>
               <button type="button" onClick={onRefresh}>Try again</button>
             </div>
           </div>

@@ -6724,9 +6724,11 @@ export default function App() {
                     completed={actionCompleted}
                     scan={actionScan}
                     loading={actionsLoading}
+                    busy={actionBusy}
                     activeId={activeActionId}
                     onSelect={setActiveActionId}
                     onRefresh={() => void refreshActions()}
+                    onClearDigest={(id) => void patchAction(id, { status: "completed", completion_reason: "read" })}
                   />
                   {!isPhone ? (
                     <ActionDetailPane

@@ -1,7 +1,9 @@
 import { useState } from "react";
-import { Check, CornerUpLeft, RotateCcw, Send, Sparkles } from "lucide-react";
+import { Check, CircleAlert, CornerUpLeft, RotateCcw, Send, Sparkles } from "lucide-react";
 
 import type { ActionDraft, ActionItem, UpdateActionRequest } from "../../types";
+
+import "./ActionsListPane.css";
 
 type Props = {
   item: ActionItem | null;
@@ -143,11 +145,15 @@ export function ActionDetailPane({ item, busy, onUpdate, onRefine, onExecute, va
         </div>
       ) : null}
 
-      {item.exec_status === "failed" && item.exec_error ? (
-        <p className="act-detail-status act-scan-error">Send failed: {item.exec_error}</p>
-      ) : null}
-      {item.exec_status === "unknown" ? (
-        <p className="act-detail-status act-scan-error">Couldn’t confirm the send — check your Sent folder before retrying.</p>
+      {item.exec_status === "failed" || item.exec_status === "unknown" ? (
+        <div role="alert" className="actions-error">
+          <CircleAlert size={18} strokeWidth={1.8} aria-hidden="true" />
+          <strong>
+            {item.exec_status === "failed"
+              ? "Couldn't send your reply."
+              : "Couldn't confirm the send. Check your Sent folder before retrying."}
+          </strong>
+        </div>
       ) : null}
       {isCompleted ? (
         <p className="act-detail-status">

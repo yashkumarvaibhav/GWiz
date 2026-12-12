@@ -348,7 +348,7 @@
   flex: 1;
   min-width: 0;
   height: 36px;
-  padding: 0 8px 0 12px;
+  padding: 0 12px;
   border: 0;
   border-radius: 10px;
   background: transparent;
@@ -361,6 +361,12 @@
   cursor: pointer;
 }
 
+.gw-sidebar:not(.gw-sidebar--phone-drawer) .gw-session-row:hover .gw-session-open,
+.gw-sidebar:not(.gw-sidebar--phone-drawer) .gw-session-row.menu-open .gw-session-open,
+.gw-sidebar:not(.gw-sidebar--phone-drawer) .gw-session-row:has(.gw-session-menu-wrap:focus-within) .gw-session-open {
+  padding-right: 36px;
+}
+
 .gw-session-row.active .gw-session-open {
   font-weight: 500;
 }
@@ -371,6 +377,7 @@
 
 .gw-sidebar--phone-drawer .gw-session-open {
   height: 44px;
+  padding: 0 8px 0 12px;
   border-radius: 12px;
   font-size: 15px;
 }
@@ -393,10 +400,20 @@
   flex-shrink: 0;
 }
 
+.gw-sidebar:not(.gw-sidebar--phone-drawer) .gw-session-menu-wrap {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+}
+
+.gw-sidebar:not(.gw-sidebar--phone-drawer) .gw-session-row.menu-open,
+.gw-sidebar:not(.gw-sidebar--phone-drawer) .gw-session-row:has(.gw-session-menu-wrap:focus-within) {
+  z-index: 30;
+}
+
 .gw-session-menu-btn {
   width: 28px;
   height: 28px;
-  margin-right: 4px;
   border: 0;
   border-radius: 8px;
   background: transparent;
@@ -410,6 +427,7 @@
 
 .gw-session-row:hover .gw-session-menu-btn,
 .gw-session-row.menu-open .gw-session-menu-btn,
+.gw-session-menu-wrap:focus-within .gw-session-menu-btn,
 .gw-session-menu-btn:focus-visible {
   opacity: 1;
 }
@@ -988,7 +1006,10 @@
   align-items: center;
   gap: 2px;
   min-width: 0;
+  padding: 5px 6px;
+  margin-left: -6px;
   overflow-x: auto;
+  scroll-padding-inline: 8px;
   scrollbar-width: none;
 }
 

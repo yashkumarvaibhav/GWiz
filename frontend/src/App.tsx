@@ -1040,20 +1040,33 @@ function calendarColor(calendarId: string, primary = false): string {
   return CALENDAR_FALLBACK_COLORS[Math.abs(hash) % CALENDAR_FALLBACK_COLORS.length];
 }
 
-// Google calendar colors include light pastels where white text is
-// unreadable; pick dark ink instead when the background is bright.
+// Google calendar colors include bright fills and pastels where white text is
+// unreadable; pick dark or light ink via WCAG luminance contrast.
 function calendarChipTextColor(background: string): string {
-  const hex = background.replace("#", "");
-  if (hex.length !== 6) {
+  const hex = background.replace("#", "").trim();
+  const normalized =
+    hex.length === 3
+      ? `${hex[0]}${hex[0]}${hex[1]}${hex[1]}${hex[2]}${hex[2]}`
+      : hex;
+  if (normalized.length !== 6) {
     return "#ffffff";
   }
-  const red = parseInt(hex.slice(0, 2), 16);
-  const green = parseInt(hex.slice(2, 4), 16);
-  const blue = parseInt(hex.slice(4, 6), 16);
+  const red = parseInt(normalized.slice(0, 2), 16);
+  const green = parseInt(normalized.slice(2, 4), 16);
+  const blue = parseInt(normalized.slice(4, 6), 16);
   if (Number.isNaN(red) || Number.isNaN(green) || Number.isNaN(blue)) {
     return "#ffffff";
   }
-  return 0.299 * red + 0.587 * green + 0.114 * blue > 170 ? "#333333" : "#ffffff";
+  const toLinear = (channel: number) => {
+    const srgb = channel / 255;
+    return srgb <= 0.03928 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
+  };
+  const bgLuminance =
+    0.2126 * toLinear(red) + 0.7152 * toLinear(green) + 0.0722 * toLinear(blue);
+  // Compare WCAG contrast against #101012 (luminance ~0.00439) vs #ffffff.
+  const whiteContrast = 1.05 / (bgLuminance + 0.05);
+  const darkContrast = (bgLuminance + 0.05) / 0.054388;
+  return darkContrast > whiteContrast ? "#101012" : "#ffffff";
 }
 
 const CALENDAR_HIDDEN_STORAGE_KEY = "gwiz.calendar.hiddenCalendars";

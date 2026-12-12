@@ -1,3 +1,4 @@
+import { ChatNotice } from "./chat/ChatNotice";
 import { ChangeEvent, KeyboardEvent, useEffect, useRef, useState } from "react";
 import { File as FileIcon, Minus, Paperclip, Send, Trash2, X } from "lucide-react";
 
@@ -270,7 +271,7 @@ export function GmailCompose({ draft, onClose, onSent }: GmailComposeProps) {
             </div>
           ) : null}
 
-          {error ? <p role="alert" className="gmail-compose-error">{error}</p> : null}
+          {error ? <ChatNotice notice={{ id: "compose", variant: "error", detail: error, onDismiss: () => setError(null) }} /> : null}
 
           <footer className="gmail-compose-footer">
             <button aria-keyshortcuts="Control+Enter Meta+Enter" className="gmail-compose-send" disabled={busy} onClick={() => void handleSend()} type="button">

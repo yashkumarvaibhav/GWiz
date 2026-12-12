@@ -177,11 +177,9 @@
   white-space: nowrap;
 }
 
-.gmail-compose-error {
-  margin: 0;
-  padding: 8px 18px;
-  color: var(--err);
-  overflow-wrap: anywhere;
+.gmail-compose-card .gw-notice {
+  margin: 8px 18px;
+  flex: none;
 }
 
 .gmail-compose-footer {

@@ -4006,9 +4006,7 @@ h3 {
 }
 
 /* ---------------------------------------------------------------------------
- * Gmail-look panel (gm-*)
- * Reproduces Gmail's chrome — search pill, label rail, single-line thread
- * rows, in-place reader — while keeping the app's own color tokens.
+ * Shared service grid and mail attachment styles.
  * Other service panels keep the legacy gmail- and reader- prefixed classes.
  * ------------------------------------------------------------------------ */
 
@@ -4137,43 +4135,6 @@ h3 {
   height: auto;
 }
 
-/* Drive panel (native look: rail + collections + table/grid + details) ------ */
-
-.dr-shell {
-  display: flex;
-  flex-direction: column;
-  padding: 0;
-  min-height: 0;
-  container-type: inline-size;
-}
-
-.dr-topbar {
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-raised);
-}
-
-/* Tinted frame with white rounded content cards, like Drive's M3 layout. */
-.dr-body {
-  display: flex;
-  flex: 1;
-  min-height: 0;
-  background: var(--bg-sidebar);
-  padding: 0 10px 0 0;
-}
-
-/* Rail ----------------------------------------------------------------- */
-
-.dr-rail {
-  width: 168px;
-  flex-shrink: 0;
-  padding: 12px 8px 12px 6px;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
 .dr-new-wrap {
   position: relative;
   margin: 0 0 12px 2px;
@@ -4199,32 +4160,6 @@ h3 {
 .dr-new:hover {
   background: var(--accent-soft);
   box-shadow: 0 2px 6px rgba(51, 51, 51, 0.3);
-}
-
-.dr-rail-item {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  padding: 7px 12px;
-  border: 0;
-  border-radius: 0 999px 999px 0;
-  background: transparent;
-  color: var(--text-body);
-  font: inherit;
-  font-size: 0.83rem;
-  cursor: pointer;
-  text-align: left;
-}
-
-.dr-rail-item:hover {
-  background: var(--bg-hover);
-}
-
-.dr-rail-item.active {
-  background: var(--accent-soft);
-  color: var(--text-strong);
-  font-weight: 600;
 }
 
 /* Popover menus ---------------------------------------------------------- */
@@ -4290,110 +4225,6 @@ h3 {
   color: var(--text-faint);
 }
 
-/* Main card -------------------------------------------------------------- */
-
-.dr-main {
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  margin: 6px 0 10px;
-  border-radius: 16px;
-  background: var(--bg-raised);
-  overflow: hidden;
-}
-
-.dr-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 12px 4px 16px;
-}
-
-.dr-breadcrumbs {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 2px;
-  min-width: 0;
-}
-
-.dr-crumb-group {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
-
-.dr-crumb {
-  border: 0;
-  background: transparent;
-  padding: 4px 8px;
-  border-radius: 999px;
-  font: inherit;
-  font-size: 0.92rem;
-  color: var(--text-muted);
-  cursor: pointer;
-  white-space: nowrap;
-  max-width: 220px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.dr-crumb:hover {
-  background: var(--bg-hover);
-  color: var(--text-strong);
-}
-
-.dr-crumb.active {
-  color: var(--text-strong);
-  font-size: 1.04rem;
-  font-weight: 600;
-}
-
-.dr-crumb-sep {
-  color: var(--text-faint);
-  flex-shrink: 0;
-}
-
-.dr-collection-title {
-  margin: 0;
-  padding: 4px 8px;
-  font-size: 1.04rem;
-  font-weight: 600;
-  color: var(--text-strong);
-}
-
-.dr-header-tools {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
-}
-
-.dr-view-toggle {
-  display: flex;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  overflow: hidden;
-}
-
-.dr-view-button {
-  display: grid;
-  place-items: center;
-  padding: 6px 13px;
-  border: 0;
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-}
-
-.dr-view-button.active {
-  background: var(--accent-soft);
-  color: var(--text-strong);
-}
-
 .dr-icon-button {
   display: grid;
   place-items: center;
@@ -4414,48 +4245,6 @@ h3 {
 .dr-icon-button.active {
   background: var(--accent-soft);
   color: var(--text-strong);
-}
-
-/* Chips / selection bar --------------------------------------------------- */
-
-.dr-chips {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 16px 8px;
-}
-
-.dr-chip-wrap {
-  position: relative;
-}
-
-.dr-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: transparent;
-  color: var(--text-body);
-  font: inherit;
-  font-size: 0.8rem;
-  cursor: pointer;
-}
-
-.dr-chip:hover {
-  background: var(--bg-hover);
-}
-
-.dr-chip.active {
-  background: var(--accent-soft);
-  border-color: var(--border-strong);
-  color: var(--text-strong);
-}
-
-.dr-results-note {
-  font-size: 0.8rem;
-  color: var(--text-muted);
 }
 
 .dr-selection-bar {
@@ -4487,137 +4276,6 @@ h3 {
   color: var(--text-muted);
 }
 
-/* List view --------------------------------------------------------------- */
-
-.dr-table {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.dr-table-head,
-.dr-row {
-  display: grid;
-  grid-template-columns: 34px minmax(0, 1fr) 150px 132px 84px 40px;
-  align-items: center;
-  column-gap: 8px;
-  padding: 0 10px 0 8px;
-}
-
-.dr-table-head {
-  padding-top: 2px;
-  padding-bottom: 6px;
-  border-bottom: 1px solid var(--border);
-  font-size: 0.78rem;
-  font-weight: 600;
-  color: var(--text-muted);
-}
-
-.dr-sort {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  border: 0;
-  background: transparent;
-  padding: 4px 0;
-  font: inherit;
-  font-size: 0.78rem;
-  font-weight: 600;
-  color: var(--text-muted);
-  cursor: pointer;
-  text-align: left;
-}
-
-.dr-sort:hover {
-  color: var(--text-strong);
-}
-
-.dr-sort-arrow {
-  transition: transform 140ms ease;
-}
-
-.dr-sort-arrow.desc {
-  transform: rotate(180deg);
-}
-
-.dr-table-body {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-}
-
-.dr-row {
-  position: relative;
-  border-bottom: 1px solid rgba(51, 51, 51, 0.06);
-  transition: background 120ms ease;
-}
-
-.dr-row:hover,
-.dr-row:focus-within {
-  background: var(--bg-hover);
-}
-
-.dr-row.active,
-.dr-row.selected {
-  background: var(--accent-soft);
-}
-
-.dr-col-check {
-  display: grid;
-  place-items: center;
-}
-
-/* Hover-revealed selection, like Drive. */
-.dr-row-check {
-  opacity: 0;
-  transition: opacity 120ms ease;
-}
-
-.dr-row:hover .dr-row-check,
-.dr-row:focus-within .dr-row-check,
-.dr-row.selected .dr-row-check,
-.dr-row-check:checked {
-  opacity: 1;
-}
-
-/* The row button dissolves into the grid so each cell lines up with the
-   table header while the whole row stays one click target. */
-.dr-row-main {
-  display: contents;
-  border: 0;
-  background: transparent;
-  font: inherit;
-  text-align: left;
-  color: inherit;
-}
-
-.dr-row-main > * {
-  cursor: pointer;
-}
-
-.dr-col-name {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  padding: 8px 0;
-  font-size: 0.875rem;
-  color: var(--text-strong);
-}
-
-.dr-file-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 500;
-}
-
-.dr-name-badge {
-  flex-shrink: 0;
-  color: var(--text-faint);
-}
-
 .dr-file-icon {
   flex-shrink: 0;
 }
@@ -4630,13 +4288,6 @@ h3 {
   color: var(--accent);
 }
 
-.dr-col-owner {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
 .dr-owner-avatar {
   display: grid;
   place-items: center;
@@ -4647,203 +4298,6 @@ h3 {
   font-size: 0.65rem;
   font-weight: 600;
   flex-shrink: 0;
-}
-
-.dr-owner-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.dr-col-owner,
-.dr-col-modified,
-.dr-col-size {
-  font-size: 0.82rem;
-  color: var(--text-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.dr-col-actions {
-  position: relative;
-  display: grid;
-  place-items: center;
-}
-
-.dr-row-action {
-  opacity: 0;
-  transition: opacity 120ms ease;
-}
-
-.dr-row:hover .dr-row-action,
-.dr-row:focus-within .dr-row-action {
-  opacity: 1;
-}
-
-.dr-row-menu {
-  top: 32px;
-  left: auto;
-  right: 4px;
-}
-
-/* Grid view --------------------------------------------------------------- */
-
-.dr-grid {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 4px 16px 16px;
-}
-
-.dr-grid-label {
-  margin: 10px 0 8px;
-  font-size: 0.78rem;
-  font-weight: 600;
-  color: var(--text-muted);
-}
-
-.dr-grid-folders {
-  display: grid;
-  /* min() keeps single columns from forcing horizontal overflow in a
-     narrow pane. */
-  grid-template-columns: repeat(auto-fill, minmax(min(180px, 100%), 1fr));
-  gap: 10px;
-}
-
-.dr-folder-chip {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  padding: 6px 6px 6px 14px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--bg-raised);
-}
-
-.dr-folder-chip:hover {
-  background: var(--bg-hover);
-}
-
-.dr-folder-chip.active {
-  background: var(--accent-soft);
-  border-color: var(--border-strong);
-}
-
-.dr-folder-chip-main {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex: 1;
-  min-width: 0;
-  padding: 4px 0;
-  border: 0;
-  background: transparent;
-  color: var(--text-strong);
-  font: inherit;
-  font-size: 0.85rem;
-  cursor: pointer;
-  text-align: left;
-}
-
-.dr-folder-chip-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-}
-
-.dr-folder-chip-sub {
-  font-size: 0.72rem;
-  color: var(--text-muted);
-}
-
-.dr-grid-files {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(170px, 100%), 1fr));
-  gap: 12px;
-}
-
-.dr-card {
-  position: relative;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--bg-raised);
-  overflow: hidden;
-}
-
-.dr-card:hover {
-  background: var(--bg-hover);
-}
-
-.dr-card.active,
-.dr-card.selected {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent);
-}
-
-.dr-card-check {
-  position: absolute;
-  top: 8px;
-  left: 8px;
-  z-index: 2;
-  opacity: 0;
-  transition: opacity 120ms ease;
-}
-
-.dr-card:hover .dr-card-check,
-.dr-card.selected .dr-card-check,
-.dr-card-check:checked {
-  opacity: 1;
-}
-
-.dr-card-main {
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  font: inherit;
-  cursor: pointer;
-  text-align: left;
-}
-
-.dr-card-thumb {
-  display: grid;
-  place-items: center;
-  width: 100%;
-  height: 110px;
-  background: var(--bg-sidebar);
-  overflow: hidden;
-}
-
-.dr-card-thumb img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.dr-card-thumb .dr-file-icon {
-  width: 36px;
-  height: 36px;
-}
-
-.dr-card-footer {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  padding: 9px 10px;
-  border-top: 1px solid var(--border);
-  font-size: 0.82rem;
-  color: var(--text-strong);
-}
-
-.dr-card-footer .dr-file-icon {
-  width: 15px;
-  height: 15px;
 }
 
 /* Details panel ------------------------------------------------------------ */
@@ -4963,86 +4417,6 @@ h3 {
   color: var(--text-faint);
 }
 
-/* Home view ---------------------------------------------------------------- */
-
-.dr-home-hero {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 16px;
-  padding: 26px 24px 4px;
-}
-
-.dr-home-title {
-  margin: 0;
-  font-size: 1.45rem;
-  font-weight: 500;
-  color: var(--text-strong);
-}
-
-.dr-home-search {
-  width: min(640px, 100%);
-  height: 46px;
-  border-radius: 999px;
-  background: var(--bg-sidebar);
-}
-
-/* Rail storage meter ------------------------------------------------------- */
-
-.dr-rail-storage {
-  margin-top: 14px;
-  padding: 0 12px;
-}
-
-.dr-storage-head {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  font-size: 0.83rem;
-  color: var(--text-body);
-}
-
-.dr-storage-bar {
-  height: 4px;
-  margin: 10px 0 6px;
-  border-radius: 999px;
-  background: rgba(51, 51, 51, 0.12);
-  overflow: hidden;
-}
-
-.dr-storage-fill {
-  height: 100%;
-  border-radius: 999px;
-  background: var(--accent);
-}
-
-.dr-storage-text {
-  margin: 0;
-  font-size: 0.72rem;
-  color: var(--text-muted);
-}
-
-/* "My Drive" root title with menu caret ------------------------------------ */
-
-.dr-title-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  border: 0;
-  background: transparent;
-  padding: 4px 10px;
-  border-radius: 8px;
-  font: inherit;
-  font-size: 1.04rem;
-  font-weight: 600;
-  color: var(--text-strong);
-  cursor: pointer;
-}
-
-.dr-title-button:hover {
-  background: var(--bg-hover);
-}
-
 /* Selection action icons ---------------------------------------------------- */
 
 .dr-selection-actions {
@@ -5061,67 +4435,6 @@ h3 {
   background: transparent;
   color: var(--text-muted);
 }
-
-.dr-item-menu-anchor {
-  position: relative;
-  flex-shrink: 0;
-}
-
-.dr-item-menu {
-  left: auto;
-  right: 0;
-}
-
-/* Card anatomy: header row above a large thumbnail -------------------------- */
-
-.dr-card-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  padding: 8px 4px 8px 12px;
-}
-
-.dr-card-head .dr-file-name {
-  flex: 1;
-  font-size: 0.82rem;
-}
-
-.dr-card-head .dr-file-icon {
-  width: 15px;
-  height: 15px;
-}
-
-.dr-card-action {
-  opacity: 0;
-  transition: opacity 120ms ease;
-}
-
-.dr-card:hover .dr-card-action,
-.dr-folder-chip:hover .dr-card-action,
-.dr-item-menu-anchor:focus-within .dr-card-action {
-  opacity: 1;
-}
-
-.dr-card-check {
-  top: 42px;
-  left: 10px;
-}
-
-.dr-card-thumb {
-  height: 132px;
-}
-
-.dr-card-footer {
-  border-top: 0;
-  padding: 8px 12px 10px;
-}
-
-.dr-card-footer-text {
-  font-size: 0.75rem;
-  color: var(--text-muted);
-}
-
 /* Details tabs + access ------------------------------------------------------ */
 
 .dr-details-tabs {
@@ -5379,69 +4692,6 @@ h3 {
 .dr-dialog-primary:hover {
   background: var(--accent-hover);
 }
-
-/* The pane is user-resizable: shed chrome by panel width, widest first. */
-@container (max-width: 900px) {
-  .dr-details {
-    display: none;
-  }
-}
-
-@container (max-width: 720px) {
-  .dr-table-head,
-  .dr-row {
-    grid-template-columns: 34px minmax(0, 1fr) 132px 84px 40px;
-  }
-
-  .dr-col-owner {
-    display: none;
-  }
-}
-
-/* Narrow pane: collapse the rail to icons at the same width as Gmail's. */
-@container (max-width: 600px) {
-  .dr-rail {
-    width: auto;
-  }
-
-  .dr-rail-item span,
-  .dr-new span,
-  .dr-rail-storage {
-    display: none;
-  }
-
-  .dr-rail-item {
-    border-radius: 999px;
-    padding: 8px;
-  }
-
-  .dr-new {
-    padding: 11px 13px;
-  }
-}
-
-@container (max-width: 560px) {
-  .dr-table-head,
-  .dr-row {
-    grid-template-columns: 34px minmax(0, 1fr) 132px 40px;
-  }
-
-  .dr-col-size {
-    display: none;
-  }
-}
-
-@container (max-width: 460px) {
-  .dr-table-head,
-  .dr-row {
-    grid-template-columns: 34px minmax(0, 1fr) 40px;
-  }
-
-  .dr-col-modified {
-    display: none;
-  }
-}
-
 
 /* Classroom panel (native look: course cards + stream/classwork/people) ----- */
 
@@ -6504,42 +5754,6 @@ a.cl-attachment:hover {
   text-overflow: ellipsis;
 }
 
-.cal-topbar-spacer {
-  flex: 1;
-}
-
-.cal-search {
-  max-width: 240px;
-  flex: 0 1 240px;
-}
-
-.cal-view-wrap {
-  position: relative;
-}
-
-.cal-view-button {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 12px;
-  border: 1px solid var(--border);
-  border-radius: 18px;
-  background: var(--bg-raised);
-  color: var(--text-body);
-  font-size: 0.82rem;
-  font-weight: 500;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.cal-view-button:hover {
-  background: var(--bg-hover);
-}
-
-.cal-view-menu {
-  left: auto;
-  right: 0;
-}
 
 .cal-view-shortcut {
   margin-left: auto;
@@ -7685,19 +6899,6 @@ a.cl-attachment:hover {
 .cal-dialog-save:disabled {
   opacity: 0.6;
   cursor: default;
-}
-
-/* Narrow-pane behavior: compact the topbar. The rail is handled by the
-   PanelLeft toggle + drawer overlay instead of being hidden outright, so
-   the calendar visibility checkboxes always stay reachable. */
-@container (max-width: 560px) {
-  .cal-search {
-    display: none;
-  }
-
-  .cal-range-label {
-    font-size: 0.92rem;
-  }
 }
 
 /* =====================================================================

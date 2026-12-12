@@ -214,11 +214,10 @@ type CalendarCreatePrefill = {
   allDay: boolean;
 };
 
-const CALENDAR_VIEW_OPTIONS: Array<{ id: CalendarViewMode; label: string; shortcut: string }> = [
-  { id: "day", label: "Day", shortcut: "D" },
-  { id: "week", label: "Week", shortcut: "W" },
-  { id: "month", label: "Month", shortcut: "M" },
-  { id: "schedule", label: "Schedule", shortcut: "A" },
+const CALENDAR_VIEW_OPTIONS: Array<{ id: CalendarViewMode; label: string }> = [
+  { id: "day", label: "Day" },
+  { id: "week", label: "Week" },
+  { id: "month", label: "Month" },
 ];
 
 const CALENDAR_WEEKDAY_INITIALS = ["S", "M", "T", "W", "T", "F", "S"];
@@ -966,9 +965,7 @@ export function useCalendarPanel({
   const [calendarBusyText, setCalendarBusyText] = useState<string | null>(null);
   const [calendarCreatePrefill, setCalendarCreatePrefill] = useState<CalendarCreatePrefill | null>(null);
   const [, setCalendarNowTick] = useState(0);
-  // null = auto (open on wide panes, closed on narrow); the topbar toggle
-  // sets it explicitly.
-  const [calendarRailOpen, setCalendarRailOpen] = useState<boolean | null>(null);
+  const [calendarRailOpen, setCalendarRailOpen] = useState(false);
   const calendarGridScrollRef = useRef<HTMLDivElement | null>(null);
   const calendarRange = getCalendarRangeForView(calendarAnchorDate, calendarView);
   // Search sweeps a wide window (3 months back, 12 forward) instead of the
@@ -1105,7 +1102,8 @@ export function useCalendarPanel({
     return () => clearInterval(timer);
   }, [activeService, calendarView]);
 
-  const draftStart = pendingEvent(pending)?.start;
+  const draftEvent = pendingEvent(pending);
+  const draftStart = draftEvent?.start;
   useEffect(() => {
     if (activeService !== "calendar" || !draftStart) return;
     const date = parseCalendarBoundary(draftStart, isIsoDateOnly(draftStart));
@@ -1243,6 +1241,8 @@ export function useCalendarPanel({
       prefillStart ??
       (() => {
         const next = new Date();
+        const anchor = safeCalendarAnchor(calendarAnchorDate);
+        next.setFullYear(anchor.getFullYear(), anchor.getMonth(), anchor.getDate());
         next.setMinutes(next.getMinutes() < 30 ? 30 : 60, 0, 0);
         return next;
       })();
@@ -1265,8 +1265,10 @@ export function useCalendarPanel({
     openCalendarCreate(slotStart, false);
   };
 
-  const draftEvent = pendingEvent(pending);
-  const calendarEvents = draftEvent && !calendarSearchQuery ? [...savedEvents, draftEvent] : savedEvents;
+  const calendarEvents =
+    draftEvent && !calendarSearchQuery
+      ? [...savedEvents.filter((event) => event.id !== pending?.preview.event_id), draftEvent]
+      : savedEvents;
   const [weekends, setWeekends] = useState(false);
   const showWeekend =
     weekends ||
@@ -1284,7 +1286,7 @@ export function useCalendarPanel({
   );
   const calendarScheduleGroups = buildCalendarScheduleGroups(calendarEvents);
   const calendarNow = new Date();
-  const calendarRailVisible = Boolean(calendarRailOpen);
+  const calendarRailVisible = calendarRailOpen;
   const calendarPrimaryId = calendars.find((entry) => entry.primary)?.id ?? "primary";
   // Each calendar shows in its real Google-assigned color so the panel
   // matches calendar.google.com; the hash palette only covers gaps.
@@ -1409,7 +1411,10 @@ export function useCalendarPanel({
                   >
                     <span className="cal-event-dot" style={{ background: calendarEventColor(event) }} />
                     <span className="cal-schedule-time">{formatCalendarEventTimeRange(event)}</span>
-                    <span className="cal-schedule-title">{event.title}</span>
+                    <span className="cal-schedule-title">
+                      {event.title}
+                      {event.status === "pending" && " · Waiting for you"}
+                    </span>
                     {event.location ? <span className="cal-schedule-location">{event.location}</span> : null}
                   </button>
                 ))}
@@ -1600,7 +1605,7 @@ export function CalendarPanel({
         </button>
         <h3 className="cal-range-label">{calendarRangeLabel}</h3>
         <div className="pa-segments" role="group" aria-label="Calendar view">
-          {CALENDAR_VIEW_OPTIONS.slice(0, 3).map((option) => (
+          {CALENDAR_VIEW_OPTIONS.map((option) => (
             <button
               key={option.id}
               type="button"
@@ -1716,13 +1721,10 @@ export function CalendarPanel({
                                 y: clickEvent.clientY,
                               })
                             }
-                            style={{
-                              background: calendarEventColor(event),
-                              color: calendarChipTextColor(calendarEventColor(event)),
-                            }}
                             type="button"
                           >
                             {event.title}
+                            {event.status === "pending" && " · Waiting for you"}
                           </button>
                         ) : (
                           <button
@@ -1744,7 +1746,10 @@ export function CalendarPanel({
                                 return start ? formatCalendarClockTime(start) : "";
                               })()}
                             </span>
-                            <span className="cal-month-chip-title">{event.title}</span>
+                            <span className="cal-month-chip-title">
+                              {event.title}
+                              {event.status === "pending" && " · Waiting for you"}
+                            </span>
                           </button>
                         ),
                       )}
@@ -1800,13 +1805,12 @@ export function CalendarPanel({
                             })
                           }
                           style={{
-                            background: calendarEventColor(placement.event),
-                            color: calendarChipTextColor(calendarEventColor(placement.event)),
                             gridColumn: `${placement.startColumn + 1} / span ${placement.span}`,
                           }}
                           type="button"
                         >
                           {placement.event.title}
+                          {placement.event.status === "pending" && " · Waiting for you"}
                         </button>
                       ))}
                     </div>

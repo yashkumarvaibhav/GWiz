@@ -1,4 +1,4 @@
-import { ChangeEvent, useEffect, useRef, useState } from "react";
+import { ChangeEvent, useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowUp,
@@ -330,49 +330,51 @@ export function useDrivePanel({
     };
   }, [activeService, driveAbout, status]);
 
-  // Single click mirrors Drive: select the item and surface it in the
-  // details panel. Folders are selectable too (files.get works for them).
-  const selectDriveItem = async (file: DriveFileSummary) => {
-    setDriveRowMenuId(null);
-    const requestId = ++detailRequest.current;
-    setDriveDetailLoading(true);
-    try {
-      const detail = await fetchDriveFile(file.id);
-      if (requestId !== detailRequest.current) return;
-      setActiveDriveFile(detail);
-      setDriveError(null);
-    } catch (requestError) {
-      if (requestId !== detailRequest.current) return;
-      setDriveError(formatWorkspaceError(requestError, "Unable to open the selected Drive file."));
-    } finally {
-      if (requestId === detailRequest.current) setDriveDetailLoading(false);
-    }
-  };
+  const selectDriveItem = useCallback(
+    async (file: DriveFileSummary) => {
+      setDriveRowMenuId(null);
+      const requestId = ++detailRequest.current;
+      setDriveDetailLoading(true);
+      try {
+        const detail = await fetchDriveFile(file.id);
+        if (requestId !== detailRequest.current) return;
+        setActiveDriveFile(detail);
+        setDriveError(null);
+      } catch (requestError) {
+        if (requestId !== detailRequest.current) return;
+        setDriveError(formatWorkspaceError(requestError, "Unable to open the selected Drive file."));
+      } finally {
+        if (requestId === detailRequest.current) setDriveDetailLoading(false);
+      }
+    },
+    [formatWorkspaceError],
+  );
 
-  // Double click mirrors Drive: enter folders, open the full-screen
-  // preview overlay for files.
-  const openDriveItem = (file: DriveFileSummary) => {
-    if (file.is_folder) {
-      setDriveFolderTrail((currentTrail) =>
-        driveCollection === "my-drive"
-          ? [...currentTrail, { id: file.id, name: file.name }]
-          : [
-              { id: null, name: "My Drive" },
-              { id: file.id, name: file.name },
-            ],
-      );
-      setDriveCollection("my-drive");
-      setActiveDriveFile(null);
-      setOwner("");
-      setWeek(false);
-      setDriveTypeFilter(null);
-      setDriveQuery("");
-      setSelectedDriveFileIds([]);
-      return;
-    }
-    setDrivePreviewId(file.id);
-    void selectDriveItem(file);
-  };
+  const openDriveItem = useCallback(
+    (file: DriveFileSummary) => {
+      if (file.is_folder) {
+        setDriveFolderTrail((currentTrail) =>
+          driveCollection === "my-drive"
+            ? [...currentTrail, { id: file.id, name: file.name }]
+            : [
+                { id: null, name: "My Drive" },
+                { id: file.id, name: file.name },
+              ],
+        );
+        setDriveCollection("my-drive");
+        setActiveDriveFile(null);
+        setOwner("");
+        setWeek(false);
+        setDriveTypeFilter(null);
+        setDriveQuery("");
+        setSelectedDriveFileIds([]);
+        return;
+      }
+      setDrivePreviewId(file.id);
+      void selectDriveItem(file);
+    },
+    [driveCollection, selectDriveItem],
+  );
 
   const changeDriveCollection = (collection: DriveCollection) => {
     setDriveCollection(collection);
@@ -383,7 +385,6 @@ export function useDrivePanel({
     setDriveTypeFilter(null);
     setDriveQuery("");
     setSelectedDriveFileIds([]);
-    setDriveTypeFilter(null);
     setDriveRowMenuId(null);
     setDrivePreviewId(null);
     setDriveTitleMenuOpen(false);
@@ -1385,6 +1386,7 @@ export function DrivePanel({ model, onAsk }: { onAsk: () => void; model: ReturnT
               <h3 className="dr-dialog-title">New folder</h3>
               <input
                 autoFocus
+                aria-label="Folder name"
                 className="dr-dialog-input"
                 onChange={(event) => setDriveNewFolderName(event.target.value)}
                 onFocus={(event) => event.target.select()}

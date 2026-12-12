@@ -212,6 +212,7 @@ for (const [width, height] of dimensions)
     test(`Workspace ${width} ${theme}`, async ({ page }, info) => {
       test.skip(width < 768 !== (info.project.name === "mobile-360"));
       test.setTimeout(60000);
+      page.setDefaultTimeout(5000);
       const updates = await fixtures(page);
       await page.addInitScript((mode) => localStorage.setItem("gwiz.theme", mode), theme);
       await page.setViewportSize({ width, height });
@@ -326,4 +327,67 @@ test("Workspace failures keep provider details private", async ({ page }, info) 
     await expect(page.locator(".panel-a .gw-notice")).toBeVisible();
     await expect(page.locator("body")).not.toContainText(raw);
   }
+});
+
+test("approval replaces the local dashed event with the saved Calendar event", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-1280");
+  await fixtures(page);
+  let approved = false;
+  await page.route("**/sessions/panels", (route) =>
+    route.fulfill({
+      json: {
+        session,
+        messages: [{ id: "msg", role: "user", content: "Schedule interview prep", ts: stamp }],
+        tool_calls: [],
+        pending_confirmation: draft,
+      },
+    }),
+  );
+  await page.route("**/panels/calendar/events?**", (route) =>
+    route.fulfill({
+      json: {
+        events:
+          approved && route.request().url().includes("calendar_id=primary")
+            ? [{ ...events[0], ...draft.preview, id: "saved", status: "confirmed" }]
+            : [],
+      },
+    }),
+  );
+  await page.route("**/confirmations/prep/approve", (route) => {
+    approved = true;
+    return route.fulfill({
+      json: {
+        session,
+        assistant_message: { id: "approved", role: "assistant", content: "Added Interview prep.", ts: stamp },
+        tool_calls: [],
+        confirmation: { ...draft, status: "approved" },
+        pending_confirmation: null,
+      },
+    });
+  });
+  await page.goto("/");
+  await select(page, 1280, "Calendar");
+  const block = page.locator(".cal-event-block");
+  await expect(block).toContainText("Waiting for you");
+  await page.getByRole("button", { name: "Add event", exact: true }).click({ timeout: 5000 });
+  await expect(block).toContainText("Interview prep");
+  await expect(block).not.toContainText("Waiting for you");
+  await expect(block).toHaveCSS("border-top-style", "none");
+  expect(approved).toBe(true);
+});
+
+test("a failed send preserves the draft and exposes only the safe notice", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-1280");
+  await fixtures(page);
+  await page.route("**/panels/gmail/send", (route) => route.fulfill({ status: 500, json: { detail: raw } }));
+  await page.goto("/");
+  await page.getByTitle("Compose a new email").click();
+  const card = page.getByRole("dialog", { name: "New message" });
+  await card.getByLabel("To recipients").fill("test@example.test");
+  await card.getByLabel("Subject").fill("A subject");
+  await card.getByLabel("Message body").fill("Keep this draft");
+  await card.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(card.getByRole("alert")).toContainText("Unable to send");
+  await expect(card.getByLabel("Message body")).toHaveValue("Keep this draft");
+  await expect(page.locator("body")).not.toContainText(raw);
 });

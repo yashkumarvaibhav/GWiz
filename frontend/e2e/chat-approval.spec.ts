@@ -193,7 +193,8 @@ async function installChatBehaviorRoutes(page: import("@playwright/test").Page, 
       const anchor = rangeStart ? new Date(rangeStart) : new Date();
       if (Number.isNaN(anchor.getTime())) anchor.setTime(Date.now());
       const startDt = new Date(anchor);
-      startDt.setDate(startDt.getDate() + 4);
+      const end = url.searchParams.get("end");
+      if (end && Date.parse(end) - anchor.getTime() > 25 * 3600000) startDt.setDate(startDt.getDate() + 4);
       startDt.setHours(14, 0, 0, 0);
       const endDt = new Date(startDt);
       endDt.setHours(15, 0, 0, 0);

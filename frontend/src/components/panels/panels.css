@@ -685,24 +685,39 @@
 .cal-event-block .cal-event-block-title {
   font-weight: 600;
 }
+/* Keep event hues consistent with the avatars and insight callouts. */
 .cal-shell button[data-tint] {
-  --tone: var(--info);
-  color: color-mix(in srgb, var(--tone) 65%, var(--text)) !important;
-  background: color-mix(in srgb, var(--tone) 12%, transparent) !important;
+  background: #9dc2ff1f;
+  color: #cfe0ff;
 }
 .cal-shell button[data-tint="ok"] {
-  --tone: var(--ok);
+  background: #3dd68c1a;
+  color: #b7f0d2;
 }
 .cal-shell button[data-tint="warn"] {
-  --tone: var(--warn);
+  background: #f5c4511a;
+  color: #f8dc96;
 }
 .cal-shell button[data-tint="neutral"] {
-  --tone: var(--muted);
+  background: var(--raised);
+  color: var(--muted);
 }
 .cal-shell button[data-tint="pending"] {
-  --tone: var(--accent-text);
+  color: #ffb38a;
   border: 1.5px dashed var(--accent);
-  background: #ff74380f !important;
+  background: #ff74380f;
+}
+[data-theme="light"] .cal-shell button[data-tint="info"] {
+  color: var(--info);
+}
+[data-theme="light"] .cal-shell button[data-tint="ok"] {
+  color: var(--ok);
+}
+[data-theme="light"] .cal-shell button[data-tint="warn"] {
+  color: var(--warn);
+}
+[data-theme="light"] .cal-shell button[data-tint="pending"] {
+  color: var(--accent-text);
 }
 .cal-shell .cal-event-block.active {
   background: var(--accent) !important;
@@ -1307,8 +1322,43 @@
     opacity: 1;
   }
   .files-grid .folder .files-share {
-    display: none;
+    position: static;
+    order: -1;
+    width: 44px;
+    height: 44px;
   }
+  .files-grid .folder {
+    grid-column: span 6;
+  }
+  .files-grid .folder .files-open {
+    padding-left: 0;
+  }
+  .files-grid .tile .files-share {
+    height: 44px;
+    width: 44px;
+  }
+  .files-grid .tile .files-menu {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .cal-shell .cal-month-daynum {
+    width: 44px;
+    height: 44px;
+  }
+  .cal-shell .cal-month-cell {
+    overflow-y: auto;
+  }
+  .cal-shell .cal-month-cell .cal-month-chip {
+    min-height: 44px;
+  }
+  .cal-shell .cal-mini-grid {
+    gap: 0;
+  }
+  .cal-shell .cal-mini-cell {
+    height: 44px;
+    width: 44px;
+  }
+
   .files-share input {
     clip-path: inset(12px);
     margin: 0;

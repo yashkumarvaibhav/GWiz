@@ -1,0 +1,33 @@
+.gmail-insight {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  gap: 6px 10px;
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border: 1px solid #ff743833;
+  border-radius: 18px;
+  background: #ff74380f;
+  color: var(--text);
+  font: 400 14px/1.5 var(--font-sans);
+  overflow-wrap: anywhere;
+}
+
+@supports (corner-shape: squircle) {
+  .gmail-insight {
+    corner-shape: squircle;
+  }
+}
+
+.gmail-insight > svg {
+  margin-top: 3px;
+  color: var(--accent-text);
+}
+
+[data-theme="light"] .gmail-insight > svg {
+  color: #c2410c;
+}
+
+.gmail-insight__suggestion {
+  grid-column: 2;
+  color: var(--muted);
+}

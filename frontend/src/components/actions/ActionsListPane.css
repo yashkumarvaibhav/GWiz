@@ -209,6 +209,8 @@
 }
 .actions-error svg { color: var(--err); flex: none; margin-top: 2px; }
 .actions-error strong { color: var(--text); font: 600 15px/1.4 var(--font-sans); }
+.act-detail-shell > .actions-error { margin: 14px 18px 0; }
+.gm-action-bar > .actions-error { margin-bottom: 10px; }
 .actions-error button {
   display: block;
   margin-top: 10px;

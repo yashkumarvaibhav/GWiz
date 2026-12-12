@@ -148,7 +148,8 @@ for (const theme of ["dark", "light"]) {
     reply.exec_error = rawSendError;
     const list = await openList(page, data, theme);
     await list.getByRole("button", { name: /Confirm Thursday/ }).click();
-    await expect(page.getByRole("alert").filter({ hasText: "Couldn't send your reply." })).toBeVisible();
+    const notice = page.getByRole("alert").filter({ hasText: "Couldn't send your reply." });
+    await expect(notice).toBeInViewport({ ratio: 1 });
     await expect(page.locator("body")).not.toContainText(rawSendError);
     await expect(page.getByRole("button", { name: "Proceed (send)" })).toBeEnabled();
     await page.mouse.move(0, 0);

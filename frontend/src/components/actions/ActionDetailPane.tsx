@@ -77,6 +77,17 @@ export function ActionDetailPane({ item, busy, onUpdate, onRefine, onExecute, va
     });
   };
 
+  const sendNotice = item.exec_status === "failed" || item.exec_status === "unknown" ? (
+    <div role="alert" className="actions-error">
+      <CircleAlert size={18} strokeWidth={1.8} aria-hidden="true" />
+      <strong>
+        {item.exec_status === "failed"
+          ? "Couldn't send your reply."
+          : "Couldn't confirm the send. Check your Sent folder before retrying."}
+      </strong>
+    </div>
+  ) : null;
+
   const body_content = (
     <div className="act-detail-body">
       <div className="act-bar">
@@ -145,16 +156,6 @@ export function ActionDetailPane({ item, busy, onUpdate, onRefine, onExecute, va
         </div>
       ) : null}
 
-      {item.exec_status === "failed" || item.exec_status === "unknown" ? (
-        <div role="alert" className="actions-error">
-          <CircleAlert size={18} strokeWidth={1.8} aria-hidden="true" />
-          <strong>
-            {item.exec_status === "failed"
-              ? "Couldn't send your reply."
-              : "Couldn't confirm the send. Check your Sent folder before retrying."}
-          </strong>
-        </div>
-      ) : null}
       {isCompleted ? (
         <p className="act-detail-status">
           {item.completion_reason === "sent" ? "Reply sent." : `Marked ${item.completion_reason ?? "done"}.`}
@@ -211,6 +212,7 @@ export function ActionDetailPane({ item, busy, onUpdate, onRefine, onExecute, va
         <div className="gm-action-bar-label">
           <CornerUpLeft size={13} aria-hidden="true" /> Suggested action
         </div>
+        {sendNotice}
         {body_content}
         {footer}
       </div>
@@ -223,6 +225,7 @@ export function ActionDetailPane({ item, busy, onUpdate, onRefine, onExecute, va
         <span className={`act-detail-kind act-kind--${item.kind}`}>{item.kind.replace("_", " ")}</span>
         <h3>{item.title}</h3>
       </header>
+      {sendNotice}
       {body_content}
       {footer}
     </section>

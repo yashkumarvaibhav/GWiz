@@ -15,7 +15,7 @@ const FULL_SCOPES = [
   "openid",
   "email",
   "profile",
-  "https://mail.google.com/",
+  "https://www.googleapis.com/auth/gmail.modify",
   "https://www.googleapis.com/auth/calendar",
   "https://www.googleapis.com/auth/drive",
 ];
@@ -457,7 +457,7 @@ test.describe("invite-ui-gallery", () => {
 
           await page.getByRole("button", { name: "Create invite" }).click();
           await expect(
-            page.getByRole("heading", { name: "Invite ready for Priya — Northwind interview" }),
+            page.getByRole("heading", { name: "Invite ready for Priya" }),
           ).toBeVisible();
           await assertCleanFrame(page, info, `invite-ui-dialog-invite-ready-${vp.name}-${theme}.png`, false);
           await page.getByRole("button", { name: "Done" }).click();

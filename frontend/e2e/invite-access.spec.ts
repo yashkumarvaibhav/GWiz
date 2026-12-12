@@ -37,7 +37,7 @@ test.describe("invite-only UI and flows", () => {
     await page.goto(`${INVITE_BASE_URL}/invite/e2e-expired-invite`);
     await expect(page.getByRole("heading", { name: "This invite has expired" })).toBeVisible();
     await expect(page.getByRole("link", { name: "Email support@trygwiz.live" })).toBeVisible();
-    await page.getByRole("button", { name: "Back to GWiz" }).click();
+    await page.getByRole("button", { name: "Back to home" }).click();
     await expect(page.getByRole("button", { name: "Sign up with your invite" }).first()).toBeVisible();
 
     await page.goto(`${INVITE_BASE_URL}/invite/e2e-used-invite`);
@@ -209,7 +209,7 @@ test.describe("invite-only UI and flows", () => {
       await opPage.getByLabel("Note on their sign-up page", { exact: true }).fill("Try out GWiz");
       await opPage.getByRole("button", { name: "Create invite" }).click();
 
-      await expect(opPage.getByRole("heading", { name: "Invite ready for Alex — Demo" })).toBeVisible();
+      await expect(opPage.getByRole("heading", { name: "Invite ready for Alex" })).toBeVisible();
       await opPage.getByRole("button", { name: "Done" }).click();
 
       await opPage.getByRole("button", { name: "More for Alex — Demo" }).click();
@@ -221,7 +221,7 @@ test.describe("invite-only UI and flows", () => {
       await opPage.getByRole("button", { name: "New invite" }).click();
       await opPage.getByLabel("Who is it for?", { exact: true }).fill("Maya — Invited");
       await opPage.getByRole("button", { name: "Create invite" }).click();
-      await expect(opPage.getByRole("heading", { name: "Invite ready for Maya — Invited" })).toBeVisible();
+      await expect(opPage.getByRole("heading", { name: "Invite ready for Maya" })).toBeVisible();
       const mayaInviteLink = await opPage.getByLabel("Invite link").inputValue();
       await opPage.getByRole("button", { name: "Done" }).click();
 

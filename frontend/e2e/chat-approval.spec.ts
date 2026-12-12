@@ -699,9 +699,9 @@ test.describe("chat behavior & approval safety", () => {
     state.confirmationMode = "non-editable";
     await page.getByRole("button", { name: "New conversation" }).first().click();
     await page.getByRole("button", { name: "Reply to Priya" }).first().click();
-    await expect(page.getByRole("button", { name: "Approve", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Archive thread", exact: true })).toBeVisible();
     expect(state.confirmRequests).toHaveLength(3);
-    await page.getByRole("button", { name: "Approve", exact: true }).click();
+    await page.getByRole("button", { name: "Archive thread", exact: true }).click();
     await expect.poll(() => state.confirmRequests.length).toBe(4);
     expect(state.confirmRequests[3].url).toBe("/confirmations/conf-archive-1/approve");
 

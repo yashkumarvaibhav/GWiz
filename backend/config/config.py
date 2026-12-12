@@ -77,6 +77,9 @@ class Settings(BaseSettings):
     database_path: Path = ROOT_DIR / "data" / "workspace-chat.db"
     session_cookie_name: str = "workspace_chat_session"
     operator_emails: str = ""
+    invite_only: bool = False
+    tombstone_pepper: str = ""
+    invited_daily_ai_limit: int = Field(30, ge=1)
     oauth_state_cookie_name: str = "workspace_chat_oauth_state"
     google_client_id: str = Field("", env="GOOGLE_OAUTH_CLIENT_ID")
     google_client_secret: str = Field("", env="GOOGLE_OAUTH_CLIENT_SECRET")
@@ -155,7 +158,7 @@ class Settings(BaseSettings):
 
     @property
     def is_secure_cookie(self) -> bool:
-        return self.app_base_url.startswith("https://")
+        return self.invite_only or self.app_base_url.startswith("https://")
 
 
 @lru_cache(maxsize=1)

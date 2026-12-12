@@ -8,6 +8,7 @@ from typing import Any
 from backend.config.config import get_settings, normalize_google_scopes
 from backend.persistence.crypto import encrypt_token
 from backend.persistence.ids import new_ulid
+from backend.persistence.invites import migrate
 
 
 def _delete_checkpoint_rows_for_thread(connection: sqlite3.Connection, thread_id: str) -> None:
@@ -387,6 +388,7 @@ def connect() -> sqlite3.Connection:
 def initialize_database() -> None:
     with connect() as connection:
         connection.executescript(SCHEMA_SQL)
+        migrate(connection)
         existing_columns = {
             row[1] for row in connection.execute("PRAGMA table_info(messages)").fetchall()
         }

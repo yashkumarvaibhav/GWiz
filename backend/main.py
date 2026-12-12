@@ -60,6 +60,11 @@ logging.getLogger("uvicorn.access").addFilter(_PathOnlyAccessLog())
 
 def _validate_production_config() -> None:
     settings = get_settings()
+    if settings.invite_only:
+        if len(settings.tombstone_pepper.strip()) < 32 or settings.tombstone_pepper == settings.app_session_secret:
+            raise RuntimeError("Set a separate persistent TOMBSTONE_PEPPER of at least 32 characters")
+        if settings.app_session_secret.strip() in ("", DEFAULT_SESSION_SECRET):
+            raise RuntimeError("Set APP_SESSION_SECRET for invite access")
     if settings.app_env != "production":
         return
 

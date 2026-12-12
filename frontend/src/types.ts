@@ -159,6 +159,9 @@ export type MessageMetadata = {
   _planner_pending_confirmation_id?: string;
   _planner_fallback?: boolean;
   _planner_fallback_category?: string;
+  _action_receipt_for_confirmation?: string;
+  _action_receipt_decision?: string;
+  _clarification_answer_for?: string;
   // HALLUCINATION_MITIGATION_PLAN.md PR-1 #1: set on every assistant turn at
   // answer-assembly time; read on the prior turn by R1's verification-intent
   // gate (PR-1 #3) and later by the UI provenance work in PR-3.
@@ -238,6 +241,7 @@ export type ConfirmationPreview = {
   kind: string;
   mode?: string | null;
   summary: string;
+  title?: string | null;
   to?: string[];
   subject?: string | null;
   body?: string | null;
@@ -254,6 +258,11 @@ export type ConfirmationPreview = {
   end?: string | null;
   time_zone?: string | null;
   when_label?: string | null;
+  location?: string | null;
+  calendar_id?: string | null;
+  label_name?: string | null;
+  event_id?: string | null;
+  patch?: Record<string, unknown> | null;
   availability_required?: boolean;
   availability_checked?: boolean;
   availability_checked_emails?: string[];

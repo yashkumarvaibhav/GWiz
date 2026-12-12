@@ -13,6 +13,7 @@ import { Mic, Square } from "lucide-react";
  */
 
 type VoiceDictationProps = {
+  className?: string;
   disabled?: boolean;
   onTranscript: (text: string, isFinal: boolean) => void;
   onError?: (message: string) => void;
@@ -50,7 +51,7 @@ function getRecognitionCtor(): (new () => SpeechRecognitionLike) | null {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
 
-export function VoiceDictation({ disabled, onTranscript, onError }: VoiceDictationProps) {
+export function VoiceDictation({ className = "", disabled, onTranscript, onError }: VoiceDictationProps) {
   const [status, setStatus] = useState<Status>(() =>
     getRecognitionCtor() ? "idle" : "unsupported",
   );
@@ -133,12 +134,12 @@ export function VoiceDictation({ disabled, onTranscript, onError }: VoiceDictati
     return (
       <button
         aria-label="Voice input is not supported in this browser"
-        className="mic-button disabled"
+        className={`mic-button disabled ${className}`.trim()}
         disabled
         title="Voice input requires Chrome, Edge, or Safari (Firefox does not ship the Web Speech API)."
         type="button"
       >
-        <Mic size={18} aria-hidden="true" />
+        <Mic size={18} aria-hidden="true" strokeWidth={1.8} />
       </button>
     );
   }
@@ -147,13 +148,17 @@ export function VoiceDictation({ disabled, onTranscript, onError }: VoiceDictati
   return (
     <button
       aria-label={isListening ? "Stop dictation" : "Start dictation"}
-      className={`mic-button ${isListening ? "recording" : ""}`}
+      className={`mic-button ${isListening ? "recording" : ""} ${className}`.trim()}
       disabled={disabled}
       onClick={isListening ? stopListening : startListening}
       title={isListening ? "Stop dictation" : "Dictate your message"}
       type="button"
     >
-      {isListening ? <Square size={16} aria-hidden="true" /> : <Mic size={18} aria-hidden="true" />}
+      {isListening ? (
+        <Square size={16} aria-hidden="true" strokeWidth={1.8} />
+      ) : (
+        <Mic size={18} aria-hidden="true" strokeWidth={1.8} />
+      )}
     </button>
   );
 }

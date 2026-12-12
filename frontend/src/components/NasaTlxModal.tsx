@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
+import { X } from "lucide-react";
 
 import { submitNasaTlx } from "../api";
 import type { NasaTlxSubmission } from "../types";
@@ -16,62 +17,46 @@ type TlxAxis = {
   key: TlxAxisKey;
   title: string;
   question: string;
-  lowAnchor: string;
-  highAnchor: string;
+  hint?: string;
 };
 
-// Official NASA-TLX axis wording (Hart & Staveland), plus the study's extra
-// context-switching axis from PARTNER_UI_TODO.md. Performance keeps the
-// instrument's inverted anchors (0 = perfect, 100 = failure).
+// Official NASA-TLX axis wording (Hart & Staveland) paired with the board's concise labels.
 const TLX_AXES: TlxAxis[] = [
   {
     key: "mental_demand",
-    title: "Mental demand",
+    title: "Mental effort",
     question: "How mentally demanding was the task?",
-    lowAnchor: "Very low",
-    highAnchor: "Very high",
   },
   {
     key: "physical_demand",
-    title: "Physical demand",
+    title: "Physical effort",
     question: "How physically demanding was the task?",
-    lowAnchor: "Very low",
-    highAnchor: "Very high",
   },
   {
     key: "temporal_demand",
-    title: "Temporal demand",
+    title: "Time pressure",
     question: "How hurried or rushed was the pace of the task?",
-    lowAnchor: "Very low",
-    highAnchor: "Very high",
   },
   {
     key: "performance",
-    title: "Performance",
-    question: "How successful were you in accomplishing what you were asked to do?",
-    lowAnchor: "Perfect",
-    highAnchor: "Failure",
+    title: "How well it went",
+    question: "How successful were you in accomplishing what you were asked to do? (0 perfect, 100 failure)",
+    hint: "0 perfect · 100 failure",
   },
   {
     key: "effort",
     title: "Effort",
     question: "How hard did you have to work to accomplish your level of performance?",
-    lowAnchor: "Very low",
-    highAnchor: "Very high",
   },
   {
     key: "frustration",
     title: "Frustration",
     question: "How insecure, discouraged, irritated, stressed, and annoyed were you?",
-    lowAnchor: "Very low",
-    highAnchor: "Very high",
   },
   {
     key: "context_switching",
-    title: "Context switching",
+    title: "Switching apps",
     question: "How often did you switch between this assistant and other tabs or tools during the task?",
-    lowAnchor: "Never",
-    highAnchor: "Constantly",
   },
 ];
 
@@ -93,16 +78,16 @@ type NasaTlxModalProps = {
   open: boolean;
   taskId: string;
   onClose: () => void;
+  onSubmitted?: (taskId: string) => void;
 };
 
-export function NasaTlxModal({ open, taskId, onClose }: NasaTlxModalProps) {
+export function NasaTlxModal({ open, taskId, onClose, onSubmitted }: NasaTlxModalProps) {
   const [ratings, setRatings] = useState<Record<TlxAxisKey, number>>(() => defaultRatings());
   const [notes, setNotes] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Each prompt is a fresh measurement: reset the sliders whenever a new
-  // task id opens the modal so a previous rating never leaks through.
+  // Reset sliders whenever a new task id opens the modal so previous ratings do not leak.
   useEffect(() => {
     if (open) {
       setRatings(defaultRatings());
@@ -111,6 +96,20 @@ export function NasaTlxModal({ open, taskId, onClose }: NasaTlxModalProps) {
       setBusy(false);
     }
   }, [open, taskId]);
+
+  useEffect(() => {
+    if (!open) {
+      return undefined;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !busy) {
+        event.preventDefault();
+        onClose();
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [open, busy, onClose]);
 
   if (!open) {
     return null;
@@ -130,57 +129,77 @@ export function NasaTlxModal({ open, taskId, onClose }: NasaTlxModalProps) {
         notes: notes.trim(),
       };
       await submitNasaTlx(payload);
+      onSubmitted?.(taskId);
       onClose();
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : "Unable to record the workload rating.");
+      setError(
+        requestError instanceof Error
+          ? requestError.message
+          : "Unable to record the workload rating.",
+      );
       setBusy(false);
     }
   };
 
   return (
-    <div aria-label="NASA-TLX workload rating" aria-modal="true" className="settings-overlay tlx-overlay" role="dialog">
-      <div className="tlx-modal">
-        <header className="tlx-header">
-          <div>
-            <p className="eyebrow">Research instrument</p>
-            <h2>How was the workload for that task?</h2>
-            <p className="tlx-subtitle">
-              NASA-TLX · slide each scale to where it feels right (0–100). This takes about 30 seconds and helps the study.
-            </p>
+    <div
+      aria-label="NASA-TLX workload rating"
+      aria-modal="true"
+      className="gw-tlx-overlay"
+      role="dialog"
+    >
+      <div className="gw-tlx-dialog sq">
+        <header className="gw-tlx-header">
+          <div className="gw-tlx-head-copy">
+            <h2 className="gw-tlx-title">How hard was that task?</h2>
+            <p className="gw-tlx-subtitle">7 sliders, about 30 seconds. It helps the study.</p>
           </div>
-          <button aria-label="Dismiss workload rating" className="settings-close" disabled={busy} onClick={onClose} type="button">
-            ×
+          <button
+            aria-label="Dismiss workload rating"
+            className="gw-tlx-close gw-btn gw-btn-ghost sq"
+            disabled={busy}
+            onClick={onClose}
+            type="button"
+          >
+            <X aria-hidden="true" size={18} strokeWidth={2} />
           </button>
         </header>
 
-        <div className="tlx-body">
-          {TLX_AXES.map((axis) => (
-            <div className="tlx-scale" key={axis.key}>
-              <div className="tlx-scale-heading">
-                <strong title={axis.question}>{axis.title}</strong>
-                <span className="tlx-scale-value">{ratings[axis.key]}</span>
-              </div>
-              <p className="tlx-scale-question">{axis.question}</p>
-              <input
-                aria-label={`${axis.title}: ${axis.question}`}
-                className="tlx-slider"
-                max={100}
-                min={0}
-                onChange={(event) => setAxis(axis.key, Number(event.target.value))}
-                step={5}
-                type="range"
-                value={ratings[axis.key]}
-              />
-              <div className="tlx-anchors">
-                <span>{axis.lowAnchor}</span>
-                <span>{axis.highAnchor}</span>
-              </div>
-            </div>
-          ))}
+        <div className="gw-tlx-body">
+          <div className="gw-tlx-grid">
+            {TLX_AXES.map((axis) => {
+              const value = ratings[axis.key];
+              const sliderStyle = { "--tlx-pct": `${value}%` } as CSSProperties;
+              return (
+                <div className="gw-tlx-row" key={axis.key}>
+                  <div className="gw-tlx-label-wrap">
+                    <span className="gw-tlx-label" title={axis.question}>
+                      {axis.title}
+                    </span>
+                    {axis.hint ? <span className="gw-tlx-hint">{axis.hint}</span> : null}
+                  </div>
+                  <input
+                    aria-label={`${axis.title}: ${axis.question}`}
+                    className="gw-tlx-slider"
+                    max={100}
+                    min={0}
+                    onChange={(event) => setAxis(axis.key, Number(event.target.value))}
+                    step={5}
+                    style={sliderStyle}
+                    type="range"
+                    value={value}
+                  />
+                  <span className="gw-tlx-value">{value}</span>
+                </div>
+              );
+            })}
+          </div>
 
-          <label className="tlx-notes">
+          <label className="gw-tlx-notes">
             <span>Notes (optional)</span>
             <textarea
+              className="gw-tlx-notes-input sq"
+              disabled={busy}
               onChange={(event) => setNotes(event.target.value)}
               placeholder="Anything that made this task easier or harder?"
               rows={2}
@@ -188,14 +207,28 @@ export function NasaTlxModal({ open, taskId, onClose }: NasaTlxModalProps) {
             />
           </label>
 
-          {error ? <p className="tlx-error">{error}</p> : null}
+          {error ? (
+            <p className="gw-tlx-error" role="alert">
+              {error}
+            </p>
+          ) : null}
         </div>
 
-        <footer className="tlx-footer">
-          <button className="secondary-button" disabled={busy} onClick={onClose} type="button">
+        <footer className="gw-tlx-footer">
+          <button
+            className="gw-tlx-skip gw-btn gw-btn-ghost sq"
+            disabled={busy}
+            onClick={onClose}
+            type="button"
+          >
             Skip
           </button>
-          <button className="primary-button" disabled={busy} onClick={() => void handleSubmit()} type="button">
+          <button
+            className="gw-tlx-submit gw-btn gw-btn-primary sq"
+            disabled={busy}
+            onClick={() => void handleSubmit()}
+            type="button"
+          >
             {busy ? "Recording…" : "Submit rating"}
           </button>
         </footer>

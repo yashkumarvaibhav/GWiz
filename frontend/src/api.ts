@@ -149,6 +149,7 @@ export async function postSessionMessage(
   sessionId: string,
   text: string,
   viewContext?: ViewContext | null,
+  signal?: AbortSignal,
 ): Promise<PostMessageResponse> {
   return requestJson<PostMessageResponse>(`/sessions/${sessionId}/messages`, {
     method: "POST",
@@ -156,6 +157,7 @@ export async function postSessionMessage(
       "Content-Type": "application/json",
     },
     body: JSON.stringify(viewContext ? { text, view_context: viewContext } : { text }),
+    signal,
   });
 }
 
@@ -609,6 +611,7 @@ export async function submitClarificationAnswer(
   sessionId: string,
   clarificationId: string,
   payload: ClarificationAnswerPayload,
+  signal?: AbortSignal,
 ): Promise<ClarificationResumeResponse> {
   return requestJson<ClarificationResumeResponse>(
     `/sessions/${sessionId}/clarifications/${clarificationId}/answer`,
@@ -616,6 +619,7 @@ export async function submitClarificationAnswer(
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
+      signal,
     },
   );
 }

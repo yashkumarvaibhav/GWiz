@@ -1,12 +1,13 @@
-import { useState } from "react";
+import { useState, type KeyboardEvent } from "react";
+import { AlertTriangle, Check } from "lucide-react";
 import type {
   PlannerClarification,
   PlannerClarificationOption,
 } from "../types";
 
 // Phase 7 M4.3 — typed clarification card.
-// PHASE_7_PLAN_V3 §E. Rendered as a sibling to the assistant message bubble
-// when message.metadata._planner_clarification is set. Submits to
+// Rendered as a sibling to the assistant message prose when
+// message.metadata._planner_clarification is set. Submits to
 // POST /sessions/{sid}/clarifications/{id}/answer.
 
 export type ClarificationCardProps = {
@@ -29,9 +30,8 @@ export function ClarificationCard({
   const options = clarification.options ?? [];
   const questionId = `clarification-${clarification.clarification_id}-question`;
   const optionGroupName = `clarification-${clarification.clarification_id}-options`;
-  const maxSelections = kind === "multi_choice"
-    ? clarification.validation?.max_selections ?? null
-    : null;
+  const maxSelections =
+    kind === "multi_choice" ? clarification.validation?.max_selections ?? null : null;
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [freeText, setFreeText] = useState<string>("");
@@ -70,7 +70,10 @@ export function ClarificationCard({
     }
     if (kind === "multi_choice") {
       const min = clarification.validation?.min_selections ?? 1;
-      return selectedIds.length >= min && (maxSelections === null || selectedIds.length <= maxSelections);
+      return (
+        selectedIds.length >= min &&
+        (maxSelections === null || selectedIds.length <= maxSelections)
+      );
     }
     if (kind === "free_text") {
       return freeText.trim().length > 0;
@@ -95,106 +98,133 @@ export function ClarificationCard({
     }
   };
 
+  const handleFreeTextKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Enter" && !event.nativeEvent.isComposing && canSubmit) {
+      event.preventDefault();
+      void handleSubmit();
+    }
+  };
+
+  const isDanger = kind === "confirm_danger";
+
   return (
     <div
-      className={`clarification-card clarification-card--${kind}`}
-      role="region"
       aria-labelledby={questionId}
+      className={`gw-clarification-card sq ${isDanger ? "gw-clarification-card--danger" : ""}`}
+      role="region"
     >
-      <div className="clarification-card__header">
-        <span className="clarification-card__badge">Clarification</span>
-        <p className="clarification-card__question" id={questionId}>
+      <div className="gw-clarification-header">
+        {isDanger ? (
+          <span className="gw-clarification-danger-badge">
+            <AlertTriangle aria-hidden="true" size={14} strokeWidth={2} />
+            <span>Confirm action</span>
+          </span>
+        ) : null}
+        <p className="gw-clarification-question" id={questionId}>
           {clarification.question}
         </p>
         {clarification.secondary ? (
-          <p className="clarification-card__secondary">{clarification.secondary}</p>
+          <p className="gw-clarification-secondary">{clarification.secondary}</p>
         ) : null}
       </div>
 
       {kind === "single_choice" || kind === "confirm_danger" ? (
-        <div className="clarification-card__options" role="radiogroup" aria-labelledby={questionId}>
+        <div
+          aria-labelledby={questionId}
+          className="gw-clarification-options"
+          role="radiogroup"
+        >
           {options.map((opt) => (
             <OptionRow
-              key={opt.id}
-              option={opt}
               checked={selectedIds.includes(opt.id)}
+              danger={isDanger && opt.id === "confirm"}
+              disabled={disabled || submitting}
+              key={opt.id}
               kind="radio"
               name={optionGroupName}
-              danger={kind === "confirm_danger" && opt.id === "confirm"}
-              disabled={disabled || submitting}
               onChange={() => toggleSingle(opt.id)}
+              option={opt}
             />
           ))}
           {kind === "single_choice" && clarification.free_text_allowed ? (
-            <FreeTextRow
-              value={freeText}
-              onChange={updateSingleFreeText}
+            <input
+              aria-label="Type your own answer"
+              className="gw-clarification-free-input sq"
               disabled={disabled || submitting}
-              placeholder="Or type your own answer..."
-              ariaLabel="Type a different clarification answer"
+              onChange={(event) => updateSingleFreeText(event.target.value)}
+              onKeyDown={handleFreeTextKeyDown}
+              placeholder="Or type your own answer"
+              type="text"
+              value={freeText}
             />
           ) : null}
         </div>
       ) : null}
 
       {kind === "multi_choice" ? (
-        <div className="clarification-card__options" role="group" aria-labelledby={questionId}>
+        <div aria-labelledby={questionId} className="gw-clarification-options" role="group">
           {options.map((opt) => {
             const checked = selectedIds.includes(opt.id);
             const maxReached = maxSelections !== null && selectedIds.length >= maxSelections;
             return (
               <OptionRow
-                key={opt.id}
-                option={opt}
                 checked={checked}
+                disabled={disabled || submitting || (!checked && maxReached)}
+                key={opt.id}
                 kind="checkbox"
                 name={optionGroupName}
-                disabled={disabled || submitting || (!checked && maxReached)}
                 onChange={() => toggleMulti(opt.id)}
+                option={opt}
               />
             );
           })}
           {clarification.free_text_allowed ? (
-            <FreeTextRow
-              value={freeText}
-              onChange={setFreeText}
+            <input
+              aria-label="Add clarification note"
+              className="gw-clarification-free-input sq"
               disabled={disabled || submitting}
-              placeholder="Add a note (optional)..."
-              ariaLabel="Add clarification note"
+              onChange={(event) => setFreeText(event.target.value)}
+              onKeyDown={handleFreeTextKeyDown}
+              placeholder="Add a note (optional)"
+              type="text"
+              value={freeText}
             />
           ) : null}
         </div>
       ) : null}
 
       {kind === "free_text" ? (
-        <FreeTextRow
-          value={freeText}
-          onChange={setFreeText}
-          disabled={disabled || submitting}
-          placeholder="Type your answer..."
-          ariaLabel="Type your clarification answer"
+        <input
+          aria-label="Type your clarification answer"
           autoFocus
+          className="gw-clarification-free-input sq"
+          disabled={disabled || submitting}
+          onChange={(event) => setFreeText(event.target.value)}
+          onKeyDown={handleFreeTextKeyDown}
+          placeholder="Type your answer"
+          type="text"
+          value={freeText}
         />
       ) : null}
 
       {errorMessage ? (
-        <p className="clarification-card__error" role="alert">
+        <p className="gw-clarification-error sq" role="alert">
           {errorMessage}
         </p>
       ) : null}
 
-      <div className="clarification-card__actions">
+      <div className="gw-clarification-actions">
         <button
-          type="button"
-          className={`clarification-card__submit ${
-            kind === "confirm_danger" ? "clarification-card__submit--danger" : ""
+          className={`gw-clarification-submit gw-btn sq ${
+            isDanger ? "gw-clarification-submit--danger" : "gw-btn-primary"
           }`}
           disabled={!canSubmit}
-          onClick={handleSubmit}
+          onClick={() => void handleSubmit()}
+          type="button"
         >
           {submitting
-            ? "Submitting..."
-            : kind === "confirm_danger"
+            ? "Submitting…"
+            : isDanger
               ? "Confirm"
               : "Submit answer"}
         </button>
@@ -222,50 +252,27 @@ function OptionRow({
 }) {
   return (
     <label
-      className={`clarification-card__option ${
-        danger ? "clarification-card__option--danger" : ""
-      }`}
+      className={`gw-clarification-option gw-btn sq ${checked ? "selected" : ""} ${
+        danger ? "gw-clarification-option--danger" : ""
+      } ${disabled ? "disabled" : ""}`}
     >
       <input
-        type={kind}
-        name={name}
         checked={checked}
-        onChange={onChange}
+        className="gw-clarification-native-input"
         disabled={disabled}
+        name={name}
+        onChange={onChange}
+        type={kind}
       />
-      <span className="clarification-card__option-label">{option.label}</span>
-      {option.secondary ? (
-        <span className="clarification-card__option-secondary">{option.secondary}</span>
+      <span className="gw-clarification-option-text">
+        <span className="gw-clarification-option-label">{option.label}</span>
+        {option.secondary ? (
+          <span className="gw-clarification-option-secondary"> · {option.secondary}</span>
+        ) : null}
+      </span>
+      {checked ? (
+        <Check aria-hidden="true" className="gw-clarification-option-check" size={15} strokeWidth={2.4} />
       ) : null}
     </label>
-  );
-}
-
-function FreeTextRow({
-  value,
-  onChange,
-  disabled,
-  placeholder,
-  ariaLabel,
-  autoFocus,
-}: {
-  value: string;
-  onChange: (next: string) => void;
-  disabled: boolean;
-  placeholder: string;
-  ariaLabel: string;
-  autoFocus?: boolean;
-}) {
-  return (
-    <textarea
-      className="clarification-card__free-text"
-      value={value}
-      onChange={(event) => onChange(event.target.value)}
-      placeholder={placeholder}
-      aria-label={ariaLabel}
-      disabled={disabled}
-      rows={2}
-      autoFocus={autoFocus}
-    />
   );
 }

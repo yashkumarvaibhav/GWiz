@@ -1009,6 +1009,7 @@
   padding: 5px 6px;
   margin-left: -6px;
   overflow-x: auto;
+  scroll-behavior: auto;
   scroll-padding-inline: 8px;
   scrollbar-width: none;
 }

@@ -105,6 +105,9 @@ export function WorkspaceHeader({
                 className={`gw-ws-tab sq ${isActive ? "active" : "gw-btn-ghost"}`}
                 key={service.id}
                 onClick={() => onSelectService(service.id)}
+                onFocus={(event) => {
+                  event.currentTarget.scrollIntoView({ block: "nearest", inline: "nearest" });
+                }}
                 role="tab"
                 title={service.label}
                 type="button"

@@ -907,7 +907,10 @@ test.describe("UI shell gallery", () => {
     const shrunkWidth = (await wsPanel.boundingBox())!.width;
     expect(shrunkWidth).toBeGreaterThanOrEqual(400);
 
-    // Narrow panel still lets a later tab scroll into view with unclipped 4-sided focus clearance.
+    // Narrow panel still lets later and earlier tabs scroll into view with unclipped 4-sided focus clearance.
+    const chatTabDesktop = page.getByRole("tab", { name: "Google Chat", exact: true });
+    await focusTabWithKeyboard(page, chatTabDesktop);
+    await assertWorkspaceTabFocusUnclipped(chatTabDesktop);
     const tasksTab = page.getByRole("tab", { name: "Tasks", exact: true });
     await focusTabWithKeyboard(page, tasksTab);
     await assertWorkspaceTabFocusUnclipped(tasksTab);

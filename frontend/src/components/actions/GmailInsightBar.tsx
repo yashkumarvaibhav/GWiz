@@ -1,6 +1,5 @@
-import { Sparkles } from "lucide-react";
-
 import type { GmailInsight } from "../../types";
+import "./GmailInsightBar.css";
 
 type Props = {
   insight: GmailInsight | null;
@@ -8,25 +7,15 @@ type Props = {
 };
 
 export function GmailInsightBar({ insight, loading }: Props) {
-  if (loading) {
-    return (
-      <div className="gm-insight gm-insight--loading">
-        <Sparkles size={14} aria-hidden="true" />
-        <span>Summarizing…</span>
-      </div>
-    );
-  }
-  if (!insight) return null;
+  if (!loading && !insight) return null;
   return (
-    <div className="gm-insight">
-      <div className="gm-insight-row">
-        <Sparkles size={14} aria-hidden="true" className="gm-insight-icon" />
-        <p className="gm-insight-summary">{insight.summary}</p>
-      </div>
-      {insight.suggestion ? (
-        <p className="gm-insight-suggestion">
-          <span>Suggested:</span> {insight.suggestion}
-        </p>
+    <div className="gmail-insight" role="status">
+      <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true">
+        <path fill="currentColor" d="M12 0C12.8 6.5 17.5 11.2 24 12 17.5 12.8 12.8 17.5 12 24 11.2 17.5 6.5 12.8 0 12 6.5 11.2 11.2 6.5 12 0Z" />
+      </svg>
+      <span>{loading ? "Summarizing…" : insight?.summary}</span>
+      {!loading && insight?.suggestion ? (
+        <span className="gmail-insight__suggestion">Suggested: {insight.suggestion}</span>
       ) : null}
     </div>
   );

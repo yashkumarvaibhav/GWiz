@@ -56,6 +56,7 @@ header a[href], footer a[href] {
   align-items: center;
   min-height: 44px;
 }
+footer a.mobile-signin { display: none; }
 header .brand, header .signin, nav a[aria-current] {
   color: var(--text);
   font-weight: 700;
@@ -138,7 +139,10 @@ summary { cursor: pointer; padding: 12px 0; }
 @media (max-width: 720px) {
   header nav, footer nav { min-height: 60px; padding: 0 20px; gap: 14px; }
   header .brand { font-size: 24px; }
-  .signin { padding: 0 12px; }
+  header nav { gap: 18px; }
+  header a[href], footer a[href] { min-width: 44px; }
+  header a.signin { display: none; }
+  footer a.mobile-signin { display: flex; }
   main { display: block; padding: 32px 20px; }
   h1 { font-size: 40px; letter-spacing: -.04em; line-height: 1.02; }
   h2 { font-size: 24px; margin: 30px 0 10px; }

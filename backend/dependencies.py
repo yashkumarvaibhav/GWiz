@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
-
 from pydantic import BaseModel, Field
 from fastapi import Depends, HTTPException, Request, status
 
@@ -29,17 +27,12 @@ def get_current_user(request: Request) -> CurrentUser:
     if not session_id:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid session")
 
-    row = get_session_user(session_id)
+    if settings.invite_only and request.scope["path"] == "/auth/account/delete":
+        row = get_session_user(session_id, allow_disabled=True)
+    else:
+        row = get_session_user(session_id)
     if not row:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session expired")
-
-    if settings.invite_only:
-        if row["login_version"] != row["session_version"] or (
-            datetime.now(UTC) - datetime.fromisoformat(row["login_time"]) >= timedelta(days=14)
-        ):
-            raise HTTPException(401, "Session expired")
-        if row["disabled"] and request.scope["path"] != "/auth/account/delete":
-            raise HTTPException(403, "Your access has ended")
 
     scopes_csv = row["scopes_csv"] or ""
     return CurrentUser(

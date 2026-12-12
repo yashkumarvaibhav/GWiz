@@ -388,7 +388,8 @@ def connect() -> sqlite3.Connection:
 def initialize_database() -> None:
     with connect() as connection:
         connection.executescript(SCHEMA_SQL)
-        migrate(connection)
+        if get_settings().invite_only:
+            migrate(connection)
         existing_columns = {
             row[1] for row in connection.execute("PRAGMA table_info(messages)").fetchall()
         }
@@ -503,7 +504,6 @@ def upsert_user_with_tokens(
                 ),
             )
         else:
-            connection.execute("UPDATE connection_total SET total=total+1")
             user_id = new_ulid("usr")
             connection.execute(
                 """
@@ -581,15 +581,13 @@ def create_web_session(user_id: str) -> str:
     return session_id
 
 
-def get_session_user(session_id: str) -> sqlite3.Row | None:
+def get_session_user(session_id: str, *, allow_disabled: bool = False) -> sqlite3.Row | None:
     with connect() as connection:
         row = connection.execute(
             """
             SELECT
                 ws.id AS session_id,
                 u.id AS user_id,
-                u.disabled, u.session_version, ws.session_version AS login_version,
-                u.user_id AS login_name, u.google_sub, ws.created_at AS login_time,
                 u.email,
                 u.name,
                 u.picture_url,
@@ -601,6 +599,18 @@ def get_session_user(session_id: str) -> sqlite3.Row | None:
             """,
             (session_id,),
         ).fetchone()
+        if row and get_settings().invite_only:
+            login = connection.execute(
+                """SELECT u.disabled, u.session_version, s.session_version AS login_version, s.created_at
+                   FROM web_sessions s JOIN users u ON u.id=s.user_id WHERE s.id=?""",
+                (session_id,),
+            ).fetchone()
+            if not login or login["login_version"] != login["session_version"] or (
+                datetime.now(UTC) - datetime.fromisoformat(login["created_at"]) >= timedelta(days=14)
+            ):
+                return None
+            if login["disabled"] and not allow_disabled:
+                return None
         if row:
             connection.execute(
                 "UPDATE web_sessions SET last_seen_at = ? WHERE id = ?",

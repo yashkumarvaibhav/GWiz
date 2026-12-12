@@ -3,6 +3,7 @@
 import argparse
 
 from backend.api.access import issue_reset
+from backend.config.config import get_settings
 from backend.persistence.db import connect, initialize_database
 
 
@@ -10,6 +11,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("email")
     args = parser.parse_args()
+    if not get_settings().invite_only:
+        parser.error("Enable INVITE_ONLY for account setup")
     initialize_database()
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")

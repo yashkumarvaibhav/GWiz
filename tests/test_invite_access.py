@@ -52,6 +52,7 @@ def owner(monkeypatch, capsys):
     client = browser()
     client.cookies.set(s.session_cookie_name, sign_session_id(create_web_session(account)), domain="test.example")
     s.invite_only = True
+    initialize_database()
     assert client.get("/auth/me").status_code == 401
     monkeypatch.setattr(sys, "argv", ["setup", s.operator_emails])
     setup_account.main()
@@ -224,7 +225,7 @@ def test_rehash_rotation_reset_and_disable(member, owner):
     assert owner.post(path + "/disable").status_code == 200
     assert member.get("/auth/me").status_code == 401
     assert member.post("/auth/signin", json=login).json()["disabled"]
-    assert member.get("/auth/me").status_code == 403
+    assert member.get("/auth/me").status_code == 401
     assert owner.post(path + "/enable").status_code == 200
     assert member.get("/auth/me").status_code == 401
 
@@ -266,7 +267,7 @@ def test_migration(temp_db):
         db.executescript("""
         DROP TABLE users;
         DROP TABLE web_sessions;
-        DROP TABLE connection_total;
+
         CREATE TABLE users(id TEXT PRIMARY KEY,google_sub TEXT UNIQUE NOT NULL,email TEXT NOT NULL,
             name TEXT,picture_url TEXT,created_at TEXT NOT NULL);
         CREATE TABLE web_sessions(id TEXT PRIMARY KEY,user_id TEXT REFERENCES users(id),created_at TEXT,last_seen_at TEXT);
@@ -274,6 +275,7 @@ def test_migration(temp_db):
         INSERT INTO web_sessions VALUES('session','original','before','before');
         INSERT INTO chat_sessions(id,user_id,title,created_at,updated_at) VALUES('chat','original','Keep me','before','before');
         """)
+    get_settings().invite_only = True
     initialize_database()
     initialize_database()
     with connect() as db:

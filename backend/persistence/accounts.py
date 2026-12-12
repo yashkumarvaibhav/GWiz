@@ -95,7 +95,7 @@ def delete_user_account(user_id: str) -> sqlite3.Row | None:
     with saver_lock(), closing(connect()) as connection, connection:
         connection.execute("PRAGMA secure_delete = ON")
         connection.execute("BEGIN IMMEDIATE")
-        user = connection.execute("SELECT id, email, google_sub, invite_id FROM users WHERE id = ?", (user_id,)).fetchone()
+        user = connection.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
         if user is None:
             return None
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -9,7 +10,7 @@ from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html, get_swagger_ui_oauth2_redirect_html
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 
 from backend.config.config import DEFAULT_SESSION_SECRET, get_settings
 from backend.persistence.crypto import decode_token_key
@@ -225,8 +226,20 @@ def terms_of_service() -> FileResponse:
 
 
 @app.get("/legal.css", include_in_schema=False)
-def legal_styles() -> FileResponse:
-    return FileResponse(legal_dir / "legal.css")
+def legal_styles() -> Response:
+    # Reuse the bundled Fontsource faces, including their hashed URLs and unicode ranges.
+    faces = [
+        rule
+        for sheet in (frontend_dist / "assets").glob("*.css")
+        for rule in re.findall(r"@font-face\s*\{[^}]+\}", sheet.read_text())
+        if "bricolage-grotesque-" in rule or "dm-sans-" in rule
+    ]
+    return Response("\n".join([*faces, (legal_dir / "legal.css").read_text()]), media_type="text/css")
+
+
+@app.get("/legal.js", include_in_schema=False)
+def legal_script() -> FileResponse:
+    return FileResponse(legal_dir / "legal.js")
 
 
 @app.get("/{full_path:path}", response_model=None)

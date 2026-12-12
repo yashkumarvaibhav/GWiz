@@ -32,6 +32,7 @@ PUBLIC_ROUTES = {
     ("GET", "/privacy"), ("HEAD", "/privacy"),
     ("GET", "/terms"), ("HEAD", "/terms"),
     ("GET", "/legal.css"),
+    ("GET", "/legal.js"),
     ("GET", "/"),
     ("GET", "/{full_path:path}"),
 }

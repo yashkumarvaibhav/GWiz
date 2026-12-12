@@ -83,7 +83,7 @@ def check_endpoints(
         response.read()
         print("GET / serves the bundled SPA", flush=True)
 
-        for path, title in (("/privacy", "Privacy Policy"), ("/terms", "Terms of Service")):
+        for path, title in (("/privacy", "Privacy policy"), ("/terms", "Terms of service")):
             connection.request("GET", path)
             response = connection.getresponse()
             assert response.status == 200, f"GET {path} returned {response.status}"

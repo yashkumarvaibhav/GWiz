@@ -4,15 +4,15 @@ import {
   buildCalendarEventSelectionItem,
   buildDriveFileSelectionItem,
 } from "./components/panels/selection";
-import { truncateText, gmailAvatarColor } from "./components/panels/format";
+import { WorkspacePanels } from "./components/panels/WorkspacePanels";
+import {
+  useWorkspacePanels, genericPanelNeedsDriveScope,
+  CONTACTS_SCOPE, CONTACTS_READ_SCOPE, CLASSROOM_COURSES_SCOPE, CHAT_SPACES_SCOPE, TASKS_SCOPE,
+} from "./components/panels/useWorkspacePanels";
 import { useGmailPanel, GmailPanel } from "./components/panels/GmailPanel";
 import {
   useCalendarPanel,
   CalendarPanel,
-  isSameLocalDay,
-  calendarColor,
-  calendarChipTextColor,
-  formatCalendarClockTime,
   CALENDAR_HIDDEN_STORAGE_KEY,
 } from "./components/panels/CalendarPanel";
 import { useDrivePanel, DrivePanel, DRIVE_FULL_SCOPE } from "./components/panels/DrivePanel";
@@ -22,47 +22,12 @@ import {
   FormEvent,
   KeyboardEvent,
   type MouseEvent as ReactMouseEvent,
-  ReactNode,
   UIEvent,
   useCallback,
   useEffect,
   useRef,
   useState,
 } from "react";
-import {
-  AlignLeft,
-  ArrowLeft,
-  BookOpen,
-  CalendarDays,
-  Check,
-  ChevronDown,
-  ChevronRight,
-  ClipboardList,
-  ExternalLink,
-  Eye,
-  FileText,
-  Film,
-  Forward,
-  Hash,
-  LayoutGrid,
-  Link2,
-  List,
-  Mail,
-  MapPin,
-  MoreVertical,
-  Paperclip,
-  Phone,
-  Plus,
-  Presentation,
-  RotateCw,
-  Search,
-  Send,
-  Table2,
-  Trash2,
-  UserPlus,
-  Users,
-  X,
-} from "lucide-react";
 
 import {
   approveConfirmation,
@@ -71,22 +36,9 @@ import {
   deleteSession,
   editConfirmation,
   deleteStagedUpload,
-  setDriveFileTrashed,
   stageUpload,
   uploadContentUrl,
   isUploadAvailable,
-  createContact,
-  createEditorFile,
-  createTask,
-  createTaskList,
-  deleteContact,
-  deleteTask,
-  fetchChatSpaceMessages,
-  sendChatSpaceMessage,
-  setTaskCompleted,
-  fetchGenericPanelConfig,
-  fetchGenericPanelDetail,
-  fetchGenericPanelRows,
   fetchGoogleSignInAvailable,
   fetchSystemHealth,
   fetchSession,
@@ -141,14 +93,9 @@ import { useTheme } from "./theme/theme";
 import { useAuthStore } from "./stores/authStore";
 import type {
   ChatSessionSummary,
-  ChatSpaceMessagesResponse,
   DriveFileSummary,
   StagedUpload,
   MessageAttachment,
-  GenericPanelColumn,
-  GenericPanelCollection,
-  GenericPanelConfig,
-  GenericPanelRow,
   GmailThreadSummary,
   HealthResponse,
   ResolveConfirmationResponse,
@@ -166,49 +113,12 @@ import type {
 const MAX_BATCH_FILES = 5;
 const MAX_BATCH_BYTES = 100 * 1024 * 1024;
 
-type GenericPanelService = "docs" | "sheets" | "slides" | "people" | "classroom" | "chat" | "tasks";
 type ScrollTarget = {
   element: Element;
   listenerTarget: Element | Window;
 };
 
 const CHAT_BOTTOM_THRESHOLD_PX = 96;
-
-type GenericPanelState = {
-  config: GenericPanelConfig | null;
-  rows: GenericPanelRow[];
-  collections: GenericPanelCollection[];
-  activeCollectionId: string | null;
-  query: string;
-  activeItem: GenericPanelRow | null;
-  // HALLUCINATION_MITIGATION_PLAN.md §5 B4 + post-PR-3 review fix:
-  // ISO8601 timestamp captured when activeItem was last refreshed. Used
-  // by buildViewContext to assemble the panel_snapshot so the backend's
-  // _extract_fresh_panel_snapshot can decide whether to trust the
-  // snapshot under PANEL_SNAPSHOT_MAX_AGE_SECONDS (default 30s).
-  activeItemFetchedAt: string | null;
-  loading: boolean;
-  detailLoading: boolean;
-  error: string | null;
-  selectedRowIds: string[];
-};
-
-
-function createEmptyGenericPanelState(): GenericPanelState {
-  return {
-    config: null,
-    rows: [],
-    collections: [],
-    activeCollectionId: null,
-    query: "",
-    activeItem: null,
-    activeItemFetchedAt: null,
-    loading: false,
-    detailLoading: false,
-    error: null,
-    selectedRowIds: [],
-  };
-}
 
 function isScrollableY(element: Element): boolean {
   const style = window.getComputedStyle(element);
@@ -238,735 +148,6 @@ function isNearScrollBottom(element: Element): boolean {
 }
 
 
-function isGenericPanelService(service: WorkspaceService): service is GenericPanelService {
-  // Classroom has its own native shell now (cl-*); it stays in the
-  // GenericPanelService TYPE so the selection/snapshot builders keep
-  // accepting it, but it no longer routes through the generic panel.
-  return service === "docs" || service === "sheets" || service === "slides" || service === "people" || service === "chat" || service === "tasks";
-}
-
-
-function genericPanelServiceSingular(service: GenericPanelService): string {
-  if (service === "docs") {
-    return "document";
-  }
-  if (service === "sheets") {
-    return "sheet";
-  }
-  if (service === "slides") {
-    return "presentation";
-  }
-  if (service === "people") {
-    return "contact";
-  }
-  if (service === "classroom") {
-    return "course";
-  }
-  if (service === "chat") {
-    return "space";
-  }
-  return "task";
-}
-
-
-function genericPanelNeedsDriveScope(service: GenericPanelService): boolean {
-  return service === "docs" || service === "sheets" || service === "slides";
-}
-
-
-type ClassroomAttachment = {
-  kind: "drive" | "form" | "youtube" | "link";
-  title: string;
-  link?: string | null;
-  thumbnail?: string | null;
-};
-
-type ClassroomStreamPost = {
-  id?: string;
-  text?: string | null;
-  state?: string | null;
-  creation_time?: string | null;
-  update_time?: string | null;
-  alternate_link?: string | null;
-  creator_user_id?: string | null;
-  attachments?: ClassroomAttachment[] | null;
-};
-
-type ClassroomPerson = {
-  user_id?: string | null;
-  name?: string | null;
-  email?: string | null;
-  photo_url?: string | null;
-};
-
-type ClassroomMaterial = {
-  id?: string;
-  title?: string | null;
-  description?: string | null;
-  state?: string | null;
-  creation_time?: string | null;
-  alternate_link?: string | null;
-  attachments?: ClassroomAttachment[] | null;
-};
-
-type ClassroomSubmissionSummary = {
-  id?: string;
-  state?: string | null;
-  late?: boolean;
-  assigned_grade?: number | null;
-  draft_grade?: number | null;
-  alternate_link?: string | null;
-  update_time?: string | null;
-};
-
-type ClassroomCourseworkItem = {
-  id?: string;
-  title?: string | null;
-  description?: string | null;
-  work_type?: string | null;
-  state?: string | null;
-  max_points?: number | null;
-  due?: string | null;
-  alternate_link?: string | null;
-  submission?: ClassroomSubmissionSummary | null;
-  attachments?: ClassroomAttachment[] | null;
-};
-
-type ClassroomGradeSummary = {
-  earned?: number | null;
-  max?: number | null;
-};
-
-const CLASSROOM_BANNER_COLORS = ["#ff7438", "#c2410c", "#52525b", "#3f3f46", "#27272a", "#71717a"];
-
-function classroomBannerColor(value: string): string {
-  let hash = 0;
-  for (let index = 0; index < value.length; index += 1) {
-    hash = (hash * 31 + value.charCodeAt(index)) | 0;
-  }
-  return CLASSROOM_BANNER_COLORS[Math.abs(hash) % CLASSROOM_BANNER_COLORS.length];
-}
-
-function formatClassroomTimestamp(value: string | null | undefined): string {
-  if (!value) return "—";
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return value;
-  return parsed.toLocaleString([], { month: "short", day: "numeric", year: "numeric" });
-}
-
-function classroomAttachmentIcon(kind: string) {
-  switch (kind) {
-    case "form":
-      return <ClipboardList aria-hidden="true" size={15} />;
-    case "youtube":
-      return <Film aria-hidden="true" size={15} />;
-    case "link":
-      return <Link2 aria-hidden="true" size={15} />;
-    default:
-      return <FileText aria-hidden="true" size={15} />;
-  }
-}
-
-// Renders Classroom post/assignment attachments as cards, like the chips the
-// real Classroom shows under a post (Drive files, Forms, links, videos).
-function ClassroomAttachmentCards({ attachments }: { attachments?: ClassroomAttachment[] | null }) {
-  if (!attachments || attachments.length === 0) {
-    return null;
-  }
-  return (
-    <div className="cl-attachments">
-      {attachments.map((attachment, index) => {
-        const inner = (
-          <>
-            <span className="cl-attachment-icon">{classroomAttachmentIcon(attachment.kind)}</span>
-            <span className="cl-attachment-text">
-              <span className="cl-attachment-title">{attachment.title}</span>
-              <span className="cl-attachment-kind">{attachment.kind}</span>
-            </span>
-          </>
-        );
-        return attachment.link ? (
-          <a
-            className="cl-attachment"
-            href={attachment.link}
-            key={`${attachment.title}-${index}`}
-            rel="noreferrer noopener"
-            target="_blank"
-          >
-            {inner}
-          </a>
-        ) : (
-          <span className="cl-attachment" key={`${attachment.title}-${index}`}>
-            {inner}
-          </span>
-        );
-      })}
-    </div>
-  );
-}
-
-function ClassroomCourseDetail({ item, serviceLabel }: { item: GenericPanelRow; serviceLabel: string }) {
-  const stream = (item.stream as ClassroomStreamPost[] | undefined) ?? [];
-  const coursework = (item.coursework as ClassroomCourseworkItem[] | undefined) ?? [];
-  const materials = (item.materials as ClassroomMaterial[] | undefined) ?? [];
-  const gradeSummary = (item.grade_summary as ClassroomGradeSummary | undefined) ?? {};
-  const courseLink = typeof item.alternate_link === "string" ? item.alternate_link : null;
-  const description = typeof item.description === "string" ? item.description : null;
-  const section = typeof item.section === "string" ? item.section : null;
-  const room = typeof item.room === "string" ? item.room : null;
-  const ownerId = typeof item.owner_id === "string" ? item.owner_id : null;
-  const courseState = typeof item.state === "string" ? item.state : null;
-  const courseName = typeof item.name === "string" ? item.name : serviceLabel;
-
-  return (
-    <div className="reader-scroll-shell">
-      <div className="drive-detail-meta">
-        {section ? <p>Section: {section}</p> : null}
-        {room ? <p>Room: {room}</p> : null}
-        {courseState ? <p>State: {courseState}</p> : null}
-        {ownerId ? <p>Owner ID: {ownerId}</p> : null}
-      </div>
-
-      {courseLink ? (
-        <div className="calendar-link-row">
-          <a className="secondary-button calendar-link-button" href={courseLink} rel="noreferrer noopener" target="_blank">
-            Open {courseName} in Classroom
-          </a>
-        </div>
-      ) : null}
-
-      {description ? (
-        <section className="calendar-detail-section">
-          <h4>About this course</h4>
-          <p className="calendar-description">{description}</p>
-        </section>
-      ) : null}
-
-      {gradeSummary.max != null && gradeSummary.max > 0 ? (
-        <section className="calendar-detail-section">
-          <h4>My grade summary</h4>
-          <p className="calendar-description">
-            <strong>{gradeSummary.earned ?? 0}</strong> / {gradeSummary.max} points across graded assignments
-            {gradeSummary.max > 0
-              ? ` (${Math.round(((gradeSummary.earned ?? 0) / gradeSummary.max) * 1000) / 10}%)`
-              : null}
-          </p>
-        </section>
-      ) : null}
-
-      <section className="calendar-detail-section">
-        <h4>Classwork ({coursework.length})</h4>
-        {coursework.length === 0 ? (
-          <p className="calendar-description">No assignments published yet.</p>
-        ) : (
-          <div className="calendar-attendee-list">
-            {coursework.map((work) => {
-              const submission = work.submission;
-              const graded = submission?.assigned_grade ?? submission?.draft_grade;
-              const stateLabel = submission?.state ?? (work.state ?? "—");
-              return (
-                <div className="calendar-attendee-row" key={work.id ?? work.title ?? Math.random()}>
-                  <div className="calendar-attendee-copy">
-                    <strong className="calendar-attendee-name">
-                      {work.alternate_link ? (
-                        <a href={work.alternate_link} rel="noreferrer noopener" target="_blank">{work.title ?? "Untitled"}</a>
-                      ) : (
-                        work.title ?? "Untitled"
-                      )}
-                    </strong>
-                    <span className="calendar-attendee-email">
-                      {work.work_type ?? "ASSIGNMENT"} · Due {formatClassroomTimestamp(work.due)}
-                      {work.max_points != null ? ` · Max ${work.max_points}` : ""}
-                    </span>
-                  </div>
-                  <span className="scope-pill">
-                    {graded != null ? `${graded}${work.max_points != null ? ` / ${work.max_points}` : ""}` : stateLabel}
-                    {submission?.late ? " · LATE" : ""}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </section>
-
-      <section className="calendar-detail-section">
-        <h4>Stream ({stream.length})</h4>
-        {stream.length === 0 ? (
-          <p className="calendar-description">No announcements yet.</p>
-        ) : (
-          <div className="calendar-attendee-list">
-            {stream.map((post) => (
-              <div className="calendar-attendee-row" key={post.id ?? Math.random()}>
-                <div className="calendar-attendee-copy">
-                  <strong className="calendar-attendee-name">{formatClassroomTimestamp(post.creation_time)}</strong>
-                  <span className="calendar-attendee-email">{post.text ?? "(no text)"}</span>
-                </div>
-                {post.alternate_link ? (
-                  <a className="scope-pill" href={post.alternate_link} rel="noreferrer noopener" target="_blank">Open</a>
-                ) : null}
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-
-      {materials.length > 0 ? (
-        <section className="calendar-detail-section">
-          <h4>Materials ({materials.length})</h4>
-          <div className="calendar-attendee-list">
-            {materials.map((material) => (
-              <div className="calendar-attendee-row" key={material.id ?? Math.random()}>
-                <div className="calendar-attendee-copy">
-                  <strong className="calendar-attendee-name">
-                    {material.alternate_link ? (
-                      <a href={material.alternate_link} rel="noreferrer noopener" target="_blank">{material.title ?? "Untitled material"}</a>
-                    ) : (
-                      material.title ?? "Untitled material"
-                    )}
-                  </strong>
-                  {material.description ? <span className="calendar-attendee-email">{material.description}</span> : null}
-                </div>
-                {material.state ? <span className="scope-pill">{material.state}</span> : null}
-              </div>
-            ))}
-          </div>
-        </section>
-      ) : null}
-    </div>
-  );
-}
-
-
-const EDITOR_SERVICE_META = {
-  docs: { label: "Docs", singular: "document", plural: "documents", accent: "#4285f4" },
-  sheets: { label: "Sheets", singular: "spreadsheet", plural: "spreadsheets", accent: "#0f9d58" },
-  slides: { label: "Slides", singular: "presentation", plural: "presentations", accent: "#f4b400" },
-} as const;
-type EditorService = keyof typeof EDITOR_SERVICE_META;
-
-function EditorTypeIcon({ service, size = 18 }: { service: EditorService; size?: number }) {
-  const Icon = service === "docs" ? FileText : service === "sheets" ? Table2 : Presentation;
-  // Real editor product colors: file-type identity, not chrome, so they are
-  // exempt from the app palette (same rule as calendar data colors).
-  return <Icon aria-hidden="true" size={size} style={{ color: EDITOR_SERVICE_META[service].accent }} />;
-}
-
-function initialOf(name: string | null | undefined): string {
-  const trimmed = (name ?? "").trim();
-  return trimmed ? trimmed.charAt(0).toUpperCase() : "?";
-}
-
-type TasksBoardColumn = { id: string; label: string; tasks: GenericPanelRow[] };
-
-function isTaskOverdue(due: string | null): boolean {
-  if (!due) {
-    return false;
-  }
-  const parsed = new Date(due);
-  if (Number.isNaN(parsed.getTime())) {
-    return false;
-  }
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  return parsed.getTime() < today.getTime();
-}
-
-function formatChatDayLabel(value: Date): string {
-  const today = new Date();
-  if (isSameLocalDay(value, today)) {
-    return "Today";
-  }
-  const yesterday = new Date(today);
-  yesterday.setDate(today.getDate() - 1);
-  if (isSameLocalDay(value, yesterday)) {
-    return "Yesterday";
-  }
-  return value.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
-}
-
-// Chat message bodies arrive as plain text, so links need to be made clickable
-// without a full Markdown renderer (which would reinterpret the text). Only
-// http(s) URLs are linked, so no javascript:/data: scheme can reach an href.
-const CHAT_URL_PATTERN = /https?:\/\/[^\s]+/g;
-const CHAT_URL_EXACT = /^https?:\/\/\S+$/;
-
-function isHttpUrl(value: string): boolean {
-  return CHAT_URL_EXACT.test(value);
-}
-
-// A matched URL can swallow trailing sentence punctuation or an unbalanced
-// closing paren; split those off so they render as text, not part of the link.
-function splitUrlTrailing(url: string): [string, string] {
-  let end = url.length;
-  while (end > 0 && ".,;:!?".includes(url[end - 1])) {
-    end -= 1;
-  }
-  while (end > 0 && url[end - 1] === ")") {
-    const slice = url.slice(0, end);
-    const opens = (slice.match(/\(/g) || []).length;
-    const closes = (slice.match(/\)/g) || []).length;
-    if (closes <= opens) break;
-    end -= 1;
-  }
-  return [url.slice(0, end), url.slice(end)];
-}
-
-function renderTextWithLinks(text: string): ReactNode {
-  const nodes: ReactNode[] = [];
-  const pattern = new RegExp(CHAT_URL_PATTERN);
-  let lastIndex = 0;
-  let linkKey = 0;
-  let match: RegExpExecArray | null;
-  while ((match = pattern.exec(text)) !== null) {
-    if (match.index > lastIndex) {
-      nodes.push(text.slice(lastIndex, match.index));
-    }
-    const [url, trailing] = splitUrlTrailing(match[0]);
-    nodes.push(
-      <a className="gc-link" href={url} key={`lnk-${linkKey++}`} rel="noreferrer noopener" target="_blank">
-        {url}
-      </a>,
-    );
-    if (trailing) nodes.push(trailing);
-    lastIndex = match.index + match[0].length;
-  }
-  if (lastIndex < text.length) {
-    nodes.push(text.slice(lastIndex));
-  }
-  return nodes;
-}
-
-function TasksAddTaskComposer({
-  busy,
-  onCancel,
-  onCreate,
-}: {
-  busy: boolean;
-  onCancel: () => void;
-  onCreate: (payload: { title: string; notes: string; due: string }) => void;
-}) {
-  const [title, setTitle] = useState("");
-  const [notes, setNotes] = useState("");
-  const [due, setDue] = useState("");
-
-  const submit = () => {
-    if (!title.trim() || busy) {
-      return;
-    }
-    onCreate({ title: title.trim(), notes: notes.trim(), due });
-  };
-
-  return (
-    <div className="tk-composer">
-      <input
-        autoFocus
-        className="tk-composer-title"
-        onChange={(event) => setTitle(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") {
-            event.preventDefault();
-            submit();
-          } else if (event.key === "Escape") {
-            onCancel();
-          }
-        }}
-        placeholder="Title"
-        value={title}
-      />
-      <textarea
-        className="tk-composer-notes"
-        onChange={(event) => setNotes(event.target.value)}
-        placeholder="Details"
-        rows={2}
-        value={notes}
-      />
-      <div className="tk-composer-row">
-        <input
-          aria-label="Due date"
-          className="tk-composer-date"
-          onChange={(event) => setDue(event.target.value)}
-          type="date"
-          value={due}
-        />
-        <div className="tk-composer-actions">
-          <button className="tk-composer-cancel" onClick={onCancel} type="button">
-            Cancel
-          </button>
-          <button className="tk-composer-save" disabled={busy || !title.trim()} onClick={submit} type="button">
-            {busy ? "Adding…" : "Add"}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function TasksNewListForm({
-  busy,
-  onCancel,
-  onCreate,
-}: {
-  busy: boolean;
-  onCancel: () => void;
-  onCreate: (title: string) => void;
-}) {
-  const [title, setTitle] = useState("");
-
-  const submit = () => {
-    if (!title.trim() || busy) {
-      return;
-    }
-    onCreate(title.trim());
-  };
-
-  return (
-    <div className="tk-newlist-form">
-      <input
-        autoFocus
-        className="tk-newlist-input"
-        onChange={(event) => setTitle(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") {
-            event.preventDefault();
-            submit();
-          } else if (event.key === "Escape") {
-            onCancel();
-          }
-        }}
-        placeholder="Name of new list"
-        value={title}
-      />
-      <button className="tk-composer-cancel" onClick={onCancel} type="button">
-        Cancel
-      </button>
-      <button className="tk-composer-save" disabled={busy || !title.trim()} onClick={submit} type="button">
-        {busy ? "Creating…" : "Create"}
-      </button>
-    </div>
-  );
-}
-
-function ContactCreateDialog({
-  busy,
-  onClose,
-  onCreate,
-}: {
-  busy: boolean;
-  onClose: () => void;
-  onCreate: (payload: { name: string; email: string; phone: string; organization: string }) => void;
-}) {
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [phone, setPhone] = useState("");
-  const [organization, setOrganization] = useState("");
-
-  const submit = () => {
-    if (!name.trim() || busy) {
-      return;
-    }
-    onCreate({
-      name: name.trim(),
-      email: email.trim(),
-      phone: phone.trim(),
-      organization: organization.trim(),
-    });
-  };
-
-  return (
-    <div className="ct-dialog-backdrop" onClick={onClose} role="presentation">
-      <div
-        aria-label="Create contact"
-        className="ct-dialog"
-        onClick={(event) => event.stopPropagation()}
-        onKeyDown={(event) => {
-          if (event.key === "Escape") {
-            onClose();
-          }
-        }}
-        role="dialog"
-      >
-        <div className="ct-dialog-head">
-          <h3>Create contact</h3>
-          <button aria-label="Close" className="icon-button" onClick={onClose} type="button">
-            <X aria-hidden="true" size={16} />
-          </button>
-        </div>
-        <label className="ct-field">
-          <span>Name</span>
-          <input
-            autoFocus
-            onChange={(event) => setName(event.target.value)}
-            placeholder="First and last name"
-            value={name}
-          />
-        </label>
-        <label className="ct-field">
-          <span>Email</span>
-          <input
-            onChange={(event) => setEmail(event.target.value)}
-            placeholder="name@example.com"
-            type="email"
-            value={email}
-          />
-        </label>
-        <label className="ct-field">
-          <span>Phone</span>
-          <input onChange={(event) => setPhone(event.target.value)} placeholder="Phone number" value={phone} />
-        </label>
-        <label className="ct-field">
-          <span>Company</span>
-          <input
-            onChange={(event) => setOrganization(event.target.value)}
-            placeholder="Company or organization"
-            value={organization}
-          />
-        </label>
-        <div className="ct-dialog-actions">
-          <button className="tk-composer-cancel" onClick={onClose} type="button">
-            Cancel
-          </button>
-          <button className="tk-composer-save" disabled={busy || !name.trim()} onClick={submit} type="button">
-            {busy ? "Saving…" : "Save"}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function genericPanelStringList(item: GenericPanelRow, key: string): string[] {
-  const value = item[key];
-  return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
-}
-
-function genericPanelString(item: GenericPanelRow, key: string): string | null {
-  const value = item[key];
-  if (typeof value === "string") {
-    return value;
-  }
-  if (typeof value === "number") {
-    return String(value);
-  }
-  return null;
-}
-
-function genericPanelBoolean(item: GenericPanelRow, key: string): boolean {
-  return item[key] === true;
-}
-
-function formatGenericPanelDate(value: string | null | undefined): string {
-  if (!value) {
-    return "No date";
-  }
-
-  const timestamp = new Date(value);
-  if (Number.isNaN(timestamp.getTime())) {
-    return value;
-  }
-
-  return timestamp.toLocaleString([], {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
-}
-
-function formatGenericPanelValue(
-  column: GenericPanelColumn | null | undefined,
-  item: GenericPanelRow | null | undefined,
-): string | null {
-  if (!column || !item) {
-    return null;
-  }
-
-  const value = genericPanelString(item, column.key);
-  if (!value) {
-    return null;
-  }
-
-  return column.format === "date" ? formatGenericPanelDate(value) : value;
-}
-
-function buildTaskSelectionItem(task: GenericPanelRow): Record<string, unknown> {
-  return {
-    kind: "tasks.task",
-    id: task.id,
-    title: genericPanelString(task, "title"),
-    status: genericPanelString(task, "status"),
-    due: genericPanelString(task, "due"),
-    updated: genericPanelString(task, "updated"),
-    notes: genericPanelString(task, "notes"),
-    tasklist_id: genericPanelString(task, "tasklist_id"),
-    tasklist_title: genericPanelString(task, "tasklist_title"),
-    completed: genericPanelString(task, "completed"),
-    assignment_surface: genericPanelString(task, "assignment_surface"),
-    assignment_link: genericPanelString(task, "assignment_link"),
-    web_view_link: genericPanelString(task, "web_view_link"),
-  };
-}
-
-function buildGenericPanelSelectionItem(service: GenericPanelService, item: GenericPanelRow): Record<string, unknown> {
-  if (service === "tasks") {
-    return buildTaskSelectionItem(item);
-  }
-
-  if (service === "people") {
-    return {
-      kind: "people.person",
-      id: item.id,
-      resource_name: genericPanelString(item, "resource_name"),
-      name: genericPanelString(item, "name"),
-      email: genericPanelString(item, "email"),
-      organization: genericPanelString(item, "organization"),
-      phone: genericPanelString(item, "phone"),
-    };
-  }
-
-  if (service === "classroom") {
-    return {
-      kind: "classroom.course",
-      id: item.id,
-      name: genericPanelString(item, "name"),
-      section: genericPanelString(item, "section"),
-      state: genericPanelString(item, "state"),
-      owner_id: genericPanelString(item, "owner_id"),
-      alternate_link: genericPanelString(item, "alternate_link"),
-    };
-  }
-
-  if (service === "chat") {
-    return {
-      kind: "chat.space",
-      id: item.id,
-      resource_name: genericPanelString(item, "resource_name"),
-      display_name: genericPanelString(item, "display_name"),
-      space_type: genericPanelString(item, "space_type"),
-      history_state: genericPanelString(item, "history_state"),
-      space_uri: genericPanelString(item, "space_uri"),
-    };
-  }
-
-  return {
-    kind: `${service}.file`,
-    id: item.id,
-    title: genericPanelString(item, "title"),
-    mime_type: genericPanelString(item, "mime_type"),
-    modified: genericPanelString(item, "modified"),
-    owner: genericPanelString(item, "owner"),
-    web_view_link: genericPanelString(item, "web_view_link"),
-    preview_link: genericPanelString(item, "preview_link"),
-  };
-}
-
-function genericPanelCollectionId(service: GenericPanelService, item: GenericPanelRow): string | null {
-  if (service === "tasks") {
-    return genericPanelString(item, "tasklist_id");
-  }
-
-  return null;
-}
 
 const SESSION_PAGE_SIZE = 20;
 const GMAIL_MODIFY_SCOPE = "https://www.googleapis.com/auth/gmail.modify";
@@ -978,23 +159,18 @@ const CALENDAR_SCOPES = [
 ];
 const CALENDAR_READ_SCOPE = "https://www.googleapis.com/auth/calendar.readonly";
 const DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file";
-const CONTACTS_SCOPE = "https://www.googleapis.com/auth/contacts";
-const CONTACTS_READ_SCOPE = "https://www.googleapis.com/auth/contacts.readonly";
-const CLASSROOM_COURSES_SCOPE = "https://www.googleapis.com/auth/classroom.courses.readonly";
 const CLASSROOM_TEACHER_SCOPES = [
   "https://www.googleapis.com/auth/classroom.coursework.students.readonly",
   "https://www.googleapis.com/auth/classroom.rosters.readonly",
   "https://www.googleapis.com/auth/classroom.profile.emails",
   "https://www.googleapis.com/auth/classroom.profile.photos",
 ];
-const CHAT_SPACES_SCOPE = "https://www.googleapis.com/auth/chat.spaces.readonly";
 const CHAT_SCOPES = [
   CHAT_SPACES_SCOPE,
   "https://www.googleapis.com/auth/chat.memberships.readonly",
   "https://www.googleapis.com/auth/chat.messages.readonly",
   "https://www.googleapis.com/auth/chat.messages.create",
 ];
-const TASKS_SCOPE = "https://www.googleapis.com/auth/tasks";
 const SCOPE_ALIAS_GROUPS: string[][] = [
   ["email", "https://www.googleapis.com/auth/userinfo.email"],
   ["profile", "https://www.googleapis.com/auth/userinfo.profile"],
@@ -1345,15 +521,6 @@ export default function App() {
   const [pendingSearchFocus, setPendingSearchFocus] = useState(false);
   const [sessionSearch, setSessionSearch] = useState("");
   const [draft, setDraft] = useState("");
-  const [clCourses, setClCourses] = useState<GenericPanelRow[]>([]);
-  const [clCoursesLoading, setClCoursesLoading] = useState(false);
-  const [clActiveCourse, setClActiveCourse] = useState<GenericPanelRow | null>(null);
-  const [clDetailLoading, setClDetailLoading] = useState(false);
-  const [clDetailFetchedAt, setClDetailFetchedAt] = useState<string | null>(null);
-  const [clTab, setClTab] = useState<"stream" | "classwork" | "people">("stream");
-  const [clExpandedWorkId, setClExpandedWorkId] = useState<string | null>(null);
-  const [clShowArchived, setClShowArchived] = useState(false);
-  const [clError, setClError] = useState<string | null>(null);
   const error = useAuthStore((state) => state.error);
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [oauthConfigured, setOauthConfigured] = useState(false);
@@ -1374,38 +541,6 @@ export default function App() {
   const recommendedScopes = useAuthStore((state) => state.recommendedScopes);
   const refresh = useAuthStore((state) => state.refresh);
   const grantedScopes = useAuthStore((state) => state.scopes);
-  const [genericPanel, setGenericPanel] = useState<GenericPanelState>(() => createEmptyGenericPanelState());
-  const [genericPanelRefreshNonce, setGenericPanelRefreshNonce] = useState(0);
-  // Docs/Sheets/Slides editor-home shell
-  const [editorsSearchDraft, setEditorsSearchDraft] = useState("");
-  const [editorsViewMode, setEditorsViewMode] = useState<"grid" | "list">("grid");
-  const [editorsOwnerFilter, setEditorsOwnerFilter] = useState<"anyone" | "me" | "others">("anyone");
-  const [editorsPreview, setEditorsPreview] = useState<GenericPanelRow | null>(null);
-  const [editorsBusy, setEditorsBusy] = useState<string | null>(null);
-  const [editorsMenuFor, setEditorsMenuFor] = useState<string | null>(null);
-  // Tasks board shell
-  const [tasksBoard, setTasksBoard] = useState<TasksBoardColumn[]>([]);
-  const [tasksBoardLoading, setTasksBoardLoading] = useState(false);
-  const [tasksBoardError, setTasksBoardError] = useState<string | null>(null);
-  const [tasksBusy, setTasksBusy] = useState<string | null>(null);
-  const [tasksComposerFor, setTasksComposerFor] = useState<string | null>(null);
-  const [tasksShowCompleted, setTasksShowCompleted] = useState<Record<string, boolean>>({});
-  const [tasksNewListOpen, setTasksNewListOpen] = useState(false);
-  const [tasksRefreshNonce, setTasksRefreshNonce] = useState(0);
-  const [tasksSearchDraft, setTasksSearchDraft] = useState("");
-  // People / Contacts shell
-  const [peopleSearchDraft, setPeopleSearchDraft] = useState("");
-  const [peopleCreateOpen, setPeopleCreateOpen] = useState(false);
-  const [peopleBusy, setPeopleBusy] = useState<string | null>(null);
-  const [peopleDeleteArmed, setPeopleDeleteArmed] = useState(false);
-  // Chat spaces shell
-  const [chatSpaceFeed, setChatSpaceFeed] = useState<ChatSpaceMessagesResponse | null>(null);
-  const [chatSpaceLoading, setChatSpaceLoading] = useState(false);
-  const [chatSpaceError, setChatSpaceError] = useState<string | null>(null);
-  const [chatComposerDraft, setChatComposerDraft] = useState("");
-  const [chatSendBusy, setChatSendBusy] = useState(false);
-  const [chatSearchDraft, setChatSearchDraft] = useState("");
-  const chatFeedScrollRef = useRef<HTMLDivElement | null>(null);
   const [sessionActionBusy, setSessionActionBusy] = useState<"delete" | "rename" | null>(null);
   const [sessionDeleteConfirming, setSessionDeleteConfirming] = useState(false);
   const [sessionRenameOpen, setSessionRenameOpen] = useState(false);
@@ -1448,7 +583,8 @@ export default function App() {
   // Assistant messages that arrived during this view of the session get a
   // one-shot reveal animation; history rendered on session load does not.
   const revealMessageIdsRef = useRef(new Set<string>());
-  const activeGenericPanelService = isGenericPanelService(activeService) ? activeService : null;
+  const panels = useWorkspacePanels(activeService, status, grantedScopes, formatWorkspaceError);
+  const { activeGenericPanelService } = panels;
 
   // Chat-actions (···) menu: close on outside click / Escape, with listeners attached
   // only while the menu is open (avoid leaking document listeners).
@@ -1491,18 +627,6 @@ export default function App() {
     };
   }, [chatActionsMenuOpen]);
 
-  useEffect(() => {
-    if (!editorsPreview) {
-      return undefined;
-    }
-    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setEditorsPreview(null);
-      }
-    };
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [editorsPreview]);
 
   // Reset the chat-options menu when switching conversations.
   useEffect(() => {
@@ -1563,7 +687,8 @@ export default function App() {
     }
 
     const handleKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (document.querySelector(".gmail-compose-card, .cal-dialog, .cal-popover, .dr-preview-overlay, .dr-dialog")) return;
+      if (document.querySelector(".gmail-compose-card, .cal-dialog, .cal-popover, .dr-preview-overlay, .dr-dialog, dialog[open]")) return;
+      if (event.key === "Escape" && document.querySelector(".pb-preview")) return;
       if (event.key === "Escape") {
         setTabletSheetOpen(false);
         return;
@@ -1598,6 +723,7 @@ export default function App() {
 
     const handleFocusIn = (event: FocusEvent) => {
       const panel = workspacePanelRef.current;
+      if (document.querySelector("dialog[open]")) return;
       if (!panel || !(event.target instanceof Node) || panel.contains(event.target)) {
         return;
       }
@@ -1694,9 +820,9 @@ export default function App() {
         if (!isDisposed) {
           setHealthError(null);
         }
-      } catch (requestError) {
+      } catch {
         if (!isDisposed) {
-          setHealthError(requestError instanceof Error ? requestError.message : "Unable to reach the backend.");
+          setHealthError("Unable to reach the backend.");
         }
       }
     })();
@@ -1723,7 +849,6 @@ export default function App() {
       setConfirmationBusy(null);
       setConfirmationDraft({ to: "", subject: "", body: "" });
       setDraft("");
-      setGenericPanel(createEmptyGenericPanelState());
       return () => {
         isDisposed = true;
       };
@@ -1775,9 +900,9 @@ export default function App() {
           setChatError(null);
           void loadActions().catch(() => {});
         }
-      } catch (requestError) {
+      } catch {
         if (!isDisposed) {
-          setChatError(requestError instanceof Error ? requestError.message : "Unable to load chat sessions.");
+          setChatError("Unable to load chat sessions.");
         }
       } finally {
         if (!isDisposed) {
@@ -1831,8 +956,8 @@ export default function App() {
           setActiveSession(detail);
           syncSessionPath(detail.session.id, "replace");
           setChatError(null);
-        } catch (requestError) {
-          setChatError(requestError instanceof Error ? requestError.message : "Unable to open the selected conversation.");
+        } catch {
+          setChatError("Unable to open the selected conversation.");
         } finally {
           setChatBootstrapping(false);
         }
@@ -1873,261 +998,8 @@ export default function App() {
     return () => window.removeEventListener("resize", clampWidth);
   }, [conversationsCollapsed, servicePaneCollapsed, viewportTier]);
 
-  // Service switch: searches, drafts, menus, and the grounded selection are
-  // all per-service, so none of them may leak into the next panel.
-  useEffect(() => {
-    setEditorsSearchDraft("");
-    setEditorsMenuFor(null);
-    setEditorsPreview(null);
-    setPeopleSearchDraft("");
-    setPeopleDeleteArmed(false);
-    setPeopleCreateOpen(false);
-    setTasksSearchDraft("");
-    setTasksComposerFor(null);
-    setTasksNewListOpen(false);
-    setChatSearchDraft("");
-    setChatComposerDraft("");
-    setGenericPanel((current) => ({
-      ...current,
-      query: "",
-      activeCollectionId: null,
-      activeItem: null,
-      activeItemFetchedAt: null,
-      selectedRowIds: [],
-    }));
-  }, [activeService]);
-
-  useEffect(() => {
-    let isDisposed = false;
-
-    if (status !== "authenticated") {
-      setGenericPanel(createEmptyGenericPanelState());
-      return () => {
-        isDisposed = true;
-      };
-    }
-
-    // Tasks renders a multi-list board; its own effect fetches every list in
-    // parallel and mirrors the result into genericPanel for grounding.
-    if (!activeGenericPanelService || activeGenericPanelService === "tasks") {
-      return () => {
-        isDisposed = true;
-      };
-    }
-
-    const hasGenericPanelAccess = activeGenericPanelService === "people"
-      ? grantedScopes.includes(CONTACTS_SCOPE) || grantedScopes.includes(CONTACTS_READ_SCOPE)
-      : activeGenericPanelService === "classroom"
-        ? grantedScopes.includes(CLASSROOM_COURSES_SCOPE)
-      : activeGenericPanelService === "chat"
-        ? grantedScopes.includes(CHAT_SPACES_SCOPE)
-      : genericPanelNeedsDriveScope(activeGenericPanelService)
-        ? grantedScopes.includes(DRIVE_FULL_SCOPE)
-        : false;
-
-    if (!hasGenericPanelAccess) {
-      setGenericPanel((current) => ({
-        ...createEmptyGenericPanelState(),
-        query: current.query,
-      }));
-      return () => {
-        isDisposed = true;
-      };
-    }
-
-    setGenericPanel((current) => ({
-      ...current,
-      loading: true,
-      activeItem: null,
-      activeItemFetchedAt: null,
-      error: null,
-      selectedRowIds: [],
-    }));
-
-    void (async () => {
-      try {
-        const [config, listing] = await Promise.all([
-          fetchGenericPanelConfig(activeGenericPanelService),
-          fetchGenericPanelRows(activeGenericPanelService, {
-            collectionId: genericPanel.activeCollectionId,
-            query: genericPanel.query || undefined,
-            owner:
-              genericPanelNeedsDriveScope(activeGenericPanelService) && editorsOwnerFilter !== "anyone"
-                ? editorsOwnerFilter
-                : undefined,
-          }),
-        ]);
-        const activeCollectionId = listing.active_collection_id ?? null;
-
-        if (!isDisposed) {
-          setGenericPanel((current) => ({
-            ...current,
-            config,
-            rows: listing.rows,
-            collections: listing.collections,
-            activeCollectionId,
-            loading: false,
-            error: null,
-            selectedRowIds: [],
-          }));
-        }
-      } catch (requestError) {
-        if (!isDisposed) {
-          const panelError = formatWorkspaceError(requestError, `Unable to load ${activeGenericPanelService}.`);
-          setGenericPanel((current) => ({
-            ...current,
-            loading: false,
-            error: panelError,
-          }));
-        }
-      } finally {
-        if (!isDisposed) {
-          setGenericPanel((current) => ({
-            ...current,
-            loading: false,
-          }));
-        }
-      }
-    })();
-
-    return () => {
-      isDisposed = true;
-    };
-  }, [activeGenericPanelService, editorsOwnerFilter, genericPanel.activeCollectionId, genericPanel.query, genericPanelRefreshNonce, grantedScopes, status, formatWorkspaceError]);
-
-  // Tasks board: fetch every task list in parallel (like the calendar's
-  // multi-calendar fetch) and keep genericPanel mirrored so selection
-  // grounding and the chat context chip keep working unchanged.
-  useEffect(() => {
-    let isDisposed = false;
-
-    if (status !== "authenticated" || activeService !== "tasks") {
-      setTasksBoard([]);
-      setTasksBoardError(null);
-      return () => {
-        isDisposed = true;
-      };
-    }
-
-    if (!grantedScopes.includes(TASKS_SCOPE)) {
-      setTasksBoard([]);
-      return () => {
-        isDisposed = true;
-      };
-    }
-
-    setTasksBoardLoading(true);
-    setGenericPanel((current) => ({
-      ...current,
-      activeItem: null,
-      activeItemFetchedAt: null,
-      selectedRowIds: [],
-    }));
-    const query = genericPanel.query || undefined;
-
-    void (async () => {
-      try {
-        const [config, firstListing] = await Promise.all([
-          fetchGenericPanelConfig("tasks"),
-          fetchGenericPanelRows("tasks", { query }),
-        ]);
-        const collections = firstListing.collections;
-        const firstCollectionId = firstListing.active_collection_id ?? collections[0]?.id ?? null;
-        const restListings = await Promise.all(
-          collections
-            .filter((collection) => collection.id !== firstCollectionId)
-            .map(async (collection) => ({
-              id: collection.id,
-              listing: await fetchGenericPanelRows("tasks", { collectionId: collection.id, query }),
-            })),
-        );
-        const columns: TasksBoardColumn[] = collections.map((collection) => ({
-          id: collection.id,
-          label: collection.label,
-          tasks:
-            collection.id === firstCollectionId
-              ? firstListing.rows
-              : restListings.find((entry) => entry.id === collection.id)?.listing.rows ?? [],
-        }));
-
-        if (!isDisposed) {
-          setTasksBoard(columns);
-          setTasksBoardError(null);
-          setGenericPanel((current) => ({
-            ...current,
-            config,
-            rows: columns.flatMap((column) => column.tasks),
-            collections,
-            activeCollectionId: firstCollectionId,
-            loading: false,
-            error: null,
-          }));
-        }
-      } catch (requestError) {
-        if (!isDisposed) {
-          setTasksBoardError(formatWorkspaceError(requestError, "Unable to load Tasks."));
-        }
-      } finally {
-        if (!isDisposed) {
-          setTasksBoardLoading(false);
-        }
-      }
-    })();
-
-    return () => {
-      isDisposed = true;
-    };
-  }, [activeService, genericPanel.query, grantedScopes, status, tasksRefreshNonce, formatWorkspaceError]);
-
-  // Chat space feed: load history when a space is opened in the chat shell.
-  useEffect(() => {
-    let isDisposed = false;
-    const spaceId = activeService === "chat" ? genericPanel.activeItem?.id ?? null : null;
-
-    if (status !== "authenticated" || !spaceId) {
-      setChatSpaceFeed(null);
-      setChatSpaceError(null);
-      return () => {
-        isDisposed = true;
-      };
-    }
-
-    setChatSpaceLoading(true);
-    void (async () => {
-      try {
-        const feed = await fetchChatSpaceMessages(String(spaceId));
-        if (!isDisposed) {
-          setChatSpaceFeed(feed);
-          setChatSpaceError(null);
-        }
-      } catch (requestError) {
-        if (!isDisposed) {
-          setChatSpaceFeed(null);
-          setChatSpaceError(
-            formatWorkspaceError(requestError, "Unable to load this conversation."),
-          );
-        }
-      } finally {
-        if (!isDisposed) {
-          setChatSpaceLoading(false);
-        }
-      }
-    })();
-
-    return () => {
-      isDisposed = true;
-    };
-  }, [activeService, genericPanel.activeItem?.id, status, formatWorkspaceError]);
-
-  // Keep the chat feed pinned to the latest message, like chat.google.com.
-  useEffect(() => {
-    const scroller = chatFeedScrollRef.current;
-    if (scroller) {
-      scroller.scrollTop = scroller.scrollHeight;
-    }
-  }, [chatSpaceFeed?.space_id, chatSpaceFeed?.messages.length]);
-
   const pendingConfirmation = activeSession?.pending_confirmation ?? null;
+  const hasPendingConfirmation = Boolean(pendingConfirmation);
   const confirmationEditableFields = pendingConfirmation?.preview.editable_fields ?? [];
   const isEditableConfirmation = confirmationEditableFields.length > 0;
   const confirmationSupportsRecipients = confirmationEditableFields.includes("to");
@@ -2145,7 +1017,7 @@ export default function App() {
   useEffect(() => {
     setConfirmationDraft(buildConfirmationDraft(pendingConfirmation?.preview));
     setDestructiveConfirmed(false);
-  }, [pendingConfirmation?.id]);
+  }, [pendingConfirmation?.id, pendingConfirmation?.preview]);
 
   useEffect(() => {
     stickToBottomRef.current = true;
@@ -2225,7 +1097,7 @@ export default function App() {
       transcriptBottomAnchorRef.current?.scrollIntoView({ block: "end" });
     });
     return () => cancelAnimationFrame(frame);
-  }, [activeSession?.session.id, activeSession?.messages.length, chatBusy, Boolean(pendingConfirmation)]);
+  }, [activeSession?.session.id, activeSession?.messages.length, chatBusy, hasPendingConfirmation]);
 
   useEffect(() => {
     setSessionTitleDraft(activeSession?.session.title ?? "");
@@ -2337,8 +1209,8 @@ export default function App() {
       });
       setSessionRenameOpen(false);
       setChatError(null);
-    } catch (requestError) {
-      setChatError(requestError instanceof Error ? requestError.message : "Unable to rename the conversation.");
+    } catch {
+      setChatError("Unable to rename the conversation.");
     } finally {
       setSessionActionBusy(null);
     }
@@ -2367,8 +1239,8 @@ export default function App() {
         setSessions([session]);
         activateSession(detail, "replace");
       }
-    } catch (requestError) {
-      setChatError(requestError instanceof Error ? requestError.message : "Unable to delete the conversation.");
+    } catch {
+      setChatError("Unable to delete the conversation.");
     } finally {
       setSessionActionBusy(null);
     }
@@ -2381,8 +1253,8 @@ export default function App() {
       const detail = await fetchSession(sessionId);
       activateSession(detail);
       setChatError(null);
-    } catch (requestError) {
-      setChatError(requestError instanceof Error ? requestError.message : "Unable to open the selected conversation.");
+    } catch {
+      setChatError("Unable to open the selected conversation.");
     } finally {
       setChatBootstrapping(false);
     }
@@ -2404,8 +1276,8 @@ export default function App() {
           : currentSession,
       );
       setChatError(null);
-    } catch (requestError) {
-      setChatError(requestError instanceof Error ? requestError.message : "Unable to rename the conversation.");
+    } catch {
+      setChatError("Unable to rename the conversation.");
     }
   };
 
@@ -2428,8 +1300,8 @@ export default function App() {
           activateSession(detail, "replace");
         }
       }
-    } catch (requestError) {
-      setChatError(requestError instanceof Error ? requestError.message : "Unable to delete the conversation.");
+    } catch {
+      setChatError("Unable to delete the conversation.");
     }
   };
 
@@ -2447,8 +1319,8 @@ export default function App() {
       const detail = await fetchSession(session.id);
       activateSession(detail);
       setChatError(null);
-    } catch (requestError) {
-      setChatError(requestError instanceof Error ? requestError.message : "Unable to start a new conversation.");
+    } catch {
+      setChatError("Unable to start a new conversation.");
     } finally {
       setChatBootstrapping(false);
     }
@@ -2488,356 +1360,6 @@ export default function App() {
     await startNewSession({ preserveActionContext: true });
   };
 
-  useEffect(() => {
-    let isDisposed = false;
-    if (status !== "authenticated" || activeService !== "classroom" || !grantedScopes.includes(CLASSROOM_COURSES_SCOPE)) {
-      return () => {
-        isDisposed = true;
-      };
-    }
-    setClCoursesLoading(true);
-    void (async () => {
-      try {
-        const payload = await fetchGenericPanelRows("classroom");
-        if (!isDisposed) {
-          setClCourses(payload.rows);
-          setClError(null);
-        }
-      } catch (requestError) {
-        if (!isDisposed) {
-          setClError(formatWorkspaceError(requestError, "Unable to load your classes."));
-        }
-      } finally {
-        if (!isDisposed) {
-          setClCoursesLoading(false);
-        }
-      }
-    })();
-    return () => {
-      isDisposed = true;
-    };
-  }, [activeService, grantedScopes, status, formatWorkspaceError]);
-
-  const openClassroomCourse = async (course: GenericPanelRow) => {
-    setClActiveCourse(course);
-    setClTab("stream");
-    setClExpandedWorkId(null);
-    setClDetailFetchedAt(null);
-    setClDetailLoading(true);
-    try {
-      const payload = await fetchGenericPanelDetail("classroom", course.id);
-      setClActiveCourse(payload.item);
-      setClDetailFetchedAt(new Date().toISOString());
-      setClError(null);
-    } catch (requestError) {
-      setClError(formatWorkspaceError(requestError, "Unable to open the course."));
-    } finally {
-      setClDetailLoading(false);
-    }
-  };
-
-  const closeClassroomCourse = () => {
-    setClActiveCourse(null);
-    setClDetailFetchedAt(null);
-    setClExpandedWorkId(null);
-  };
-
-  const openGenericPanelItem = async (item: GenericPanelRow) => {
-    if (!activeGenericPanelService) {
-      return;
-    }
-
-    const collectionId = genericPanelCollectionId(activeGenericPanelService, item);
-    if (activeGenericPanelService === "tasks" && !collectionId) {
-      setGenericPanel((current) => ({
-        ...current,
-        error: "This task is missing its task list identifier.",
-      }));
-      return;
-    }
-
-    setGenericPanel((current) => ({
-      ...current,
-      detailLoading: true,
-    }));
-    try {
-      const detail = await fetchGenericPanelDetail(activeGenericPanelService, item.id, { collectionId });
-      setGenericPanel((current) => ({
-        ...current,
-        activeItem: detail.item,
-        activeItemFetchedAt: new Date().toISOString(),
-        error: null,
-      }));
-    } catch (requestError) {
-      setGenericPanelError(requestError, `Unable to open the selected ${genericPanelServiceSingular(activeGenericPanelService)}.`);
-    } finally {
-      setGenericPanel((current) => ({
-        ...current,
-        detailLoading: false,
-      }));
-    }
-  };
-
-  const toggleGenericPanelSelection = (itemId: string) => {
-    setGenericPanel((current) => ({
-      ...current,
-      selectedRowIds: current.selectedRowIds.includes(itemId)
-        ? current.selectedRowIds.filter((id) => id !== itemId)
-        : [...current.selectedRowIds, itemId],
-    }));
-  };
-
-  const changeGenericPanelCollection = (nextCollectionId: string) => {
-    if (nextCollectionId === genericPanel.activeCollectionId) {
-      return;
-    }
-
-    setGenericPanel((current) => ({
-      ...current,
-      activeCollectionId: nextCollectionId,
-      activeItem: null,
-      selectedRowIds: [],
-    }));
-  };
-
-  const setGenericPanelError = (requestError: unknown, fallback: string) => {
-    const panelError = formatWorkspaceError(requestError, fallback);
-    setGenericPanel((current) => ({
-      ...current,
-      error: panelError,
-    }));
-  };
-
-  const refreshGenericPanel = () => setGenericPanelRefreshNonce((nonce) => nonce + 1);
-
-  // --- Docs/Sheets/Slides handlers -----------------------------------------
-
-  const openEditorsItem = (item: GenericPanelRow) => {
-    setEditorsMenuFor(null);
-    setEditorsPreview(item);
-    void openGenericPanelItem(item);
-  };
-
-  const runEditorsCreateBlank = async () => {
-    if (!activeGenericPanelService || !(activeGenericPanelService in EDITOR_SERVICE_META)) {
-      return;
-    }
-    const meta = EDITOR_SERVICE_META[activeGenericPanelService as EditorService];
-    setEditorsBusy(`Creating ${meta.singular}…`);
-    try {
-      const created = await createEditorFile(activeGenericPanelService);
-      const link = genericPanelString(created.item, "web_view_link");
-      if (link) {
-        window.open(link, "_blank", "noopener");
-      }
-      refreshGenericPanel();
-    } catch (requestError) {
-      setGenericPanelError(requestError, `Unable to create the ${meta.singular}.`);
-    } finally {
-      setEditorsBusy(null);
-    }
-  };
-
-  const runEditorsTrash = async (item: GenericPanelRow) => {
-    setEditorsMenuFor(null);
-    setEditorsBusy("Moving to bin…");
-    try {
-      await setDriveFileTrashed(item.id, true);
-      if (editorsPreview?.id === item.id) {
-        setEditorsPreview(null);
-      }
-      refreshGenericPanel();
-    } catch (requestError) {
-      setGenericPanelError(requestError, "Unable to move the file to the bin.");
-    } finally {
-      setEditorsBusy(null);
-    }
-  };
-
-  const submitEditorsSearch = () => {
-    setGenericPanel((current) => ({ ...current, query: editorsSearchDraft.trim() }));
-  };
-
-  const clearEditorsSearch = () => {
-    setEditorsSearchDraft("");
-    setGenericPanel((current) => ({ ...current, query: "" }));
-  };
-
-  // --- Tasks handlers -------------------------------------------------------
-
-  const refreshTasksBoard = () => setTasksRefreshNonce((nonce) => nonce + 1);
-
-  const runTaskCreate = async (tasklistId: string, payload: { title: string; notes: string; due: string }) => {
-    setTasksBusy("Adding task…");
-    try {
-      await createTask(tasklistId, payload);
-      setTasksComposerFor(null);
-      refreshTasksBoard();
-    } catch (requestError) {
-      setTasksBoardError(formatWorkspaceError(requestError, "Unable to add the task."));
-    } finally {
-      setTasksBusy(null);
-    }
-  };
-
-  const runTaskToggle = async (item: GenericPanelRow) => {
-    const tasklistId = genericPanelString(item, "tasklist_id");
-    if (!tasklistId) {
-      return;
-    }
-    const completed = genericPanelString(item, "status") !== "completed";
-    // Flip locally first so the circle answers immediately, like Tasks.
-    setTasksBoard((columns) =>
-      columns.map((column) =>
-        column.id === tasklistId
-          ? {
-              ...column,
-              tasks: column.tasks.map((task) =>
-                task.id === item.id ? { ...task, status: completed ? "completed" : "needsAction" } : task,
-              ),
-            }
-          : column,
-      ),
-    );
-    try {
-      await setTaskCompleted(tasklistId, item.id, completed);
-      refreshTasksBoard();
-    } catch (requestError) {
-      setTasksBoardError(formatWorkspaceError(requestError, "Unable to update the task."));
-      refreshTasksBoard();
-    }
-  };
-
-  const runTaskDelete = async (item: GenericPanelRow) => {
-    const tasklistId = genericPanelString(item, "tasklist_id");
-    if (!tasklistId) {
-      return;
-    }
-    setTasksBusy("Deleting task…");
-    try {
-      await deleteTask(tasklistId, item.id);
-      refreshTasksBoard();
-    } catch (requestError) {
-      setTasksBoardError(formatWorkspaceError(requestError, "Unable to delete the task."));
-    } finally {
-      setTasksBusy(null);
-    }
-  };
-
-  const runTaskListCreate = async (title: string) => {
-    setTasksBusy("Creating list…");
-    try {
-      await createTaskList(title);
-      setTasksNewListOpen(false);
-      refreshTasksBoard();
-    } catch (requestError) {
-      setTasksBoardError(formatWorkspaceError(requestError, "Unable to create the list."));
-    } finally {
-      setTasksBusy(null);
-    }
-  };
-
-  // --- People handlers ------------------------------------------------------
-
-  const runContactCreate = async (payload: { name: string; email: string; phone: string; organization: string }) => {
-    setPeopleBusy("Saving contact…");
-    try {
-      await createContact(payload);
-      setPeopleCreateOpen(false);
-      refreshGenericPanel();
-    } catch (requestError) {
-      setGenericPanelError(requestError, "Unable to save the contact.");
-    } finally {
-      setPeopleBusy(null);
-    }
-  };
-
-  const runContactDelete = async (item: GenericPanelRow) => {
-    if (!peopleDeleteArmed) {
-      setPeopleDeleteArmed(true);
-      return;
-    }
-    setPeopleDeleteArmed(false);
-    setPeopleBusy("Deleting contact…");
-    try {
-      await deleteContact(item.id);
-      setGenericPanel((current) => ({ ...current, activeItem: null, activeItemFetchedAt: null }));
-      refreshGenericPanel();
-    } catch (requestError) {
-      setGenericPanelError(requestError, "Unable to delete the contact.");
-    } finally {
-      setPeopleBusy(null);
-    }
-  };
-
-  const openPersonItem = (person: GenericPanelRow) => {
-    setPeopleDeleteArmed(false);
-    const resourceName = genericPanelString(person, "resource_name") ?? "";
-    if (resourceName.startsWith("people/")) {
-      void openGenericPanelItem(person);
-      return;
-    }
-    // "Other contacts" aren't addressable via people.get; the row already
-    // carries everything the list view knows, so show it directly.
-    setGenericPanel((current) => ({
-      ...current,
-      activeItem: person,
-      activeItemFetchedAt: new Date().toISOString(),
-    }));
-  };
-
-  const submitPeopleSearch = () => {
-    setPeopleDeleteArmed(false);
-    setGenericPanel((current) => ({ ...current, query: peopleSearchDraft.trim(), activeItem: null }));
-  };
-
-  const clearPeopleSearch = () => {
-    setPeopleSearchDraft("");
-    setGenericPanel((current) => ({ ...current, query: "" }));
-  };
-
-  // --- Chat handlers --------------------------------------------------------
-
-  const openChatSpace = (item: GenericPanelRow) => {
-    if (genericPanel.activeItem?.id === item.id) {
-      return;
-    }
-    setChatSpaceFeed(null);
-    setChatComposerDraft("");
-    // The rail row already carries the full space payload (name, type, uri,
-    // history state); the feed endpoint refreshes the rest, so skip the
-    // spaces.get round-trip entirely.
-    setGenericPanel((current) => ({
-      ...current,
-      activeItem: item,
-      activeItemFetchedAt: new Date().toISOString(),
-    }));
-  };
-
-  const runChatSend = async () => {
-    const spaceId = genericPanel.activeItem?.id;
-    const text = chatComposerDraft.trim();
-    if (!spaceId || !text || chatSendBusy) {
-      return;
-    }
-    setChatSendBusy(true);
-    try {
-      const message = await sendChatSpaceMessage(String(spaceId), text);
-      setChatComposerDraft("");
-      setChatSpaceFeed((feed) => {
-        if (!feed) {
-          return feed;
-        }
-        const selfName = feed.members.find((member) => member.is_self)?.display_name ?? null;
-        return { ...feed, messages: [...feed.messages, { ...message, sender_name: message.sender_name ?? selfName }] };
-      });
-    } catch (requestError) {
-      setChatSpaceError(formatWorkspaceError(requestError, "Unable to send the message."));
-    } finally {
-      setChatSendBusy(false);
-    }
-  };
-
   const rawContextChip: ChatContextChipInfo | null = (() => {
     if (chatActionThreadContext) {
       return {
@@ -2849,22 +1371,7 @@ export default function App() {
       };
     }
 
-    const readPanelTitle = (item: GenericPanelRow | null | undefined, fallback: string) => {
-      if (!item) return fallback;
-      const candidate = item.title ?? item.name ?? item.subject;
-      return typeof candidate === "string" && candidate.trim() ? candidate.trim() : fallback;
-    };
-
-    if (activeService === "classroom") {
-      if (!clActiveCourse) return null;
-      return {
-        key: `classroom:${clActiveCourse.id}`,
-        service: "classroom",
-        label: readPanelTitle(clActiveCourse, "Classroom course"),
-        dismissLabel: "Dismiss Classroom context",
-        clearKind: "dismiss",
-      };
-    }
+    if (panels.contextChip) return panels.contextChip;
 
     if (activeService === "calendar" && activeCalendarEvent) {
       const startDate = activeCalendarEvent.start ? new Date(activeCalendarEvent.start) : null;
@@ -2911,42 +1418,6 @@ export default function App() {
           service: "drive",
           label: activeDriveFile.name,
           dismissLabel: "Dismiss Drive file context",
-          clearKind: "dismiss",
-        };
-      }
-      return null;
-    }
-
-    if (activeGenericPanelService) {
-      const serviceTitle =
-        WORKSPACE_SERVICES.find((service) => service.id === activeGenericPanelService)?.label ?? "Workspace";
-      if (genericPanel.selectedRowIds.length > 0) {
-        const label =
-          genericPanel.selectedRowIds.length === 1
-            ? readPanelTitle(
-                genericPanel.activeItem?.id === genericPanel.selectedRowIds[0]
-                  ? genericPanel.activeItem
-                  : genericPanel.rows.find((candidate) => candidate.id === genericPanel.selectedRowIds[0]),
-                `Selected ${genericPanelServiceSingular(activeGenericPanelService)}`,
-              )
-            : `${genericPanel.selectedRowIds.length} ${serviceTitle} items`;
-        return {
-          key: `panel:${activeGenericPanelService}:sel:${genericPanel.selectedRowIds.join(",")}`,
-          service: activeGenericPanelService,
-          label,
-          dismissLabel: `Dismiss ${serviceTitle} context`,
-          clearKind: "selection",
-        };
-      }
-      if (genericPanel.activeItem) {
-        return {
-          key: `panel:${activeGenericPanelService}:open:${genericPanel.activeItem.id}`,
-          service: activeGenericPanelService,
-          label: readPanelTitle(
-            genericPanel.activeItem,
-            `Open ${genericPanelServiceSingular(activeGenericPanelService)}`,
-          ),
-          dismissLabel: `Dismiss ${serviceTitle} context`,
           clearKind: "dismiss",
         };
       }
@@ -3023,26 +1494,7 @@ export default function App() {
         ],
       };
     }
-    // Classroom's native shell: the open course is the selection, and the
-    // already-fetched detail doubles as a panel snapshot for B4 grounding.
-    if (activeService === "classroom") {
-      if (clActiveCourse) {
-        return {
-          active_service: "classroom",
-          selection: [buildGenericPanelSelectionItem("classroom", clActiveCourse)],
-          ...(clDetailFetchedAt
-            ? {
-                panel_snapshot: {
-                  service: "classroom",
-                  fetched_at: clDetailFetchedAt,
-                  payload: clActiveCourse as unknown as Record<string, unknown>,
-                },
-              }
-            : {}),
-        };
-      }
-      return null;
-    }
+    if (panels.viewContext) return panels.viewContext;
 
     if (activeService === "calendar" && activeCalendarEvent) {
       return {
@@ -3076,53 +1528,6 @@ export default function App() {
       }
     }
 
-    // HALLUCINATION_MITIGATION_PLAN.md §5 B4 + post-PR-3 review fix:
-    // attach a panel_snapshot when the user is staring at a classroom
-    // course panel. The backend's _extract_fresh_panel_snapshot wraps
-    // this into a synthetic ToolExecution the present_table validator
-    // can cite, so the LLM doesn't need to re-fetch the same data.
-    const panelSnapshot = (
-      activeGenericPanelService === "classroom"
-      && genericPanel.activeItem
-      && genericPanel.activeItemFetchedAt
-    )
-      ? {
-          service: "classroom",
-          fetched_at: genericPanel.activeItemFetchedAt,
-          payload: genericPanel.activeItem as unknown as Record<string, unknown>,
-        }
-      : undefined;
-
-    if (activeGenericPanelService) {
-      if (genericPanel.selectedRowIds.length > 0) {
-        const selection = genericPanel.selectedRowIds
-          .map((itemId) => {
-            if (genericPanel.activeItem?.id === itemId) {
-              return buildGenericPanelSelectionItem(activeGenericPanelService, genericPanel.activeItem);
-            }
-
-            const item = genericPanel.rows.find((candidate) => candidate.id === itemId);
-            return item ? buildGenericPanelSelectionItem(activeGenericPanelService, item) : null;
-          })
-          .filter((item): item is Record<string, unknown> => item !== null);
-
-        if (selection.length > 0) {
-          return {
-            active_service: activeGenericPanelService,
-            selection,
-            ...(panelSnapshot ? { panel_snapshot: panelSnapshot } : {}),
-          };
-        }
-      }
-
-      if (genericPanel.activeItem) {
-        return {
-          active_service: activeGenericPanelService,
-          selection: [buildGenericPanelSelectionItem(activeGenericPanelService, genericPanel.activeItem)],
-          ...(panelSnapshot ? { panel_snapshot: panelSnapshot } : {}),
-        };
-      }
-    }
 
     if (activeService !== "gmail") return null;
     if (selectedMessageId && activeThread) {
@@ -3194,8 +1599,8 @@ export default function App() {
         setComposerAttachments((current) => [...current, staged]);
       }
       setChatError(null);
-    } catch (requestError) {
-      setChatError(requestError instanceof Error ? requestError.message : "Could not stage the attachment.");
+    } catch {
+      setChatError("Could not stage the attachment.");
     } finally {
       setComposerUploadBusy(false);
     }
@@ -3241,103 +1646,7 @@ export default function App() {
   };
 
 
-  const clStream = (clActiveCourse?.stream as ClassroomStreamPost[] | undefined) ?? [];
-  const clCoursework = (clActiveCourse?.coursework as ClassroomCourseworkItem[] | undefined) ?? [];
-  const clMaterials = (clActiveCourse?.materials as ClassroomMaterial[] | undefined) ?? [];
-  const clTeachers = (clActiveCourse?.teachers as ClassroomPerson[] | undefined) ?? [];
-  const clStudents = (clActiveCourse?.students as ClassroomPerson[] | undefined) ?? [];
-  const clGrade = (clActiveCourse?.grade_summary as ClassroomGradeSummary | undefined) ?? {};
-  const clTeacherById = new Map(clTeachers.map((person) => [person.user_id ?? "", person]));
-  const clUpcoming = clCoursework
-    .filter((work) => {
-      if (!work.due) return false;
-      const due = new Date(work.due).getTime();
-      return !Number.isNaN(due) && due >= Date.now();
-    })
-    .sort((a, b) => new Date(a.due ?? 0).getTime() - new Date(b.due ?? 0).getTime())
-    .slice(0, 4);
-
-  // Real Classroom keeps active classes on Home and archived ones under a
-  // separate "Archived classes" view; the API's courseState lets us do the
-  // same so the home grid isn't 9 archived courses deep.
-  const clActiveCourses = clCourses.filter(
-    (course) => String(course.state ?? "ACTIVE").toUpperCase() !== "ARCHIVED",
-  );
-  const clArchivedCourses = clCourses.filter(
-    (course) => String(course.state ?? "").toUpperCase() === "ARCHIVED",
-  );
-
-  const renderClassroomCard = (course: GenericPanelRow) => {
-    const ownerName = typeof course.owner_name === "string" ? course.owner_name : null;
-    const ownerPhoto = typeof course.owner_photo_url === "string" ? course.owner_photo_url : null;
-    const courseName = String(course.name ?? "Course");
-    return (
-      <div className="cl-card" key={course.id}>
-        <button className="cl-card-main" onClick={() => void openClassroomCourse(course)} type="button">
-          <span className="cl-card-banner" style={{ background: classroomBannerColor(course.id) }}>
-            <span className="cl-card-heading">
-              <span className="cl-card-name" title={courseName}>
-                {courseName}
-              </span>
-              {typeof course.section === "string" && course.section ? (
-                <span className="cl-card-section">{course.section}</span>
-              ) : null}
-              {ownerName ? <span className="cl-card-teacher">{ownerName}</span> : null}
-            </span>
-            {ownerPhoto ? (
-              <img alt="" className="cl-card-avatar" src={ownerPhoto} />
-            ) : ownerName ? (
-              <span className="cl-card-avatar cl-avatar-fallback" style={{ background: gmailAvatarColor(ownerName) }}>
-                {ownerName.charAt(0).toUpperCase()}
-              </span>
-            ) : null}
-          </span>
-          <span className="cl-card-body" />
-        </button>
-        <span className="cl-card-footer">
-          <button
-            aria-label="Open classwork"
-            className="dr-icon-button"
-            onClick={() => {
-              setClTab("classwork");
-              void openClassroomCourse(course);
-            }}
-            title="Classwork"
-            type="button"
-          >
-            <ClipboardList aria-hidden="true" size={15} />
-          </button>
-          {typeof course.alternate_link === "string" ? (
-            <a
-              aria-label="Open in Classroom"
-              className="dr-icon-button"
-              href={course.alternate_link}
-              rel="noreferrer noopener"
-              target="_blank"
-              title="Open in Classroom"
-            >
-              <ExternalLink aria-hidden="true" size={15} />
-            </a>
-          ) : null}
-        </span>
-      </div>
-    );
-  };
-
   const activeServiceLabel = WORKSPACE_SERVICES.find((service) => service.id === activeService)?.label ?? "Workspace";
-  const genericPanelCurrentCollectionLabel = genericPanel.collections.find((collection) => collection.id === genericPanel.activeCollectionId)?.label
-    ?? activeServiceLabel;
-  const activeEditorService: EditorService | null =
-    activeService === "docs" || activeService === "sheets" || activeService === "slides" ? activeService : null;
-  const chatDmSpaces = activeService === "chat"
-    ? genericPanel.rows.filter((row) => genericPanelString(row, "space_type") === "DIRECT_MESSAGE")
-    : [];
-  const chatGroupSpaces = activeService === "chat"
-    ? genericPanel.rows.filter((row) => genericPanelString(row, "space_type") !== "DIRECT_MESSAGE")
-    : [];
-  const chatActiveSpaceName = chatSpaceFeed?.display_name
-    ?? (genericPanel.activeItem ? genericPanelString(genericPanel.activeItem, "display_name") : null)
-    ?? "Conversation";
   const hasGmailAccess = grantedScopes.includes(GMAIL_MODIFY_SCOPE);
   const canEditCalendar = grantedScopes.includes(CALENDAR_EVENT_SCOPE);
   const hasCalendarAccess = canEditCalendar || grantedScopes.includes(CALENDAR_READ_SCOPE);
@@ -3426,7 +1735,7 @@ export default function App() {
                 scopes: [CONTACTS_SCOPE],
               }
             : null
-        : activeGenericPanelService === "classroom"
+        : activeService === "classroom"
           ? !hasClassroomAccess
             ? {
                 tone: "missing",
@@ -3467,8 +1776,8 @@ export default function App() {
     setChatError(null);
     try {
       await startScopeUpgrade(scopes);
-    } catch (requestError) {
-      setChatError(requestError instanceof Error ? requestError.message : "Unable to start the Google access upgrade.");
+    } catch {
+      setChatError("Unable to start the Google access upgrade.");
       setScopeUpgradeBusy(false);
     }
   };
@@ -3746,10 +2055,8 @@ export default function App() {
       const nextPage = await fetchSessions(SESSION_PAGE_SIZE, sessions.length);
       setSessions((currentSessions) => mergeSessionPages(currentSessions, nextPage));
       setSessionsHasMore(nextPage.length === SESSION_PAGE_SIZE);
-    } catch (requestError) {
-      setChatError(
-        requestError instanceof Error ? requestError.message : "Unable to load older conversations.",
-      );
+    } catch {
+      setChatError("Unable to load older conversations.");
     } finally {
       setSessionsLoadingMore(false);
     }
@@ -3909,10 +2216,10 @@ export default function App() {
     if (
       !needsScopeReconnect &&
       activeServiceScopeNotice &&
-      !dismissedBanners.has(`active-scope:${activeGenericPanelService ?? ""}`)
+      !dismissedBanners.has(`active-scope:${activeService}`)
     ) {
       chatNoticesList.push({
-        id: `active-scope:${activeGenericPanelService ?? ""}`,
+        id: `active-scope:${activeService}`,
         variant: "permission",
         service: activeService,
         title: activeServiceScopeNotice.title,
@@ -3921,11 +2228,11 @@ export default function App() {
         actionBusy: scopeUpgradeBusy,
         onAction: () => void requestServiceScopeUpgrade(activeServiceScopeNotice.scopes),
         dismissLabel: `Dismiss ${activeServiceLabel} access notice`,
-        onDismiss: () => dismissBanner(`active-scope:${activeGenericPanelService ?? ""}`),
+        onDismiss: () => dismissBanner(`active-scope:${activeService}`),
       });
     }
     if (
-      activeGenericPanelService === "classroom" &&
+      activeService === "classroom" &&
       hasClassroomAccess &&
       !hasClassroomTeacherAccess &&
       !dismissedBanners.has("classroom-teacher-scope")
@@ -3975,9 +2282,13 @@ export default function App() {
       });
     }
 
-    const chatNoticeStack = chatNoticesList.length ? (
+    const panelNotice = workspaceVisible && (activeGenericPanelService || activeService === "classroom")
+      ? chatNoticesList.find(item => item.service === activeService)
+      : undefined;
+    const chatNotices = chatNoticesList.filter(item => item !== panelNotice);
+    const chatNoticeStack = chatNotices.length ? (
       <div className="gw-chat-notices">
-        {chatNoticesList.map((notice) => (
+        {chatNotices.map((notice) => (
           <ChatNotice key={notice.id} notice={notice} />
         ))}
       </div>
@@ -4093,6 +2404,12 @@ export default function App() {
       <div className={`gw-shell ${isPhone ? "gw-shell--phone" : ""}`}>
         <SettingsPanel
           open={settingsOpen}
+          theme={themePreference}
+          onTheme={setTheme}
+          name={user?.name ?? ""}
+          email={user?.email ?? ""}
+          onReconnect={() => startScopeUpgrade(recommendedScopes)}
+          onSignOut={signOut}
           onClose={() => setSettingsOpen(false)}
           onAccountDeleted={() => {
             try {
@@ -4153,14 +2470,6 @@ export default function App() {
               {chatError}
             </DismissibleBanner>
           ) : null}
-          {genericPanel.error ? (
-            <DismissibleBanner
-              className="error-banner"
-              onDismiss={() => setGenericPanel((current) => ({ ...current, error: null }))}
-            >
-              {genericPanel.error}
-            </DismissibleBanner>
-          ) : null}
           {gwsUnavailable && !dismissedBanners.has("gws-unavailable") ? (
             <DismissibleBanner
               className="info-banner gws-unavailable-banner"
@@ -4204,10 +2513,10 @@ export default function App() {
               </div>
             </DismissibleBanner>
           ) : null}
-          {!inChatView && !needsScopeReconnect && activeServiceScopeNotice && !dismissedBanners.has(`active-scope:${activeGenericPanelService ?? ""}`) ? (
+          {!activeGenericPanelService && activeService !== "classroom" && !inChatView && !needsScopeReconnect && activeServiceScopeNotice && !dismissedBanners.has(`active-scope:${activeService}`) ? (
             <DismissibleBanner
               className={`info-banner scope-upgrade-banner ${activeServiceScopeNotice.tone === "advisory" ? "advisory" : "missing"}`}
-              onDismiss={() => dismissBanner(`active-scope:${activeGenericPanelService ?? ""}`)}
+              onDismiss={() => dismissBanner(`active-scope:${activeService}`)}
             >
               <div className="scope-upgrade-copy">
                 <strong>{activeServiceScopeNotice.title}</strong>
@@ -4221,29 +2530,6 @@ export default function App() {
                   type="button"
                 >
                   {scopeUpgradeBusy ? "Redirecting..." : activeServiceScopeNotice.buttonLabel}
-                </button>
-              </div>
-            </DismissibleBanner>
-          ) : null}
-          {!inChatView && activeGenericPanelService === "classroom" && hasClassroomAccess && !hasClassroomTeacherAccess && !dismissedBanners.has("classroom-teacher-scope") ? (
-            <DismissibleBanner
-              className="info-banner scope-upgrade-banner advisory"
-              onDismiss={() => dismissBanner("classroom-teacher-scope")}
-            >
-              <div className="scope-upgrade-copy">
-                <strong>Teaching a course?</strong>
-                <p className="panel-copy">
-                  Grant teacher-level Classroom access to view student rosters, grade submissions, and manage student-facing coursework. Student features keep working without this.
-                </p>
-              </div>
-              <div className="scope-upgrade-actions">
-                <button
-                  className="primary-button compact-button"
-                  disabled={scopeUpgradeBusy}
-                  onClick={() => void requestServiceScopeUpgrade(missingClassroomTeacherScopes)}
-                  type="button"
-                >
-                  {scopeUpgradeBusy ? "Redirecting..." : "Grant teacher access"}
                 </button>
               </div>
             </DismissibleBanner>
@@ -4579,1302 +2865,21 @@ export default function App() {
                       }}
                       model={drive}
                     />
-                  ) : activeService === "classroom" ? (
-                    <section className="service-subpanel cl-shell">
-                      {clError ? <p className="cl-error">{clError}</p> : null}
-                      {clActiveCourse ? (
-                        <div className="cl-course">
-                          <div className="cl-course-topbar">
-                            <button className="cl-back" onClick={closeClassroomCourse} type="button">
-                              <ArrowLeft aria-hidden="true" size={15} />
-                              <span>Classes</span>
-                            </button>
-                            {typeof clActiveCourse.alternate_link === "string" ? (
-                              <a
-                                aria-label="Open in Classroom"
-                                className="dr-icon-button"
-                                href={clActiveCourse.alternate_link}
-                                rel="noreferrer noopener"
-                                target="_blank"
-                                title="Open in Classroom"
-                              >
-                                <ExternalLink aria-hidden="true" size={15} />
-                              </a>
-                            ) : null}
-                          </div>
-
-                          <div className="cl-tabs" role="tablist">
-                            {(["stream", "classwork", "people"] as const).map((tab) => (
-                              <button
-                                aria-selected={clTab === tab}
-                                className={`cl-tab ${clTab === tab ? "active" : ""}`}
-                                key={tab}
-                                onClick={() => setClTab(tab)}
-                                role="tab"
-                                type="button"
-                              >
-                                {tab === "stream" ? "Stream" : tab === "classwork" ? "Classwork" : "People"}
-                              </button>
-                            ))}
-                          </div>
-
-                          <div className="cl-banner" style={{ background: classroomBannerColor(clActiveCourse.id) }}>
-                            <div className="cl-banner-text">
-                              <h3 className="cl-banner-name">{String(clActiveCourse.name ?? "Course")}</h3>
-                              {typeof clActiveCourse.section === "string" && clActiveCourse.section ? (
-                                <p className="cl-banner-sub">{clActiveCourse.section}</p>
-                              ) : null}
-                              {typeof clActiveCourse.room === "string" && clActiveCourse.room ? (
-                                <p className="cl-banner-meta">Room {clActiveCourse.room}</p>
-                              ) : null}
-                            </div>
-                          </div>
-
-                          {clDetailLoading ? (
-                            <div className="loading-state">
-                              <div className="loading-line" />
-                              <div className="loading-line short" />
-                              <div className="loading-line" />
-                            </div>
-                          ) : (
-                            <div className="cl-tab-body">
-                              {clTab === "stream" ? (
-                                <div className="cl-stream-layout">
-                                  <aside className="cl-upcoming">
-                                    <h4 className="cl-upcoming-title">Upcoming</h4>
-                                    {clUpcoming.length ? (
-                                      <ul className="cl-upcoming-list">
-                                        {clUpcoming.map((work) => (
-                                          <li key={work.id}>
-                                            <span className="cl-upcoming-name">{work.title}</span>
-                                            <span className="cl-upcoming-due">
-                                              Due {formatClassroomTimestamp(work.due)}
-                                            </span>
-                                          </li>
-                                        ))}
-                                      </ul>
-                                    ) : (
-                                      <p className="cl-upcoming-empty">Woohoo, no work due soon!</p>
-                                    )}
-                                    {clCoursework.length ? (
-                                      <button
-                                        className="cl-upcoming-viewall"
-                                        onClick={() => setClTab("classwork")}
-                                        type="button"
-                                      >
-                                        View all
-                                      </button>
-                                    ) : null}
-                                  </aside>
-
-                                  <div className="cl-stream-main">
-                                    {clStream.length ? (
-                                      clStream.map((post) => {
-                                        const author = post.creator_user_id
-                                          ? clTeacherById.get(post.creator_user_id)
-                                          : undefined;
-                                        return (
-                                          <article className="cl-post" key={post.id}>
-                                            <div className="cl-post-head">
-                                              {author?.photo_url ? (
-                                                <img alt="" className="cl-avatar" src={author.photo_url} />
-                                              ) : (
-                                                <span
-                                                  className="cl-avatar cl-avatar-fallback"
-                                                  style={{ background: gmailAvatarColor(author?.email ?? author?.name ?? "teacher") }}
-                                                >
-                                                  {(author?.name ?? "T").charAt(0).toUpperCase()}
-                                                </span>
-                                              )}
-                                              <div className="cl-post-byline">
-                                                <strong>{author?.name ?? "Teacher"}</strong>
-                                                <span className="cl-post-date">
-                                                  {formatClassroomTimestamp(post.creation_time)}
-                                                </span>
-                                              </div>
-                                              {post.alternate_link ? (
-                                                <a
-                                                  aria-label="Open announcement in Classroom"
-                                                  className="dr-icon-button cl-post-link"
-                                                  href={post.alternate_link}
-                                                  rel="noreferrer noopener"
-                                                  target="_blank"
-                                                  title="Open in Classroom"
-                                                >
-                                                  <ExternalLink aria-hidden="true" size={14} />
-                                                </a>
-                                              ) : null}
-                                            </div>
-                                            {post.text ? <p className="cl-post-text">{post.text}</p> : null}
-                                            <ClassroomAttachmentCards attachments={post.attachments} />
-                                          </article>
-                                        );
-                                      })
-                                    ) : (
-                                      <p className="cl-empty">No announcements yet.</p>
-                                    )}
-                                  </div>
-                                </div>
-                              ) : clTab === "classwork" ? (
-                                <>
-                                  {clGrade.max ? (
-                                    <div className="cl-grade-chip">
-                                      Grade so far: {clGrade.earned ?? 0} / {clGrade.max}
-                                    </div>
-                                  ) : null}
-                                  {clCoursework.length ? (
-                                    clCoursework.map((work) => {
-                                      const expanded = clExpandedWorkId === work.id;
-                                      const submission = work.submission ?? null;
-                                      const graded = submission?.assigned_grade != null;
-                                      const stateChip = graded
-                                        ? `Graded ${submission?.assigned_grade}${work.max_points ? `/${work.max_points}` : ""}`
-                                        : submission?.state === "TURNED_IN"
-                                          ? "Turned in"
-                                          : submission?.late
-                                            ? "Late"
-                                            : submission?.state === "RETURNED"
-                                              ? "Returned"
-                                              : "Assigned";
-                                      return (
-                                        <div className={`cl-work ${expanded ? "expanded" : ""}`} key={work.id}>
-                                          <button
-                                            className="cl-work-row"
-                                            onClick={() => setClExpandedWorkId(expanded ? null : work.id ?? null)}
-                                            type="button"
-                                          >
-                                            <span className="cl-work-icon">
-                                              <ClipboardList aria-hidden="true" size={15} />
-                                            </span>
-                                            <span className="cl-work-title">{work.title}</span>
-                                            <span className={`cl-work-state ${graded || submission?.state === "TURNED_IN" ? "done" : ""}`}>
-                                              {stateChip}
-                                            </span>
-                                            <span className="cl-work-due">
-                                              {work.due ? `Due ${formatClassroomTimestamp(work.due)}` : "No due date"}
-                                            </span>
-                                          </button>
-                                          {expanded ? (
-                                            <div className="cl-work-detail">
-                                              <div className="cl-work-meta">
-                                                {work.max_points != null ? (
-                                                  <span className="cl-work-pill">{work.max_points} points</span>
-                                                ) : null}
-                                                {work.due ? (
-                                                  <span className="cl-work-pill">
-                                                    Due {formatClassroomTimestamp(work.due)}
-                                                  </span>
-                                                ) : null}
-                                                {submission ? (
-                                                  <span className={`cl-work-pill ${graded || submission.state === "TURNED_IN" ? "done" : ""}`}>
-                                                    {graded
-                                                      ? `Grade: ${submission.assigned_grade}${work.max_points ? `/${work.max_points}` : ""}`
-                                                      : `Your work: ${submission.state === "TURNED_IN" ? "Turned in" : submission.late ? "Late" : submission.state === "RETURNED" ? "Returned" : "Assigned"}`}
-                                                  </span>
-                                                ) : null}
-                                              </div>
-                                              {work.description ? (
-                                                <p className="cl-work-desc">{work.description}</p>
-                                              ) : null}
-                                              <ClassroomAttachmentCards attachments={work.attachments} />
-                                              {work.alternate_link ? (
-                                                <a
-                                                  className="cl-work-openlink"
-                                                  href={work.alternate_link}
-                                                  rel="noreferrer noopener"
-                                                  target="_blank"
-                                                >
-                                                  <ExternalLink aria-hidden="true" size={13} /> Open in Classroom
-                                                </a>
-                                              ) : null}
-                                            </div>
-                                          ) : null}
-                                        </div>
-                                      );
-                                    })
-                                  ) : (
-                                    <p className="cl-empty">No classwork posted yet.</p>
-                                  )}
-                                  {clMaterials.length ? (
-                                    <>
-                                      <h4 className="cl-section-label">Materials</h4>
-                                      {clMaterials.map((material) => {
-                                        const expanded = clExpandedWorkId === material.id;
-                                        const hasDetail = Boolean(
-                                          material.description || (material.attachments && material.attachments.length),
-                                        );
-                                        return (
-                                          <div className={`cl-work ${expanded ? "expanded" : ""}`} key={material.id}>
-                                            <button
-                                              className="cl-work-row"
-                                              onClick={() =>
-                                                setClExpandedWorkId(expanded ? null : material.id ?? null)
-                                              }
-                                              type="button"
-                                            >
-                                              <span className="cl-work-icon">
-                                                <BookOpen aria-hidden="true" size={15} />
-                                              </span>
-                                              <span className="cl-work-title">{material.title}</span>
-                                              <span className="cl-work-due">
-                                                {formatClassroomTimestamp(material.creation_time)}
-                                              </span>
-                                            </button>
-                                            {expanded && hasDetail ? (
-                                              <div className="cl-work-detail">
-                                                {material.description ? (
-                                                  <p className="cl-work-desc">{material.description}</p>
-                                                ) : null}
-                                                <ClassroomAttachmentCards attachments={material.attachments} />
-                                              </div>
-                                            ) : null}
-                                          </div>
-                                        );
-                                      })}
-                                    </>
-                                  ) : null}
-                                </>
-                              ) : (
-                                <div className="cl-people">
-                                  <h4 className="cl-people-heading">Teachers</h4>
-                                  {clTeachers.map((person, index) => (
-                                    <div className="cl-person" key={person.user_id ?? index}>
-                                      {person.photo_url ? (
-                                        <img alt="" className="cl-avatar" src={person.photo_url} />
-                                      ) : (
-                                        <span
-                                          className="cl-avatar cl-avatar-fallback"
-                                          style={{ background: gmailAvatarColor(person.email ?? person.name ?? "t") }}
-                                        >
-                                          {(person.name ?? "?").charAt(0).toUpperCase()}
-                                        </span>
-                                      )}
-                                      <span className="cl-person-name">{person.name}</span>
-                                      {person.email ? <span className="cl-person-email">{person.email}</span> : null}
-                                    </div>
-                                  ))}
-                                  <h4 className="cl-people-heading">
-                                    Classmates <span className="cl-people-count">{clStudents.length}</span>
-                                  </h4>
-                                  {clStudents.map((person, index) => (
-                                    <div className="cl-person" key={person.user_id ?? index}>
-                                      {person.photo_url ? (
-                                        <img alt="" className="cl-avatar" src={person.photo_url} />
-                                      ) : (
-                                        <span
-                                          className="cl-avatar cl-avatar-fallback"
-                                          style={{ background: gmailAvatarColor(person.email ?? person.name ?? "s") }}
-                                        >
-                                          {(person.name ?? "?").charAt(0).toUpperCase()}
-                                        </span>
-                                      )}
-                                      <span className="cl-person-name">{person.name}</span>
-                                      {person.email ? <span className="cl-person-email">{person.email}</span> : null}
-                                    </div>
-                                  ))}
-                                  {clStudents.length <= 1 ? (
-                                    <p className="cl-people-note">
-                                      Google's Classroom API only returns your own entry from the student
-                                      roster for this class, so classmates can't be listed here. Teachers
-                                      are always available.
-                                    </p>
-                                  ) : null}
-                                </div>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      ) : (
-                        <div className="cl-home">
-                          <h3 className="cl-home-title">Classes</h3>
-                          {clCoursesLoading && !clCourses.length ? (
-                            <div className="loading-state">
-                              <div className="loading-line" />
-                              <div className="loading-line short" />
-                              <div className="loading-line" />
-                            </div>
-                          ) : clCourses.length ? (
-                            <>
-                              {clActiveCourses.length ? (
-                                <div className="cl-cards">{clActiveCourses.map(renderClassroomCard)}</div>
-                              ) : (
-                                <p className="cl-empty">No active classes — see archived classes below.</p>
-                              )}
-                              {clArchivedCourses.length ? (
-                                <div className="cl-archived">
-                                  <button
-                                    className="cl-archived-toggle"
-                                    onClick={() => setClShowArchived((value) => !value)}
-                                    type="button"
-                                  >
-                                    <ChevronDown
-                                      aria-hidden="true"
-                                      className={`cl-archived-caret ${clShowArchived ? "open" : ""}`}
-                                      size={16}
-                                    />
-                                    Archived classes
-                                    <span className="cl-people-count">{clArchivedCourses.length}</span>
-                                  </button>
-                                  {clShowArchived ? (
-                                    <div className="cl-cards">{clArchivedCourses.map(renderClassroomCard)}</div>
-                                  ) : null}
-                                </div>
-                              ) : null}
-                            </>
-                          ) : (
-                            <div className="chat-empty workspace-empty-state compact-empty-state">
-                              <h3>No classes</h3>
-                              <p className="panel-copy">Active Classroom courses will show up here as cards.</p>
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </section>
-                  ) : activeEditorService ? (
-                    <section className="service-subpanel ed-shell">
-                      <div className="ed-topbar">
-                        <div className="ed-brand">
-                          <EditorTypeIcon service={activeEditorService} size={22} />
-                          <span>{EDITOR_SERVICE_META[activeEditorService].label}</span>
-                        </div>
-                        <form
-                          className="ed-search"
-                          onSubmit={(event) => {
-                            event.preventDefault();
-                            submitEditorsSearch();
-                          }}
-                          role="search"
-                        >
-                          <Search aria-hidden="true" className="ed-search-icon" size={16} />
-                          <input
-                            aria-label={`Search ${EDITOR_SERVICE_META[activeEditorService].plural}`}
-                            className="ed-search-input"
-                            onChange={(event) => setEditorsSearchDraft(event.target.value)}
-                            placeholder={`Search ${EDITOR_SERVICE_META[activeEditorService].plural}`}
-                            value={editorsSearchDraft}
-                          />
-                          {genericPanel.query ? (
-                            <button aria-label="Clear search" className="ed-search-clear" onClick={clearEditorsSearch} type="button">
-                              <X aria-hidden="true" size={14} />
-                            </button>
-                          ) : null}
-                        </form>
-                        <button aria-label="Refresh" className="icon-button" onClick={refreshGenericPanel} title="Refresh" type="button">
-                          <RotateCw aria-hidden="true" size={16} />
-                        </button>
-                      </div>
-
-                      {genericPanel.loading && genericPanel.rows.length ? <div className="ed-loading-bar" /> : null}
-                      {editorsBusy ? <div className="ed-busy">{editorsBusy}</div> : null}
-                      {genericPanel.error ? <div className="ed-error">{genericPanel.error}</div> : null}
-
-                      <div className="ed-scroll" onClick={() => setEditorsMenuFor(null)}>
-                        {!genericPanel.query ? (
-                          <section className="ed-newbar">
-                            <h4 className="ed-newbar-head">Start a new {EDITOR_SERVICE_META[activeEditorService].singular}</h4>
-                            <div className="ed-templates">
-                              <div className="ed-template">
-                                <button
-                                  className="ed-blank-tile"
-                                  disabled={Boolean(editorsBusy)}
-                                  onClick={() => void runEditorsCreateBlank()}
-                                  title={`Create a blank ${EDITOR_SERVICE_META[activeEditorService].singular}`}
-                                  type="button"
-                                >
-                                  <Plus aria-hidden="true" size={36} style={{ color: EDITOR_SERVICE_META[activeEditorService].accent }} />
-                                </button>
-                                <span className="ed-template-caption">Blank {EDITOR_SERVICE_META[activeEditorService].singular}</span>
-                              </div>
-                            </div>
-                          </section>
-                        ) : null}
-
-                        <section className="ed-recent">
-                          <div className="ed-recent-head">
-                            <h4>
-                              {genericPanel.query
-                                ? `Results for “${genericPanel.query}”`
-                                : `Recent ${EDITOR_SERVICE_META[activeEditorService].plural}`}
-                            </h4>
-                            <div className="ed-recent-tools">
-                              <select
-                                aria-label="Filter by owner"
-                                className="ed-owner-filter"
-                                onChange={(event) => setEditorsOwnerFilter(event.target.value as "anyone" | "me" | "others")}
-                                value={editorsOwnerFilter}
-                              >
-                                <option value="anyone">Owned by anyone</option>
-                                <option value="me">Owned by me</option>
-                                <option value="others">Not owned by me</option>
-                              </select>
-                              <button
-                                aria-label="Grid view"
-                                className={`ed-view-toggle ${editorsViewMode === "grid" ? "active" : ""}`}
-                                onClick={() => setEditorsViewMode("grid")}
-                                title="Grid view"
-                                type="button"
-                              >
-                                <LayoutGrid aria-hidden="true" size={16} />
-                              </button>
-                              <button
-                                aria-label="List view"
-                                className={`ed-view-toggle ${editorsViewMode === "list" ? "active" : ""}`}
-                                onClick={() => setEditorsViewMode("list")}
-                                title="List view"
-                                type="button"
-                              >
-                                <List aria-hidden="true" size={16} />
-                              </button>
-                            </div>
-                          </div>
-
-                          {genericPanel.loading && !genericPanel.rows.length ? (
-                            <div className="loading-state">
-                              <div className="loading-line" />
-                              <div className="loading-line short" />
-                              <div className="loading-line" />
-                            </div>
-                          ) : !genericPanel.rows.length ? (
-                            <div className="ed-empty">
-                              <EditorTypeIcon service={activeEditorService} size={40} />
-                              <h3>No {EDITOR_SERVICE_META[activeEditorService].plural} found</h3>
-                              <p>Create a blank {EDITOR_SERVICE_META[activeEditorService].singular}, or adjust the search and owner filter.</p>
-                            </div>
-                          ) : editorsViewMode === "grid" ? (
-                            <div className="ed-grid">
-                              {genericPanel.rows.map((item) => {
-                                const title = genericPanelString(item, "title") ?? "Untitled";
-                                const owner = genericPanelString(item, "owner");
-                                const thumbnail = genericPanelString(item, "thumbnail_link");
-                                const webLink = genericPanelString(item, "web_view_link");
-                                return (
-                                  <div className={`ed-card ${genericPanel.activeItem?.id === item.id ? "active" : ""}`} key={item.id}>
-                                    <button className="ed-card-main" onClick={() => openEditorsItem(item)} title={title} type="button">
-                                      <span className="ed-card-thumb">
-                                        {thumbnail ? (
-                                          <img alt="" loading="lazy" src={thumbnail} />
-                                        ) : (
-                                          <EditorTypeIcon service={activeEditorService} size={36} />
-                                        )}
-                                      </span>
-                                      <span className="ed-card-meta">
-                                        <span className="ed-card-title">{title}</span>
-                                        <span className="ed-card-sub">
-                                          <EditorTypeIcon service={activeEditorService} size={14} />
-                                          <span>
-                                            {owner ? `${owner} · ` : ""}
-                                            {formatGenericPanelDate(genericPanelString(item, "modified"))}
-                                          </span>
-                                        </span>
-                                      </span>
-                                    </button>
-                                    <button
-                                      aria-label="More actions"
-                                      className="ed-card-menu"
-                                      onClick={(event) => {
-                                        event.stopPropagation();
-                                        setEditorsMenuFor(editorsMenuFor === item.id ? null : item.id);
-                                      }}
-                                      type="button"
-                                    >
-                                      <MoreVertical aria-hidden="true" size={16} />
-                                    </button>
-                                    {editorsMenuFor === item.id ? (
-                                      <div className="dr-menu ed-card-dropdown" onClick={(event) => event.stopPropagation()}>
-                                        <button onClick={() => openEditorsItem(item)} type="button">
-                                          <Eye aria-hidden="true" size={14} /> Preview
-                                        </button>
-                                        {webLink ? (
-                                          <a href={webLink} onClick={() => setEditorsMenuFor(null)} rel="noreferrer noopener" target="_blank">
-                                            <ExternalLink aria-hidden="true" size={14} /> Open in {EDITOR_SERVICE_META[activeEditorService].label}
-                                          </a>
-                                        ) : null}
-                                        <button className="danger" onClick={() => void runEditorsTrash(item)} type="button">
-                                          <Trash2 aria-hidden="true" size={14} /> Remove
-                                        </button>
-                                      </div>
-                                    ) : null}
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          ) : (
-                            <div className="ed-list">
-                              <div className="ed-list-head">
-                                <span>Name</span>
-                                <span>Owner</span>
-                                <span>Last modified</span>
-                                <span aria-hidden="true" />
-                              </div>
-                              {genericPanel.rows.map((item) => {
-                                const title = genericPanelString(item, "title") ?? "Untitled";
-                                const webLink = genericPanelString(item, "web_view_link");
-                                return (
-                                  <div className={`ed-list-row ${genericPanel.activeItem?.id === item.id ? "active" : ""}`} key={item.id}>
-                                    <button className="ed-list-main" onClick={() => openEditorsItem(item)} type="button">
-                                      <span className="ed-list-name">
-                                        <EditorTypeIcon service={activeEditorService} size={16} />
-                                        <span>{title}</span>
-                                      </span>
-                                      <span className="ed-list-owner">{genericPanelString(item, "owner") ?? "—"}</span>
-                                      <span className="ed-list-modified">{formatGenericPanelDate(genericPanelString(item, "modified"))}</span>
-                                    </button>
-                                    <button
-                                      aria-label="More actions"
-                                      className="ed-card-menu"
-                                      onClick={(event) => {
-                                        event.stopPropagation();
-                                        setEditorsMenuFor(editorsMenuFor === item.id ? null : item.id);
-                                      }}
-                                      type="button"
-                                    >
-                                      <MoreVertical aria-hidden="true" size={16} />
-                                    </button>
-                                    {editorsMenuFor === item.id ? (
-                                      <div className="dr-menu ed-card-dropdown" onClick={(event) => event.stopPropagation()}>
-                                        <button onClick={() => openEditorsItem(item)} type="button">
-                                          <Eye aria-hidden="true" size={14} /> Preview
-                                        </button>
-                                        {webLink ? (
-                                          <a href={webLink} onClick={() => setEditorsMenuFor(null)} rel="noreferrer noopener" target="_blank">
-                                            <ExternalLink aria-hidden="true" size={14} /> Open in {EDITOR_SERVICE_META[activeEditorService].label}
-                                          </a>
-                                        ) : null}
-                                        <button className="danger" onClick={() => void runEditorsTrash(item)} type="button">
-                                          <Trash2 aria-hidden="true" size={14} /> Remove
-                                        </button>
-                                      </div>
-                                    ) : null}
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          )}
-                        </section>
-                      </div>
-
-                      {editorsPreview ? (
-                        <div className="ed-preview-backdrop" onClick={() => setEditorsPreview(null)} role="presentation">
-                          <div className="ed-preview-top" onClick={(event) => event.stopPropagation()}>
-                            <span className="ed-preview-title">
-                              <EditorTypeIcon service={activeEditorService} size={18} />
-                              <span>{genericPanelString(editorsPreview, "title") ?? "Untitled"}</span>
-                            </span>
-                            <div className="ed-preview-actions">
-                              {genericPanelString(editorsPreview, "web_view_link") ? (
-                                <a
-                                  className="ed-preview-open"
-                                  href={genericPanelString(editorsPreview, "web_view_link") ?? undefined}
-                                  rel="noreferrer noopener"
-                                  target="_blank"
-                                >
-                                  <ExternalLink aria-hidden="true" size={14} /> Open in {EDITOR_SERVICE_META[activeEditorService].label}
-                                </a>
-                              ) : null}
-                              <button aria-label="Close preview" className="ed-preview-close" onClick={() => setEditorsPreview(null)} type="button">
-                                <X aria-hidden="true" size={18} />
-                              </button>
-                            </div>
-                          </div>
-                          {genericPanelString(editorsPreview, "preview_link") ? (
-                            <iframe
-                              className="ed-preview-frame"
-                              onClick={(event) => event.stopPropagation()}
-                              src={genericPanelString(editorsPreview, "preview_link") ?? undefined}
-                              title={genericPanelString(editorsPreview, "title") ?? "Preview"}
-                            />
-                          ) : (
-                            <div className="ed-preview-missing" onClick={(event) => event.stopPropagation()}>
-                              No preview available for this file.
-                            </div>
-                          )}
-                        </div>
-                      ) : null}
-                    </section>
-                  ) : activeService === "tasks" ? (
-                    <section className="service-subpanel tk-shell">
-                      <div className="tk-topbar">
-                        <div className="tk-brand">
-                          <span className="tk-brand-mark">
-                            <Check aria-hidden="true" size={14} />
-                          </span>
-                          <span>Tasks</span>
-                        </div>
-                        <form
-                          className="tk-search"
-                          onSubmit={(event) => {
-                            event.preventDefault();
-                            setGenericPanel((current) => ({ ...current, query: tasksSearchDraft.trim() }));
-                          }}
-                          role="search"
-                        >
-                          <Search aria-hidden="true" className="tk-search-icon" size={16} />
-                          <input
-                            aria-label="Search tasks"
-                            className="tk-search-input"
-                            onChange={(event) => setTasksSearchDraft(event.target.value)}
-                            placeholder="Search tasks"
-                            value={tasksSearchDraft}
-                          />
-                          {genericPanel.query ? (
-                            <button
-                              aria-label="Clear search"
-                              className="ed-search-clear"
-                              onClick={() => {
-                                setTasksSearchDraft("");
-                                setGenericPanel((current) => ({ ...current, query: "" }));
-                              }}
-                              type="button"
-                            >
-                              <X aria-hidden="true" size={14} />
-                            </button>
-                          ) : null}
-                        </form>
-                        {tasksNewListOpen ? (
-                          <TasksNewListForm
-                            busy={Boolean(tasksBusy)}
-                            onCancel={() => setTasksNewListOpen(false)}
-                            onCreate={(title) => void runTaskListCreate(title)}
-                          />
-                        ) : (
-                          <button className="tk-newlist-button" onClick={() => setTasksNewListOpen(true)} type="button">
-                            <Plus aria-hidden="true" size={16} /> New list
-                          </button>
-                        )}
-                        <button aria-label="Refresh" className="icon-button" onClick={refreshTasksBoard} title="Refresh" type="button">
-                          <RotateCw aria-hidden="true" size={16} />
-                        </button>
-                      </div>
-
-                      {tasksBoardLoading && tasksBoard.length ? <div className="ed-loading-bar" /> : null}
-                      {tasksBusy ? <div className="ed-busy">{tasksBusy}</div> : null}
-                      {tasksBoardError ? <div className="ed-error">{tasksBoardError}</div> : null}
-
-                      {tasksBoardLoading && !tasksBoard.length ? (
-                        <div className="loading-state">
-                          <div className="loading-line" />
-                          <div className="loading-line short" />
-                          <div className="loading-line" />
-                        </div>
-                      ) : !tasksBoard.length ? (
-                        <div className="ed-empty">
-                          <h3>No task lists</h3>
-                          <p>Create a list to start adding tasks.</p>
-                        </div>
-                      ) : (
-                        <div className="tk-board">
-                          {tasksBoard.map((column) => {
-                            const activeTasks = column.tasks.filter((task) => genericPanelString(task, "status") !== "completed");
-                            const completedTasks = column.tasks.filter((task) => genericPanelString(task, "status") === "completed");
-                            return (
-                              <section className="tk-column" key={column.id}>
-                                <header className="tk-column-head">
-                                  <h4>{column.label}</h4>
-                                  <span className="tk-count">{activeTasks.length}</span>
-                                </header>
-                                {tasksComposerFor === column.id ? (
-                                  <TasksAddTaskComposer
-                                    busy={Boolean(tasksBusy)}
-                                    onCancel={() => setTasksComposerFor(null)}
-                                    onCreate={(payload) => void runTaskCreate(column.id, payload)}
-                                  />
-                                ) : (
-                                  <button className="tk-add" onClick={() => setTasksComposerFor(column.id)} type="button">
-                                    <Plus aria-hidden="true" size={16} /> Add a task
-                                  </button>
-                                )}
-                                <div className="tk-tasks">
-                                  {!activeTasks.length && !completedTasks.length ? (
-                                    <p className="tk-column-empty">No tasks yet</p>
-                                  ) : null}
-                                  {activeTasks.map((task) => {
-                                    const due = genericPanelString(task, "due");
-                                    const notes = genericPanelString(task, "notes");
-                                    const webLink = genericPanelString(task, "web_view_link");
-                                    return (
-                                      <div className={`tk-task ${genericPanel.activeItem?.id === task.id ? "active" : ""}`} key={task.id}>
-                                        <button
-                                          aria-label="Mark complete"
-                                          className="tk-circle"
-                                          onClick={() => void runTaskToggle(task)}
-                                          title="Mark complete"
-                                          type="button"
-                                        >
-                                          <Check aria-hidden="true" size={12} />
-                                        </button>
-                                        <button className="tk-task-main" onClick={() => void openGenericPanelItem(task)} type="button">
-                                          <span className="tk-task-title">{genericPanelString(task, "title") ?? "(untitled task)"}</span>
-                                          {notes ? <span className="tk-task-notes">{truncateText(notes, 100)}</span> : null}
-                                          {due ? (
-                                            <span className={`tk-task-due ${isTaskOverdue(due) ? "overdue" : ""}`}>
-                                              <CalendarDays aria-hidden="true" size={12} /> {formatGenericPanelDate(due)}
-                                            </span>
-                                          ) : null}
-                                        </button>
-                                        <div className="tk-task-actions">
-                                          {webLink ? (
-                                            <a aria-label="Open in Google Tasks" href={webLink} rel="noreferrer noopener" target="_blank" title="Open in Google Tasks">
-                                              <ExternalLink aria-hidden="true" size={14} />
-                                            </a>
-                                          ) : null}
-                                          <button aria-label="Delete task" onClick={() => void runTaskDelete(task)} title="Delete task" type="button">
-                                            <Trash2 aria-hidden="true" size={14} />
-                                          </button>
-                                        </div>
-                                      </div>
-                                    );
-                                  })}
-                                </div>
-                                {completedTasks.length ? (
-                                  <div className="tk-completed">
-                                    <button
-                                      className="tk-completed-toggle"
-                                      onClick={() =>
-                                        setTasksShowCompleted((current) => ({ ...current, [column.id]: !current[column.id] }))
-                                      }
-                                      type="button"
-                                    >
-                                      {tasksShowCompleted[column.id] ? (
-                                        <ChevronDown aria-hidden="true" size={14} />
-                                      ) : (
-                                        <ChevronRight aria-hidden="true" size={14} />
-                                      )}
-                                      Completed ({completedTasks.length})
-                                    </button>
-                                    {tasksShowCompleted[column.id]
-                                      ? completedTasks.map((task) => (
-                                          <div className="tk-task completed" key={task.id}>
-                                            <button
-                                              aria-label="Mark incomplete"
-                                              className="tk-circle done"
-                                              onClick={() => void runTaskToggle(task)}
-                                              title="Mark incomplete"
-                                              type="button"
-                                            >
-                                              <Check aria-hidden="true" size={12} />
-                                            </button>
-                                            <button className="tk-task-main" onClick={() => void openGenericPanelItem(task)} type="button">
-                                              <span className="tk-task-title">{genericPanelString(task, "title") ?? "(untitled task)"}</span>
-                                            </button>
-                                            <div className="tk-task-actions">
-                                              <button aria-label="Delete task" onClick={() => void runTaskDelete(task)} title="Delete task" type="button">
-                                                <Trash2 aria-hidden="true" size={14} />
-                                              </button>
-                                            </div>
-                                          </div>
-                                        ))
-                                      : null}
-                                  </div>
-                                ) : null}
-                              </section>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </section>
-                  ) : activeService === "people" ? (
-                    <section className="service-subpanel ct-shell">
-                      <div className="ct-topbar">
-                        <div className="ct-brand">
-                          <Users aria-hidden="true" size={20} />
-                          <span>Contacts</span>
-                        </div>
-                        <form
-                          className="ct-search"
-                          onSubmit={(event) => {
-                            event.preventDefault();
-                            submitPeopleSearch();
-                          }}
-                          role="search"
-                        >
-                          <Search aria-hidden="true" className="ed-search-icon" size={16} />
-                          <input
-                            aria-label="Search contacts"
-                            className="ed-search-input"
-                            onChange={(event) => setPeopleSearchDraft(event.target.value)}
-                            placeholder="Search"
-                            value={peopleSearchDraft}
-                          />
-                          {genericPanel.query ? (
-                            <button aria-label="Clear search" className="ed-search-clear" onClick={clearPeopleSearch} type="button">
-                              <X aria-hidden="true" size={14} />
-                            </button>
-                          ) : null}
-                        </form>
-                        <button aria-label="Refresh" className="icon-button" onClick={refreshGenericPanel} title="Refresh" type="button">
-                          <RotateCw aria-hidden="true" size={16} />
-                        </button>
-                      </div>
-
-                      {genericPanel.loading && genericPanel.rows.length ? <div className="ed-loading-bar" /> : null}
-                      {peopleBusy ? <div className="ed-busy">{peopleBusy}</div> : null}
-                      {genericPanel.error ? <div className="ed-error">{genericPanel.error}</div> : null}
-
-                      <div className="ct-body">
-                        <aside className="ct-rail">
-                          <button className="ct-create" onClick={() => setPeopleCreateOpen(true)} type="button">
-                            <UserPlus aria-hidden="true" size={16} /> Create contact
-                          </button>
-                          <nav aria-label="Contact collections" className="ct-nav">
-                            {genericPanel.collections.map((collection) => (
-                              <button
-                                className={`ct-nav-item ${genericPanel.activeCollectionId === collection.id ? "active" : ""}`}
-                                key={collection.id}
-                                onClick={() => {
-                                  setPeopleDeleteArmed(false);
-                                  changeGenericPanelCollection(collection.id);
-                                }}
-                                type="button"
-                              >
-                                <Users aria-hidden="true" size={15} />
-                                <span>{collection.label}</span>
-                              </button>
-                            ))}
-                          </nav>
-                        </aside>
-
-                        <div className="ct-main">
-                          <div className="ct-main-head">
-                            <h4>
-                              {genericPanel.query ? `Results for “${genericPanel.query}”` : genericPanelCurrentCollectionLabel}
-                              {genericPanel.rows.length ? <span className="ct-count"> ({genericPanel.rows.length})</span> : null}
-                            </h4>
-                          </div>
-                          {genericPanel.loading && !genericPanel.rows.length ? (
-                            <div className="loading-state">
-                              <div className="loading-line" />
-                              <div className="loading-line short" />
-                              <div className="loading-line" />
-                            </div>
-                          ) : !genericPanel.rows.length ? (
-                            <div className="ed-empty">
-                              <Users aria-hidden="true" size={40} />
-                              <h3>No contacts here</h3>
-                              <p>Try another collection, clear the search, or create a contact.</p>
-                            </div>
-                          ) : (
-                            <div className="ct-table">
-                              <div className="ct-table-head">
-                                <span aria-hidden="true" />
-                                <span>Name</span>
-                                <span>Email</span>
-                                <span>Phone number</span>
-                                <span>Job title &amp; company</span>
-                              </div>
-                              {genericPanel.rows.map((person) => {
-                                const name = genericPanelString(person, "name") ?? "Unnamed contact";
-                                const photo = genericPanelString(person, "photo_url");
-                                const jobTitle = genericPanelString(person, "job_title");
-                                const organization = genericPanelString(person, "organization");
-                                const avatarBackground = calendarColor(person.id);
-                                return (
-                                  <button
-                                    className={`ct-row ${genericPanel.activeItem?.id === person.id ? "active" : ""}`}
-                                    key={person.id}
-                                    onClick={() => openPersonItem(person)}
-                                    type="button"
-                                  >
-                                    <span className="ct-avatar" style={{ background: avatarBackground, color: calendarChipTextColor(avatarBackground) }}>
-                                      {photo ? <img alt="" loading="lazy" referrerPolicy="no-referrer" src={photo} /> : initialOf(name)}
-                                    </span>
-                                    <span className="ct-cell ct-cell-name">{name}</span>
-                                    <span className="ct-cell">{genericPanelString(person, "email") ?? ""}</span>
-                                    <span className="ct-cell">{genericPanelString(person, "phone") ?? ""}</span>
-                                    <span className="ct-cell">
-                                      {[jobTitle, organization].filter(Boolean).join(", ")}
-                                    </span>
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          )}
-                        </div>
-
-                        {genericPanel.activeItem ? (
-                          <aside className="ct-detail">
-                            <div className="ct-detail-head">
-                              {(() => {
-                                const detail = genericPanel.activeItem;
-                                const name = genericPanelString(detail, "name") ?? "Unnamed contact";
-                                const photo = genericPanelString(detail, "photo_url");
-                                const avatarBackground = calendarColor(detail.id);
-                                return (
-                                  <>
-                                    <span className="ct-avatar large" style={{ background: avatarBackground, color: calendarChipTextColor(avatarBackground) }}>
-                                      {photo ? <img alt="" loading="lazy" referrerPolicy="no-referrer" src={photo} /> : initialOf(name)}
-                                    </span>
-                                    <div className="ct-detail-id">
-                                      <h3>{name}</h3>
-                                      {[genericPanelString(detail, "job_title"), genericPanelString(detail, "organization")]
-                                        .filter(Boolean)
-                                        .join(", ") ? (
-                                        <p>
-                                          {[genericPanelString(detail, "job_title"), genericPanelString(detail, "organization")]
-                                            .filter(Boolean)
-                                            .join(", ")}
-                                        </p>
-                                      ) : null}
-                                    </div>
-                                    <button
-                                      aria-label="Close details"
-                                      className="icon-button"
-                                      onClick={() => {
-                                        setPeopleDeleteArmed(false);
-                                        setGenericPanel((current) => ({ ...current, activeItem: null, activeItemFetchedAt: null }));
-                                      }}
-                                      type="button"
-                                    >
-                                      <X aria-hidden="true" size={16} />
-                                    </button>
-                                  </>
-                                );
-                              })()}
-                            </div>
-                            <div className="ct-detail-actions">
-                              <a
-                                className="ct-detail-open"
-                                href={`https://contacts.google.com/person/${encodeURIComponent(genericPanel.activeItem.id)}`}
-                                rel="noreferrer noopener"
-                                target="_blank"
-                              >
-                                <ExternalLink aria-hidden="true" size={14} /> Open in Contacts
-                              </a>
-                              {genericPanel.activeCollectionId === "contacts" ? (
-                                <button
-                                  className={`ct-delete ${peopleDeleteArmed ? "armed" : ""}`}
-                                  disabled={Boolean(peopleBusy)}
-                                  onClick={() => void runContactDelete(genericPanel.activeItem!)}
-                                  type="button"
-                                >
-                                  <Trash2 aria-hidden="true" size={14} /> {peopleDeleteArmed ? "Confirm delete" : "Delete"}
-                                </button>
-                              ) : null}
-                            </div>
-                            <section className="ct-detail-card">
-                              <h4>Contact details</h4>
-                              {genericPanelStringList(genericPanel.activeItem, "emails").map((email) => (
-                                <div className="ct-detail-row" key={`email-${email}`}>
-                                  <Mail aria-hidden="true" size={15} />
-                                  <a href={`mailto:${email}`}>{email}</a>
-                                </div>
-                              ))}
-                              {genericPanelStringList(genericPanel.activeItem, "phones").map((phone) => (
-                                <div className="ct-detail-row" key={`phone-${phone}`}>
-                                  <Phone aria-hidden="true" size={15} />
-                                  <span>{phone}</span>
-                                </div>
-                              ))}
-                              {genericPanelStringList(genericPanel.activeItem, "addresses").map((address) => (
-                                <div className="ct-detail-row" key={`address-${address}`}>
-                                  <MapPin aria-hidden="true" size={15} />
-                                  <span>{address}</span>
-                                </div>
-                              ))}
-                              {genericPanelStringList(genericPanel.activeItem, "urls").map((url) => (
-                                <div className="ct-detail-row" key={`url-${url}`}>
-                                  <Link2 aria-hidden="true" size={15} />
-                                  <a href={url} rel="noreferrer noopener" target="_blank">
-                                    {url}
-                                  </a>
-                                </div>
-                              ))}
-                              {genericPanelString(genericPanel.activeItem, "biography") ? (
-                                <div className="ct-detail-row">
-                                  <AlignLeft aria-hidden="true" size={15} />
-                                  <span>{genericPanelString(genericPanel.activeItem, "biography")}</span>
-                                </div>
-                              ) : null}
-                              {!genericPanelStringList(genericPanel.activeItem, "emails").length
-                                && !genericPanelStringList(genericPanel.activeItem, "phones").length
-                                && !genericPanelString(genericPanel.activeItem, "email")
-                                ? <p className="ct-detail-none">No contact details on file.</p>
-                                : null}
-                            </section>
-                          </aside>
-                        ) : null}
-                      </div>
-
-                      {peopleCreateOpen ? (
-                        <ContactCreateDialog
-                          busy={Boolean(peopleBusy)}
-                          onClose={() => setPeopleCreateOpen(false)}
-                          onCreate={(payload) => void runContactCreate(payload)}
-                        />
-                      ) : null}
-                    </section>
-                  ) : activeService === "chat" ? (
-                    <section className="service-subpanel gc-shell">
-                      <div className="gc-body">
-                        <aside className="gc-rail">
-                          <div className="gc-rail-head">
-                            <form
-                              className="gc-search"
-                              onSubmit={(event) => {
-                                event.preventDefault();
-                                setGenericPanel((current) => ({ ...current, query: chatSearchDraft.trim() }));
-                              }}
-                              role="search"
-                            >
-                              <Search aria-hidden="true" className="ed-search-icon" size={14} />
-                              <input
-                                aria-label="Search spaces"
-                                onChange={(event) => setChatSearchDraft(event.target.value)}
-                                placeholder="Search spaces"
-                                value={chatSearchDraft}
-                              />
-                              {genericPanel.query ? (
-                                <button
-                                  aria-label="Clear search"
-                                  className="ed-search-clear"
-                                  onClick={() => {
-                                    setChatSearchDraft("");
-                                    setGenericPanel((current) => ({ ...current, query: "" }));
-                                  }}
-                                  type="button"
-                                >
-                                  <X aria-hidden="true" size={14} />
-                                </button>
-                              ) : null}
-                            </form>
-                            <button aria-label="Refresh" className="icon-button" onClick={refreshGenericPanel} title="Refresh" type="button">
-                              <RotateCw aria-hidden="true" size={15} />
-                            </button>
-                          </div>
-                          {genericPanel.error ? <div className="ed-error">{genericPanel.error}</div> : null}
-                          {genericPanel.loading && !genericPanel.rows.length ? (
-                            <div className="loading-state">
-                              <div className="loading-line" />
-                              <div className="loading-line short" />
-                            </div>
-                          ) : (
-                            <div className="gc-rail-scroll">
-                              <div className="gc-section">
-                                <h5>Direct messages</h5>
-                                {chatDmSpaces.length ? (
-                                  chatDmSpaces.map((space) => {
-                                    const name = genericPanelString(space, "display_name") ?? "Direct message";
-                                    const avatarBackground = calendarColor(space.id);
-                                    return (
-                                      <button
-                                        className={`gc-space ${genericPanel.activeItem?.id === space.id ? "active" : ""}`}
-                                        key={space.id}
-                                        onClick={() => openChatSpace(space)}
-                                        type="button"
-                                      >
-                                        <span className="gc-avatar" style={{ background: avatarBackground, color: calendarChipTextColor(avatarBackground) }}>
-                                          {initialOf(name)}
-                                        </span>
-                                        <span className="gc-space-name">{name}</span>
-                                      </button>
-                                    );
-                                  })
-                                ) : (
-                                  <p className="gc-none">No direct messages</p>
-                                )}
-                              </div>
-                              <div className="gc-section">
-                                <h5>Spaces</h5>
-                                {chatGroupSpaces.length ? (
-                                  chatGroupSpaces.map((space) => {
-                                    const name = genericPanelString(space, "display_name") ?? "Unnamed space";
-                                    return (
-                                      <button
-                                        className={`gc-space ${genericPanel.activeItem?.id === space.id ? "active" : ""}`}
-                                        key={space.id}
-                                        onClick={() => openChatSpace(space)}
-                                        type="button"
-                                      >
-                                        <span className="gc-avatar space">
-                                          <Hash aria-hidden="true" size={13} />
-                                        </span>
-                                        <span className="gc-space-name">{name}</span>
-                                      </button>
-                                    );
-                                  })
-                                ) : (
-                                  <p className="gc-none">No spaces</p>
-                                )}
-                              </div>
-                            </div>
-                          )}
-                        </aside>
-
-                        <div className="gc-main">
-                          {genericPanel.activeItem ? (
-                            <>
-                              <header className="gc-head">
-                                {genericPanelString(genericPanel.activeItem, "space_type") === "DIRECT_MESSAGE" ? (
-                                  <span
-                                    className="gc-avatar"
-                                    style={{
-                                      background: calendarColor(genericPanel.activeItem.id),
-                                      color: calendarChipTextColor(calendarColor(genericPanel.activeItem.id)),
-                                    }}
-                                  >
-                                    {initialOf(chatActiveSpaceName)}
-                                  </span>
-                                ) : (
-                                  <span className="gc-avatar space">
-                                    <Hash aria-hidden="true" size={14} />
-                                  </span>
-                                )}
-                                <div className="gc-head-copy">
-                                  <h3>{chatActiveSpaceName}</h3>
-                                  <p>
-                                    {chatSpaceFeed
-                                      ? `${chatSpaceFeed.members.length} member${chatSpaceFeed.members.length === 1 ? "" : "s"}`
-                                      : genericPanelString(genericPanel.activeItem, "space_type") === "DIRECT_MESSAGE"
-                                        ? "Direct message"
-                                        : "Space"}
-                                    {genericPanelString(genericPanel.activeItem, "history_state") === "HISTORY_ON"
-                                      ? " · History is on"
-                                      : ""}
-                                  </p>
-                                </div>
-                                {genericPanelString(genericPanel.activeItem, "space_uri") ? (
-                                  <a
-                                    aria-label="Open in Google Chat"
-                                    className="icon-button"
-                                    href={genericPanelString(genericPanel.activeItem, "space_uri") ?? undefined}
-                                    rel="noreferrer noopener"
-                                    target="_blank"
-                                    title="Open in Google Chat"
-                                  >
-                                    <ExternalLink aria-hidden="true" size={16} />
-                                  </a>
-                                ) : null}
-                              </header>
-
-                              {chatSpaceError ? <div className="ed-error">{chatSpaceError}</div> : null}
-
-                              <div className="gc-feed" ref={chatFeedScrollRef}>
-                                {chatSpaceLoading && !chatSpaceFeed ? (
-                                  <div className="loading-state">
-                                    <div className="loading-line" />
-                                    <div className="loading-line short" />
-                                    <div className="loading-line" />
-                                  </div>
-                                ) : chatSpaceFeed && chatSpaceFeed.messages.length ? (
-                                  chatSpaceFeed.messages.map((message, index) => {
-                                    const created = message.create_time ? new Date(message.create_time) : null;
-                                    const previous = index > 0 ? chatSpaceFeed.messages[index - 1] : null;
-                                    const previousCreated = previous?.create_time ? new Date(previous.create_time) : null;
-                                    const showDayDivider = Boolean(
-                                      created && (!previousCreated || !isSameLocalDay(created, previousCreated)),
-                                    );
-                                    const compact = Boolean(previous && previous.sender_id === message.sender_id && !showDayDivider);
-                                    const senderName = message.sender_name ?? (message.is_self ? "You" : "Member");
-                                    const avatarBackground = calendarColor(message.sender_id ?? "member");
-                                    return (
-                                      <div className="gc-msg-block" key={message.id || `msg-${index}`}>
-                                        {showDayDivider && created ? (
-                                          <div className="gc-day">
-                                            <span>{formatChatDayLabel(created)}</span>
-                                          </div>
-                                        ) : null}
-                                        <div className={`gc-msg ${compact ? "compact" : ""}`}>
-                                          {compact ? (
-                                            <span aria-hidden="true" className="gc-avatar-spacer" />
-                                          ) : (
-                                            <span className="gc-avatar" style={{ background: avatarBackground, color: calendarChipTextColor(avatarBackground) }}>
-                                              {initialOf(senderName)}
-                                            </span>
-                                          )}
-                                          <div className="gc-msg-body">
-                                            {!compact ? (
-                                              <div className="gc-msg-head">
-                                                <strong>{senderName}</strong>
-                                                {created ? <span className="gc-msg-time">{formatCalendarClockTime(created)}</span> : null}
-                                              </div>
-                                            ) : null}
-                                            {message.is_forwarded ? (
-                                              <span className="gc-msg-forwarded">
-                                                <Forward aria-hidden="true" size={12} /> Forwarded
-                                              </span>
-                                            ) : null}
-                                            {message.text ? (
-                                              <p className="gc-msg-text">{renderTextWithLinks(message.text)}</p>
-                                            ) : null}
-                                            {message.quoted_text ? (
-                                              <p className="gc-msg-quote">{renderTextWithLinks(message.quoted_text)}</p>
-                                            ) : null}
-                                            {message.attachment_names.length ? (
-                                              <div className="gc-msg-attachments">
-                                                {message.attachment_names.map((attachmentName, attachmentIndex) => (
-                                                  <span className="gc-msg-attachment" key={`${attachmentName}-${attachmentIndex}`}>
-                                                    <Paperclip aria-hidden="true" size={12} /> {attachmentName}
-                                                  </span>
-                                                ))}
-                                              </div>
-                                            ) : null}
-                                            {message.link_labels.length ? (
-                                              <div className="gc-msg-attachments">
-                                                {message.link_labels.map((linkLabel, linkIndex) =>
-                                                  isHttpUrl(linkLabel) ? (
-                                                    <a
-                                                      className="gc-msg-attachment gc-msg-attachment-link"
-                                                      href={linkLabel}
-                                                      key={`link-${linkLabel}-${linkIndex}`}
-                                                      rel="noreferrer noopener"
-                                                      target="_blank"
-                                                    >
-                                                      <Link2 aria-hidden="true" size={12} /> {linkLabel}
-                                                    </a>
-                                                  ) : (
-                                                    <span className="gc-msg-attachment" key={`link-${linkLabel}-${linkIndex}`}>
-                                                      <Link2 aria-hidden="true" size={12} /> {linkLabel}
-                                                    </span>
-                                                  ),
-                                                )}
-                                              </div>
-                                            ) : null}
-                                          </div>
-                                        </div>
-                                      </div>
-                                    );
-                                  })
-                                ) : (
-                                  <p className="gc-feed-empty">No messages yet — say hello!</p>
-                                )}
-                              </div>
-
-                              <div className="gc-composer">
-                                <input
-                                  aria-label={`Message ${chatActiveSpaceName}`}
-                                  className="gc-composer-input"
-                                  onChange={(event) => setChatComposerDraft(event.target.value)}
-                                  onKeyDown={(event) => {
-                                    if (event.key === "Enter" && !event.shiftKey) {
-                                      event.preventDefault();
-                                      void runChatSend();
-                                    }
-                                  }}
-                                  placeholder={`Message ${chatActiveSpaceName}`}
-                                  value={chatComposerDraft}
-                                />
-                                <button
-                                  aria-label="Send message"
-                                  className="gc-send"
-                                  disabled={!chatComposerDraft.trim() || chatSendBusy}
-                                  onClick={() => void runChatSend()}
-                                  title="Send"
-                                  type="button"
-                                >
-                                  <Send aria-hidden="true" size={16} />
-                                </button>
-                              </div>
-                            </>
-                          ) : (
-                            <div className="gc-empty">
-                              <Users aria-hidden="true" size={40} />
-                              <h3>Select a conversation</h3>
-                              <p>Pick a direct message or space on the left to read the history and reply.</p>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    </section>
-                  ) : null}
+                  ) : (
+                    <WorkspacePanels
+                      model={panels}
+                      service={activeService}
+                      notice={panelNotice}
+                      onAsk={(prompt) => {
+                        setChatActionThreadContext(null);
+                        setDismissedContextKey(null);
+                        setPhoneTab("chat");
+                        setTabletSheetOpen(false);
+                        setPendingComposerFocus(true);
+                        setDraft(current => current || prompt);
+                      }}
+                    />
+                  )}
                 </div>
               </div>
           </section>

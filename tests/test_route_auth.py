@@ -17,6 +17,12 @@ from backend.session import sign_session_id
 
 # Keep this list independent of how the application registers its routers.
 PUBLIC_ROUTES = {
+    ("GET", "/invite/{token}"),
+    ("GET", "/auth/invite"),
+    ("POST", "/auth/availability"),
+    ("POST", "/auth/signup"),
+    ("POST", "/auth/signin"),
+    ("POST", "/auth/reset"),
     ("GET", "/health"),
     ("HEAD", "/health"),
     ("GET", "/auth/google/login"),

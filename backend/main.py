@@ -13,7 +13,8 @@ from backend.config.config import DEFAULT_SESSION_SECRET, get_settings
 from backend.persistence.crypto import decode_token_key
 from backend.persistence.db import initialize_database
 from backend.agents.saver import setup_saver, teardown_saver
-from backend.api.auth import public_router as public_auth_router, router as auth_router
+from backend.api.access import router as access_router
+from backend.api.auth import _configured_origins, public_router as public_auth_router, router as auth_router
 from backend.api.clarifications import router as clarifications_router
 from backend.api.confirmations import router as confirmations_router
 from backend.api.health import router as health_router
@@ -51,7 +52,10 @@ class _PathOnlyAccessLog(logging.Filter):
         args = record.args
         if isinstance(args, tuple) and len(args) == 5 and isinstance(args[2], str):
             client, method, target, version, status_code = args
-            record.args = (client, method, target.partition("?")[0], version, status_code)
+            path = target.partition("?")[0]
+            if path.startswith("/invite/"):
+                path = "/invite/[redacted]"
+            record.args = (client, method, path, version, status_code)
         return True
 
 
@@ -109,6 +113,22 @@ async def workspace_reconnect_error(_: Request, exc: WorkspaceReconnectRequired)
     )
 
 
+class InviteGuard:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and get_settings().invite_only:
+            request = Request(scope)
+            origins = request.headers.getlist("origin")
+            if request.method not in {"GET", "HEAD", "OPTIONS"} and (
+                len(origins) != 1 or origins[0].lower() not in _configured_origins()
+            ):
+                return await JSONResponse({"detail": "Invalid origin"}, 403)(scope, receive, send)
+        return await self.app(scope, receive, send)
+
+
+app.add_middleware(InviteGuard)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list,
@@ -118,6 +138,7 @@ app.add_middleware(
 )
 app.include_router(health_router)
 app.include_router(public_auth_router)
+app.include_router(access_router)
 
 api_router = APIRouter(dependencies=[Depends(get_current_user)])
 for router in (

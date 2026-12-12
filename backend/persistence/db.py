@@ -555,6 +555,8 @@ def get_session_user(session_id: str) -> sqlite3.Row | None:
             SELECT
                 ws.id AS session_id,
                 u.id AS user_id,
+                u.disabled, u.session_version, ws.session_version AS login_version,
+                u.user_id AS login_name, u.google_sub, ws.created_at AS login_time,
                 u.email,
                 u.name,
                 u.picture_url,

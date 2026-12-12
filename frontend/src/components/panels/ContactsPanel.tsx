@@ -107,6 +107,7 @@ export function ContactsPanel({ model: m }: { model: PanelModel }) {
   return (
     <div className="pb-scroll">
       <SearchBar
+        refresh={m.refreshGenericPanel}
         label="Search contacts"
         value={m.peopleSearchDraft}
         change={m.setPeopleSearchDraft}
@@ -185,17 +186,19 @@ export function ContactsPanel({ model: m }: { model: PanelModel }) {
           </div>
         </article>
       )}
-      <div role="group" aria-label="Contact collections" className="pb-tabs">
+      <nav aria-label="Contact collections" className="pb-tabs">
         {p.collections.map((c) => (
           <button
             aria-pressed={c.id === p.activeCollectionId}
             key={c.id}
             onClick={() => m.changeGenericPanelCollection(c.id)}
           >
-            {c.id === "contacts" ? "All" : c.label}
+            {c.id === "contacts"
+              ? "All" + (p.activeCollectionId === "contacts" && !p.query ? " " + p.rows.length : "")
+              : c.label}
           </button>
         ))}
-      </div>
+      </nav>
       <div className="pb-list">
         {p.loading ? (
           <p>Loading contacts…</p>

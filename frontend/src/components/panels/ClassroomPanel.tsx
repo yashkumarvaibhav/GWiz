@@ -198,9 +198,9 @@ export function ClassroomPanel({ model: m }: { model: PanelModel }) {
           .filter(Boolean)
           .join(" · ")}
       </div>
-      <div className="pb-tabs pb-course-tabs">
+      <div className="pb-tabs pb-course-tabs" role="tablist">
         {(["stream", "classwork", "people", "grades"] as const).map((name) => (
-          <button key={name} aria-pressed={tab === name} onClick={() => m.setClTab(name)}>
+          <button key={name} role="tab" aria-selected={tab === name} onClick={() => m.setClTab(name)}>
             {name[0].toUpperCase() + name.slice(1)}
           </button>
         ))}
@@ -245,8 +245,14 @@ export function ClassroomPanel({ model: m }: { model: PanelModel }) {
         ) : tab === "people" ? (
           [teachers, students].map((list, i) => (
             <div key={i}>
-              <strong>{i ? "Students" : "Teachers"}</strong>
-              {!list.length && <p>No entries available</p>}
+              <strong>
+                {i ? "Classmates" : "Teachers"} ({list.length})
+              </strong>
+              {i === 1 && list.length <= 1 ? (
+                <p>Google may limit which classmates you can see for this course.</p>
+              ) : (
+                !list.length && <p>No entries available</p>
+              )}
               {list.map((person) => (
                 <div className="pb-line" key={person.user_id}>
                   <Avatar name={person.name || "?"} photo={person.photo_url} />

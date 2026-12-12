@@ -99,9 +99,9 @@ export function genericPanelNeedsDriveScope(service: GenericPanelService): boole
 }
 
 export const EDITOR_SERVICE_META = {
-  docs: { label: "Docs", singular: "document", plural: "documents", accent: "#4285f4" },
-  sheets: { label: "Sheets", singular: "spreadsheet", plural: "spreadsheets", accent: "#0f9d58" },
-  slides: { label: "Slides", singular: "presentation", plural: "presentations", accent: "#f4b400" },
+  docs: { label: "Docs", singular: "document", plural: "documents" },
+  sheets: { label: "Sheets", singular: "spreadsheet", plural: "spreadsheets" },
+  slides: { label: "Slides", singular: "presentation", plural: "presentations" },
 } as const;
 type EditorService = keyof typeof EDITOR_SERVICE_META;
 type TasksBoardColumn = { id: string; label: string; tasks: GenericPanelRow[] };
@@ -274,6 +274,10 @@ export function useWorkspacePanels(
   // all per-service, so none of them may leak into the next panel.
   useEffect(() => {
     detailRequest.current++;
+    setClActiveCourse(null);
+    setClDetailFetchedAt(null);
+    setClDetailLoading(false);
+    setClError(null);
     setEditorsViewMode(activeService === "docs" ? "list" : "grid");
     setEditorsOwnerFilter("anyone");
     setEditorsSearchDraft("");
@@ -287,14 +291,7 @@ export function useWorkspacePanels(
     setTasksNewListOpen(false);
     setChatSearchDraft("");
     setChatComposerDraft("");
-    setGenericPanel(() => ({
-      ...createEmptyGenericPanelState(),
-      query: "",
-      activeCollectionId: null,
-      activeItem: null,
-      activeItemFetchedAt: null,
-      selectedRowIds: [],
-    }));
+    setGenericPanel(createEmptyGenericPanelState());
   }, [activeService]);
 
   useEffect(() => {
@@ -336,6 +333,7 @@ export function useWorkspacePanels(
       };
     }
 
+    detailRequest.current++;
     setGenericPanel((current) => ({
       ...current,
       loading: true,
@@ -647,6 +645,7 @@ export function useWorkspacePanels(
       return;
     }
 
+    setPeopleDeleteArmed(false);
     setGenericPanel((current) => ({
       ...current,
       activeCollectionId: nextCollectionId,
@@ -742,6 +741,7 @@ export function useWorkspacePanels(
       return;
     }
     const completed = genericPanelString(item, "status") !== "completed";
+    setTasksBoardError(null);
     // Flip locally first so the circle answers immediately, like Tasks.
     setTasksBoard((columns) =>
       columns.map((column) =>
@@ -760,7 +760,13 @@ export function useWorkspacePanels(
       refreshTasksBoard();
     } catch (requestError) {
       setTasksBoardError(formatWorkspaceError(requestError, "Unable to update the task."));
-      refreshTasksBoard();
+      setTasksBoard((columns) =>
+        columns.map((col) =>
+          col.id !== tasklistId
+            ? col
+            : { ...col, tasks: col.tasks.map((task) => (task.id === item.id ? item : task)) },
+        ),
+      );
     }
   };
 
@@ -841,6 +847,7 @@ export function useWorkspacePanels(
       void openGenericPanelItem(person);
       return;
     }
+    detailRequest.current++;
     // "Other contacts" aren't addressable via people.get; the row already
     // carries everything the list view knows, so show it directly.
     setGenericPanel((current) => ({
@@ -884,10 +891,12 @@ export function useWorkspacePanels(
     if (!spaceId || !text || chatSendBusy) {
       return;
     }
+    const request = detailRequest.current;
     setChatSpaceError(null);
     setChatSendBusy(true);
     try {
       const message = await sendChatSpaceMessage(String(spaceId), text);
+      if (request !== detailRequest.current) return;
       setChatComposerDraft("");
       setChatSpaceFeed((feed) => {
         if (!feed || feed.space_id !== spaceId) {
@@ -900,7 +909,8 @@ export function useWorkspacePanels(
         };
       });
     } catch (requestError) {
-      setChatSpaceError(formatWorkspaceError(requestError, "Unable to send the message."));
+      if (request === detailRequest.current)
+        setChatSpaceError(formatWorkspaceError(requestError, "Unable to send the message."));
     } finally {
       setChatSendBusy(false);
     }

@@ -50,7 +50,7 @@ function renderTextWithLinks(text: string): ReactNode {
     }
     const [url, trailing] = splitUrlTrailing(match[0]);
     nodes.push(
-      <a className="gc-link" href={url} key={`lnk-${linkKey++}`} rel="noreferrer noopener" target="_blank">
+      <a href={url} key={`lnk-${linkKey++}`} rel="noreferrer noopener" target="_blank">
         {url}
       </a>,
     );
@@ -74,6 +74,7 @@ export function SpacePanel({ model: m }: { model: PanelModel }) {
     return (
       <div className="pb-scroll">
         <SearchBar
+          refresh={m.refreshGenericPanel}
           label="Search spaces"
           value={m.chatSearchDraft}
           change={m.setChatSearchDraft}

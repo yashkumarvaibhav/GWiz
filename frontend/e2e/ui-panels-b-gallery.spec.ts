@@ -334,7 +334,7 @@ for (const [width, height] of dimensions)
       await expect(panel.getByText("Operating Systems")).toBeVisible();
       await shot("classes");
       await panel.getByText("Operating Systems").click();
-      await button("Classwork").click();
+      await panel.getByRole("tab", { name: "Classwork" }).click();
       await expect(panel.getByText("assignment3.pdf")).toBeVisible();
       await shot("classwork");
       await select(page, width, "Google Chat");

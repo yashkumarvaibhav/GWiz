@@ -1,15 +1,17 @@
-import { Search, X, ExternalLink } from "lucide-react";
+import { Search, X, RotateCw, ExternalLink } from "lucide-react";
 import type { ReactNode } from "react";
 export function SearchBar({
   label,
   value,
   change,
   submit,
+  refresh,
   children,
 }: {
   label: string;
   value: string;
   change: (value: string) => void;
+  refresh?: () => void;
   submit: (value: string) => void;
   children?: ReactNode;
 }) {
@@ -46,6 +48,11 @@ export function SearchBar({
         )}
       </form>
       {children}
+      {refresh && (
+        <button title="Refresh" aria-label="Refresh" onClick={refresh}>
+          <RotateCw size={16} />
+        </button>
+      )}
     </div>
   );
 }

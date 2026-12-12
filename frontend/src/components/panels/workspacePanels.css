@@ -25,9 +25,11 @@
   .pb-search input,.pb-send input {outline:0}
   .pb-new,.pb-actions :is(button,a),.pb-composer-actions button,.pb-newlist-form button,.pb-dialog-actions button {background:var(--surface);border:1px solid var(--line);border-radius:13px;padding:0 12px;min-height:38px;color:var(--text)}
   .pb-new {min-height:40px;font-weight:600;padding:0 14px;border-radius:14px}
+  .pb-filters {display:flex;align-items:center;padding:0 16px 10px;gap:4px;justify-content:space-between}
+  .pb-filters .pb-tabs {padding:0}
   .pb-tabs {padding:0 16px 10px;gap:6px;flex-wrap:wrap}
   .pb-tabs button {font-size:13px;min-height:32px;border-radius:11px;color:var(--muted);padding:0 12px}
-  .pb-tabs [aria-pressed=true] {background:var(--raised);color:var(--text);font-weight:600}
+  .pb-tabs :is([aria-pressed=true],[aria-selected=true]) {background:var(--raised);color:var(--text);font-weight:600}
   .pb-line {gap:12px}
   .pb-actions {flex-wrap:wrap;gap:8px}
   .pb-actions .pb-ask {color:var(--accent-text);border-color:#ff743866;background:#ff74380f;font-weight:500}
@@ -124,7 +126,9 @@
   :is(button,a,select,input,textarea):not(:disabled),:is(button,input):disabled,.pb-tabs button,.pb-details a,.pb-attachments a,.pb-actions :is(a,button),.pb-work .pb-main {min-height:44px}
   button,a {min-width:44px}
   input,select,textarea {font-size:16px}
-  .pb-tabs button {padding-inline:8px}
+  .pb-tabs button {padding-inline:7px}
+  .pb-filters {padding-inline:10px}
+  .pb-filters .pb-tabs {gap:0}
   .pb-course-tabs button {padding-inline:6px}
   .pb-grid {gap:8px;padding-inline:10px}
   .pb-grid .pb-grow {padding-right:42px}

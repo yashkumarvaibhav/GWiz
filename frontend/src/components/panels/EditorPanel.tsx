@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import {
   FileText,
   LayoutGrid,
@@ -31,6 +32,12 @@ function byline(item: GenericPanelRow) {
 
 export function EditorPanel({ model: m, onAsk }: { model: PanelModel; onAsk: (prompt: string) => void }) {
   const { activeEditorService: service, genericPanel: panel, editorsPreview: selected } = m;
+  const previewRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!selected) return;
+    if (service === "sheets") previewRef.current?.scrollIntoView({ block: "nearest" });
+    else previewRef.current?.closest(".pb-scroll")?.scrollTo(0, 0);
+  }, [selected, service]);
   if (!service) return null;
   const { label, plural } = EDITOR_SERVICE_META[service];
   const Icon = service === "docs" ? FileText : service === "slides" ? Presentation : Table2;
@@ -38,7 +45,7 @@ export function EditorPanel({ model: m, onAsk }: { model: PanelModel; onAsk: (pr
   const file = selected && panel.activeItem?.id === selected.id ? panel.activeItem : selected;
   const preview = file && field(file, "preview_link");
   const card = file && (
-    <article className={"pb-card pb-preview " + service}>
+    <article ref={previewRef} className={"pb-card pb-preview " + service}>
       <div className="pb-line">
         <span className="pb-icon">
           <Icon size={18} />
@@ -80,6 +87,10 @@ export function EditorPanel({ model: m, onAsk }: { model: PanelModel; onAsk: (pr
   return (
     <div className="pb-scroll" onClick={() => m.setEditorsMenuFor(null)}>
       <SearchBar
+        refresh={() => {
+          m.setEditorsPreview(null);
+          m.refreshGenericPanel();
+        }}
         label={"Search " + plural}
         value={m.editorsSearchDraft}
         change={m.setEditorsSearchDraft}
@@ -93,6 +104,22 @@ export function EditorPanel({ model: m, onAsk }: { model: PanelModel; onAsk: (pr
           <Plus size={16} />
           New
         </button>
+      </SearchBar>
+      <div className="pb-filters">
+        <div className="pb-tabs" role="group" aria-label="Filter by owner">
+          {filters.map(([key, text]) => (
+            <button
+              key={key}
+              aria-pressed={key === m.editorsOwnerFilter}
+              onClick={() => {
+                m.setEditorsOwnerFilter(key);
+                m.setEditorsPreview(null);
+              }}
+            >
+              {text}
+            </button>
+          ))}
+        </div>
         <button
           aria-label={grid ? "List view" : "Grid view"}
           title={grid ? "List view" : "Grid view"}
@@ -100,20 +127,6 @@ export function EditorPanel({ model: m, onAsk }: { model: PanelModel; onAsk: (pr
         >
           {grid ? <List size={18} /> : <LayoutGrid size={18} />}
         </button>
-      </SearchBar>
-      <div className="pb-tabs" role="group" aria-label="Filter by owner">
-        {filters.map(([key, text]) => (
-          <button
-            key={key}
-            aria-pressed={key === m.editorsOwnerFilter}
-            onClick={() => {
-              m.setEditorsOwnerFilter(key);
-              m.setEditorsPreview(null);
-            }}
-          >
-            {text}
-          </button>
-        ))}
       </div>
       {m.editorsBusy && <p role="status">{m.editorsBusy}</p>}
       {service !== "sheets" && card}
@@ -133,13 +146,7 @@ export function EditorPanel({ model: m, onAsk }: { model: PanelModel; onAsk: (pr
                 const menu = m.editorsMenuFor === row.id;
                 return (
                   <div className="pb-file" key={row.id} data-selected={file?.id === row.id}>
-                    <button
-                      className="pb-main"
-                      onClick={(e) => {
-                        m.openEditorsItem(row);
-                        e.currentTarget.closest(".pb-scroll")?.scrollTo(0, 0);
-                      }}
-                    >
+                    <button className="pb-main" onClick={() => m.openEditorsItem(row)}>
                       {grid ? (
                         <span className={"pb-thumb " + service}>
                           {thumbnail ? (
@@ -162,7 +169,8 @@ export function EditorPanel({ model: m, onAsk }: { model: PanelModel; onAsk: (pr
                       </span>
                     </button>
                     <button
-                      aria-label={"More actions for " + title}
+                      aria-label="More actions"
+                      title={"More actions for " + title}
                       aria-expanded={menu}
                       onClick={(e) => {
                         e.stopPropagation();
@@ -179,7 +187,7 @@ export function EditorPanel({ model: m, onAsk }: { model: PanelModel; onAsk: (pr
                         </LinkOut>
                         <button disabled={!!m.editorsBusy} onClick={() => m.runEditorsTrash(row)}>
                           <Trash2 size={16} />
-                          Move to bin
+                          Remove
                         </button>
                       </div>
                     )}

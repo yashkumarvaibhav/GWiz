@@ -313,7 +313,7 @@ async function installChatGalleryFixtures(page: Page, ctrl: ChatGalleryControlle
         status: 409,
         contentType: "application/json",
         body: JSON.stringify({
-          error_code: "workspace_reconnect_required",
+          code: "workspace_reconnect_required",
           detail: "Google Workspace reconnect required.",
         }),
       });
@@ -653,7 +653,8 @@ async function installChatGalleryFixtures(page: Page, ctrl: ChatGalleryControlle
     }
 
     if (request.method() === "POST" && url.pathname.endsWith("/messages")) {
-      const payload = request.postDataJSON() as { content: string };
+      const payload = request.postDataJSON() as { text?: string; content?: string };
+      const messageText = payload.text ?? payload.content ?? "";
       if (ctrl.holdMessagePost) {
         await ctrl.holdMessagePost.promise;
       }
@@ -664,7 +665,7 @@ async function installChatGalleryFixtures(page: Page, ctrl: ChatGalleryControlle
             status: 429,
             contentType: "application/json",
             body: JSON.stringify({
-              error_code: "rate_limited",
+              code: "rate_limited",
               detail: "The model hit its rate limit.",
             }),
           });
@@ -677,7 +678,7 @@ async function installChatGalleryFixtures(page: Page, ctrl: ChatGalleryControlle
         await route.fulfill({
           json: {
             session: sessions[0],
-            user_message: { id: `u-${Date.now()}`, role: "user", content: payload.content, ts: tsNow },
+            user_message: { id: `u-${Date.now()}`, role: "user", content: messageText, ts: tsNow },
             assistant_message: {
               id: `a-${Date.now()}`,
               role: "assistant",
@@ -714,6 +715,12 @@ async function openSessionByTitle(page: Page, vp: ViewportSpec, title: string): 
     const drawer = page.getByRole("complementary", { name: "Chats" });
     await expect(drawer).toBeVisible();
     await drawer.getByRole("button", { name: title }).first().click();
+    return;
+  }
+  if (vp.collapseSidebar) {
+    await page.getByRole("button", { name: "Expand sidebar" }).click();
+    await page.getByRole("complementary").getByRole("button", { name: title }).first().click();
+    await page.getByRole("button", { name: "Collapse sidebar" }).click();
     return;
   }
   await page.getByRole("complementary").getByRole("button", { name: title }).first().click();
@@ -866,6 +873,7 @@ test.describe("UI chat gallery", () => {
         await page.evaluate(() => window.dispatchEvent(new Event("online")));
         await page.getByRole("button", { name: "Dismiss chat error" }).click();
         await page.getByRole("button", { name: /Dismiss .* access notice/ }).click();
+        await page.getByRole("button", { name: "Dismiss Google Workspace notice" }).click();
 
         // 4. Working / Stop state
         ctrl.omitGmailScope = false;
@@ -985,7 +993,7 @@ test.describe("UI chat gallery", () => {
         } else {
           await page.getByRole("button", { name: "Account menu" }).click();
         }
-        await page.getByRole("menu", { name: "Account" }).getByRole("menuitem", { name: "Rate workload" }).click();
+        await page.getByRole("menu", { name: "Account" }).getByRole("menuitem", { name: "Rate my last task" }).click();
         const tlxDialog = page.getByRole("dialog", { name: "NASA-TLX workload rating" });
         await expect(tlxDialog).toBeVisible();
         expect(await tlxDialog.locator('input[type="range"]').count()).toBe(7);

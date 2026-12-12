@@ -160,7 +160,7 @@ async function installChatBehaviorRoutes(page: import("@playwright/test").Page, 
         status: 409,
         contentType: "application/json",
         body: JSON.stringify({
-          error_code: "workspace_reconnect_required",
+          code: "workspace_reconnect_required",
           detail: "Google Workspace reconnect required.",
         }),
       });
@@ -541,9 +541,10 @@ async function installChatBehaviorRoutes(page: import("@playwright/test").Page, 
     }
 
     if (request.method() === "POST" && url.pathname.endsWith("/messages")) {
-      const payload = request.postDataJSON() as { content: string; view_context?: unknown };
+      const payload = request.postDataJSON() as { text?: string; content?: string; view_context?: unknown };
+      const messageText = payload.text ?? payload.content ?? "";
       state.messagePosts.push({
-        content: payload.content,
+        content: messageText,
         view_context: payload.view_context ?? null,
       });
 
@@ -558,7 +559,7 @@ async function installChatBehaviorRoutes(page: import("@playwright/test").Page, 
             status: 429,
             contentType: "application/json",
             body: JSON.stringify({
-              error_code: "rate_limited",
+              code: "rate_limited",
               detail: "Rate limit reached.",
             }),
           });
@@ -572,11 +573,11 @@ async function installChatBehaviorRoutes(page: import("@playwright/test").Page, 
         await route.fulfill({
           json: {
             session: buildSessionSummary("sess-empty", "New conversation"),
-            user_message: { id: `u-${Date.now()}`, role: "user", content: payload.content, ts: now },
+            user_message: { id: `u-${Date.now()}`, role: "user", content: messageText, ts: now },
             assistant_message: {
               id: `a-${Date.now()}`,
               role: "assistant",
-              content: `Handled: ${payload.content}`,
+              content: `Handled: ${messageText}`,
               ts: now,
             },
             tool_calls: [
@@ -658,7 +659,8 @@ test.describe("chat behavior & approval safety", () => {
 
     // Receipt Done chip & inline Rate / Not now workload offer appear.
     await expect(page.getByText("Sent to priya@example.com")).toBeVisible();
-    await expect(page.getByText("Edited", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Details" }).click();
+    await expect(page.getByText(/edited from draft/)).toBeVisible();
     await expect(page.getByText("How much effort did that take?")).toBeVisible();
 
     // Verify NASA-TLX modal submission & dismiss of inline offer.
@@ -792,9 +794,9 @@ test.describe("chat behavior & approval safety", () => {
     // Clarification failure + retry.
     await page.getByRole("button", { name: "Reschedule Friday call" }).first().click();
     await page.getByText("Friday · 3:00 PM").click();
-    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByRole("button", { name: "Submit answer" }).click();
     await expect(page.getByText("Temporary planner error.")).toBeVisible();
-    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByRole("button", { name: "Submit answer" }).click();
     await expect(page.getByText("Held Friday at 3:00 PM as requested.")).toBeVisible();
 
     // Reconnect notice triggered via 409 on Gmail threads.

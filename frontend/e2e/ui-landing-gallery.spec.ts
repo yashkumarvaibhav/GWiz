@@ -293,11 +293,13 @@ test("landing interactions, contrast, reduced motion, and off-screen pause", asy
       ? route.fulfill({ status: 200, contentType: "text/plain", body: "login intercepted" })
       : route.continue(),
   );
-  const signInButtons = page.locator("button.lp-bp");
-  const count = await signInButtons.count();
+  const count = await page.locator("button.lp-bp").count();
   expect(count).toBe(3);
   for (let i = 0; i < count; i += 1) {
-    const btn = signInButtons.nth(i);
+    if (i > 0) {
+      await page.goto("/", { waitUntil: "load" });
+    }
+    const btn = page.locator("button.lp-bp").nth(i);
     await expect(btn).toBeEnabled();
     const loginRequest = page.waitForRequest(
       (req) => req.method() === "GET" && new URL(req.url()).pathname === "/auth/google/login",

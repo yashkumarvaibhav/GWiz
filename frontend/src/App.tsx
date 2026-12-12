@@ -4659,7 +4659,12 @@ export default function App() {
                       setPendingComposerFocus(true);
                     }} canEditCalendar={canEditCalendar} model={calendar} />
                 ) : activeService === "drive" ? (
-                  <DrivePanel model={drive} />
+                  <DrivePanel onAsk={()=>{
+                    setChatActionThreadContext(null);
+                    setPhoneTab("chat");
+                    setTabletSheetOpen(false);
+                    setPendingComposerFocus(true);
+                  }} model={drive} />
                 ) : activeService === "classroom" ? (
                   <section className="service-subpanel cl-shell">
                     {clError ? <p className="cl-error">{clError}</p> : null}

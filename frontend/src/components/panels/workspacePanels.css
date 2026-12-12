@@ -769,6 +769,12 @@
       height: 48px;
       font-size: 22px;
     }
+    .pb-contact .pb-actions {
+      gap: 4px;
+    }
+    .pb-contact .pb-actions :is(button, a) {
+      padding-inline: 5px;
+    }
     .pb-contact .pb-line {
       gap: 10px;
     }

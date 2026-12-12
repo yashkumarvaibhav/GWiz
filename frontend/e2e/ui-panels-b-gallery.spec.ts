@@ -90,7 +90,7 @@ async function fixtures(page: Page, missing = false) {
   );
   await page.route("https://docs.google.com/**", (r) =>
     r.fulfill({
-      contentType: "text/html",
+      contentType: "text/html; charset=utf-8",
       body: r.request().url().includes("/presentation/")
         ? "<style>body{margin:0;padding:6%;font:14px system-ui;color:#f4f4f5;background:radial-gradient(circle at 90% 110%,#503f20 25%,#1d1a17 25%)}b{color:#f5c451}h1{font-size:7vw;line-height:1}</style><b>Mid-semester review</b><h1>Fewer tabs, same work</h1>Yash Vaibhav · CSE, Semester 7"
         : r.request().url().includes("/spreadsheets/")
@@ -322,6 +322,9 @@ for (const [width, height] of dimensions)
         await expect(
           panel.frameLocator("iframe").getByText(service === "Slides" ? "Mid-semester review" : "Northwind Labs"),
         ).toBeVisible();
+        await expect(panel.frameLocator("iframe").locator("body")).toContainText(
+          service === "Slides" ? "Yash Vaibhav · CSE" : "—",
+        );
         await shot(service.toLowerCase() + "-preview");
       }
       await select(page, width, "Contacts");

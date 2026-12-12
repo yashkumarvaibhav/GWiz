@@ -1,4 +1,4 @@
-import { ChangeEvent, CSSProperties, FormEvent, KeyboardEvent, ReactNode, UIEvent, useCallback, useEffect, useRef, useState } from "react";
+import { ChangeEvent, CSSProperties, FormEvent, KeyboardEvent, type MouseEvent as ReactMouseEvent, ReactNode, UIEvent, useCallback, useEffect, useRef, useState } from "react";
 import DOMPurify from "dompurify";
 import {
   AlignLeft,
@@ -2826,7 +2826,7 @@ export default function App() {
   const status = useAuthStore((state) => state.status);
   const [servicePaneWidth, setServicePaneWidth] = useState(520);
   const [servicePaneCollapsed, setServicePaneCollapsed] = useState(false);
-  const [serviceResizeState, setServiceResizeState] = useState<{ startX: number; startWidth: number } | null>(null);
+  const resizeCleanupRef = useRef<(() => void) | null>(null);
   const [threadLoading, setThreadLoading] = useState(false);
   const [threadMetaExpanded, setThreadMetaExpanded] = useState(false);
   const user = useAuthStore((state) => state.user);
@@ -3267,42 +3267,11 @@ export default function App() {
   }, [activeSession?.session.id, sessions, status]);
 
   useEffect(() => {
-    if (!serviceResizeState) {
-      return undefined;
-    }
-
-    const handleMouseMove = (event: MouseEvent) => {
-      const container = workspaceColumnsRef.current;
-      if (!container) {
-        return;
-      }
-
-      const conversationWidth = viewportTier === "desktop" && !conversationsCollapsed ? 264 : 72;
-      const minServiceWidth = 400;
-      const maxServiceCap = 720;
-      const minChatWidth = 480;
-      const maxServiceWidth = Math.min(
-        maxServiceCap,
-        Math.max(minServiceWidth, container.clientWidth - conversationWidth - minChatWidth),
-      );
-      const nextWidth = Math.min(
-        maxServiceWidth,
-        Math.max(minServiceWidth, serviceResizeState.startWidth + (serviceResizeState.startX - event.clientX)),
-      );
-      setServicePaneWidth(nextWidth);
-    };
-
-    const handleMouseUp = () => {
-      setServiceResizeState(null);
-    };
-
-    window.addEventListener("mousemove", handleMouseMove);
-    window.addEventListener("mouseup", handleMouseUp);
     return () => {
-      window.removeEventListener("mousemove", handleMouseMove);
-      window.removeEventListener("mouseup", handleMouseUp);
+      resizeCleanupRef.current?.();
+      resizeCleanupRef.current = null;
     };
-  }, [conversationsCollapsed, serviceResizeState, viewportTier]);
+  }, []);
 
   useEffect(() => {
     const clampWidth = () => {
@@ -6403,6 +6372,43 @@ export default function App() {
       onSignOut: () => void signOut(),
     };
 
+    const startWorkspaceResize = (event: ReactMouseEvent<HTMLDivElement>) => {
+      event.preventDefault();
+      resizeCleanupRef.current?.();
+      const startX = event.clientX;
+      const startWidth = servicePaneWidth;
+
+      const handleMouseMove = (moveEvent: MouseEvent) => {
+        const container = workspaceColumnsRef.current;
+        if (!container) {
+          return;
+        }
+        const conversationWidth = isDesktop && !conversationsCollapsed ? 264 : 72;
+        const minServiceWidth = 400;
+        const maxServiceCap = 720;
+        const minChatWidth = 480;
+        const maxServiceWidth = Math.min(
+          maxServiceCap,
+          Math.max(minServiceWidth, container.clientWidth - conversationWidth - minChatWidth),
+        );
+        const nextWidth = Math.min(
+          maxServiceWidth,
+          Math.max(minServiceWidth, startWidth + (startX - moveEvent.clientX)),
+        );
+        setServicePaneWidth(nextWidth);
+      };
+
+      const handleMouseUp = () => {
+        window.removeEventListener("mousemove", handleMouseMove);
+        window.removeEventListener("mouseup", handleMouseUp);
+        resizeCleanupRef.current = null;
+      };
+
+      resizeCleanupRef.current = handleMouseUp;
+      window.addEventListener("mousemove", handleMouseMove);
+      window.addEventListener("mouseup", handleMouseUp);
+    };
+
     const workspacePanelStyle: CSSProperties | undefined =
       isDesktop && workspaceVisible ? { width: `${servicePaneWidth}px` } : undefined;
 
@@ -6974,10 +6980,7 @@ export default function App() {
             <div
               aria-label="Resize workspace service"
               className="gw-splitter"
-              onMouseDown={(event) => {
-                event.preventDefault();
-                setServiceResizeState({ startX: event.clientX, startWidth: servicePaneWidth });
-              }}
+              onMouseDown={startWorkspaceResize}
               role="separator"
             />
           ) : null}

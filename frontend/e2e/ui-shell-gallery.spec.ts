@@ -662,11 +662,21 @@ test.describe("UI shell gallery", () => {
     const cy = splitterBox.y + splitterBox.height / 2;
     await page.mouse.move(cx, cy);
     await page.mouse.down();
-    await page.mouse.move(cx - 100, cy);
+    await page.mouse.move(cx - 100, cy, { steps: 5 });
     await page.mouse.up();
     const resizedWidth = (await wsPanel.boundingBox())!.width;
     expect(resizedWidth).toBeGreaterThanOrEqual(580);
     expect(resizedWidth).toBeLessThanOrEqual(720);
+
+    const splitterBox2 = (await page.locator(".gw-splitter").boundingBox())!;
+    const cx2 = splitterBox2.x + splitterBox2.width / 2;
+    await page.mouse.move(cx2, cy);
+    await page.mouse.down();
+    await page.mouse.move(cx2 + 180, cy, { steps: 5 });
+    await page.mouse.up();
+    const shrunkWidth = (await wsPanel.boundingBox())!.width;
+    expect(shrunkWidth).toBeGreaterThanOrEqual(400);
+    expect(shrunkWidth).toBeLessThan(resizedWidth);
 
     await page.getByRole("button", { name: "Hide workspace panel" }).click();
     await expect(wsPanel).toBeHidden();

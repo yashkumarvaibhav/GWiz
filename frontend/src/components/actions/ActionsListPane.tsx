@@ -1,7 +1,9 @@
-import { useState } from "react";
-import { CircleAlert, Inbox, Mail, Megaphone, RefreshCw, type LucideIcon } from "lucide-react";
+import { useEffect, useState } from "react";
+import { ArrowUpDown, Check, ChevronDown, CircleAlert, RotateCw } from "lucide-react";
 
 import type { ActionItem, ActionKind, ActionScanStatus } from "../../types";
+
+import "./ActionsListPane.css";
 
 type ActionSortMode = "urgency" | "newest" | "oldest" | "kind";
 const URGENCY_RANK: Record<string, number> = { high: 0, normal: 1, low: 2 };
@@ -25,83 +27,22 @@ function sortItems(items: ActionItem[], mode: ActionSortMode): ActionItem[] {
 }
 
 const SORT_LABELS: { value: ActionSortMode; label: string }[] = [
-  { value: "urgency", label: "Urgency" },
+  { value: "urgency", label: "Most urgent" },
   { value: "newest", label: "Newest" },
   { value: "oldest", label: "Oldest" },
   { value: "kind", label: "Type" },
 ];
-
-function SortSelect({ value, onChange }: { value: ActionSortMode; onChange: (v: ActionSortMode) => void }) {
-  return (
-    <select
-      aria-label="Sort"
-      className="act-sort"
-      onChange={(event) => onChange(event.target.value as ActionSortMode)}
-      value={value}
-    >
-      {SORT_LABELS.map((option) => (
-        <option key={option.value} value={option.value}>
-          {option.label}
-        </option>
-      ))}
-    </select>
-  );
-}
-
-const KIND_ICON: Record<ActionKind, LucideIcon> = {
-  reply_needed: Mail,
-  action_needed: CircleAlert,
-  announcement: Megaphone,
-  bulk_digest: Inbox,
-};
-
-const KIND_LABEL: Record<ActionKind, string> = {
-  reply_needed: "Reply",
-  action_needed: "Action",
-  announcement: "FYI",
-  bulk_digest: "Digest",
-};
-
-function completionClass(item: ActionItem): string {
-  if (item.status !== "completed") return "act-pill--pending";
-  const reason = item.completion_reason ?? "tackled";
-  return `act-pill--${reason}`; // read | tackled | sent | dismissed
-}
-
-type PillProps = {
-  item: ActionItem;
-  active: boolean;
-  onSelect: (id: string) => void;
-};
-
-function ActionPill({ item, active, onSelect }: PillProps) {
-  const Icon = KIND_ICON[item.kind] ?? Mail;
-  const urgency = item.urgency ?? "normal";
-  return (
-    <button
-      className={`act-pill ${completionClass(item)} ${active ? "active" : ""}`}
-      onClick={() => onSelect(item.id)}
-      type="button"
-    >
-      <span className={`act-pill-dot act-urgency--${urgency}`} aria-hidden="true" />
-      <Icon size={15} aria-hidden={true} />
-      <span className="act-pill-text">
-        <span className="act-pill-title">{item.title}</span>
-        {item.summary ? <span className="act-pill-summary">{item.summary}</span> : null}
-      </span>
-      <span className="act-pill-kind">{KIND_LABEL[item.kind] ?? ""}</span>
-    </button>
-  );
-}
 
 type Props = {
   pending: ActionItem[];
   completed: ActionItem[];
   scan: ActionScanStatus;
   loading: boolean;
+  busy: boolean;
   activeId: string | null;
   onSelect: (id: string) => void;
   onRefresh: () => void;
+  onClearDigest: (id: string) => void;
 };
 
 export function ActionsListPane({
@@ -109,66 +50,174 @@ export function ActionsListPane({
   completed,
   scan,
   loading,
+  busy,
   activeId,
   onSelect,
   onRefresh,
+  onClearDigest,
 }: Props) {
   const [pendingSort, setPendingSort] = useState<ActionSortMode>("urgency");
   const [completedSort, setCompletedSort] = useState<ActionSortMode>("newest");
+  const [done, setDone] = useState(false);
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
   const scanning = scan.status === "running";
-  const empty = pending.length === 0 && completed.length === 0;
-  return (
-    <section className="workspace-chat-panel panel-surface act-list-shell">
-      <div className="act-list-header">
-        <h3>Actions</h3>
+  const sort = done ? completedSort : pendingSort;
+  const setSort = done ? setCompletedSort : setPendingSort;
+  const items = sortItems(done ? completed : pending, sort);
+  const today = new Date(now).toDateString();
+  const recent = done ? [] : sortItems(completed.filter((item) =>
+    item.completed_at && new Date(item.completed_at).toDateString() === today
+  ), "newest");
+  const checked = scan.status === "idle" && scan.finished_at
+    ? age(Date.parse(scan.finished_at), now)
+    : null;
+
+  function row(item: ActionItem) {
+    const actionRow = (
+      <ActionRow key={item.id} item={item} active={activeId === item.id} onSelect={onSelect} now={now} />
+    );
+    if (item.kind !== "bulk_digest" || item.status !== "pending") return actionRow;
+
+    return (
+      <div key={item.id} className="actions-digest">
+        {actionRow}
         <button
-          aria-label="Refresh actions"
-          className="icon-button"
-          disabled={loading || scanning}
-          onClick={onRefresh}
-          title="Refresh"
+          className="actions-digest-clear"
           type="button"
+          disabled={busy}
+          onClick={() => onClearDigest(item.id)}
         >
-          <RefreshCw size={16} aria-hidden="true" className={scanning ? "act-spin" : ""} />
+          Clear all
         </button>
       </div>
+    );
+  }
 
-      {scanning ? <p className="act-scan-note">Finding things that need you…</p> : null}
-      {scan.status === "error" ? (
-        <p className="act-scan-note act-scan-error">Couldn’t refresh{scan.last_error ? `: ${scan.last_error}` : "."}</p>
-      ) : null}
-
-      <div className="act-list-scroll">
-        {empty && !scanning && scan.status !== "error" ? (
-          <p className="act-empty">
-            {loading ? "Loading…" : "You’re all caught up — nothing needs you right now."}
-          </p>
-        ) : null}
-
-        {pending.length > 0 ? (
-          <div className="act-group">
-            <div className="act-group-head">
-              <p className="eyebrow act-group-label">Pending ({pending.length})</p>
-              <SortSelect value={pendingSort} onChange={setPendingSort} />
+  return (
+    <section className="act-list-shell actions-list" aria-label="Actions list">
+      <div className="actions-heading">
+        <h1>Actions</h1>
+        <button
+          type="button"
+          aria-label="Refresh actions"
+          title="Check mail for new actions"
+          disabled={loading || scanning}
+          onClick={onRefresh}
+        >
+          <RotateCw size={18} strokeWidth={1.8} aria-hidden="true" className={scanning ? "act-spin" : ""} />
+        </button>
+      </div>
+      <div className="actions-controls">
+        <div role="group" aria-label="Action status">
+          <button type="button" aria-pressed={!done} onClick={() => setDone(false)}>
+            To do <span>{pending.length}</span>
+          </button>
+          <button type="button" aria-pressed={done} onClick={() => setDone(true)}>
+            Done {completed.length}
+          </button>
+        </div>
+        {checked && <span className="actions-checked"><span>Checked </span>{checked} ago</span>}
+        <label className="actions-sort">
+          <ArrowUpDown size={18} strokeWidth={1.8} aria-hidden="true" />
+          <select aria-label="Sort" value={sort} onChange={(event) => setSort(event.target.value as ActionSortMode)}>
+            {SORT_LABELS.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+          </select>
+          <ChevronDown size={16} strokeWidth={1.8} aria-hidden="true" />
+        </label>
+      </div>
+      <div className="actions-scroll" key={done ? "done" : "todo"}>
+        {scanning ? (
+          <div role="status" className="actions-progress">Finding things that need you…</div>
+        ) : loading ? (
+          <div role="status" className="actions-progress">
+            Loading actions…
+            {!items.length && [1, 2, 3].map((index) => <span key={index} aria-hidden="true" />)}
+          </div>
+        ) : scan.status === "error" ? (
+          <div role="alert" className="actions-error">
+            <CircleAlert size={18} strokeWidth={1.8} aria-hidden="true" />
+            <div>
+              <strong>Couldn't check your mail just now.</strong>
+              <button type="button" onClick={onRefresh}>Try again</button>
             </div>
-            {sortItems(pending, pendingSort).map((item) => (
-              <ActionPill key={item.id} item={item} active={item.id === activeId} onSelect={onSelect} />
-            ))}
+          </div>
+        ) : !items.length ? (
+          <div role="status" className="actions-empty">
+            <svg width="40" height="40" viewBox="0 0 24 24" aria-hidden="true">
+              <path fill="var(--accent)" d="M12 0C12.8 6.5 17.5 11.2 24 12 17.5 12.8 12.8 17.5 12 24 11.2 17.5 6.5 12.8 0 12 6.5 11.2 11.2 6.5 12 0Z" />
+            </svg>
+            <h2>{done ? "Nothing done yet" : "You’re all caught up"}</h2>
+            {done ? "Completed actions will appear here." : "Nothing in your mail needs you right now."}
           </div>
         ) : null}
-
-        {completed.length > 0 ? (
-          <div className="act-group">
-            <div className="act-group-head">
-              <p className="eyebrow act-group-label">Completed ({completed.length})</p>
-              <SortSelect value={completedSort} onChange={setCompletedSort} />
-            </div>
-            {sortItems(completed, completedSort).map((item) => (
-              <ActionPill key={item.id} item={item} active={item.id === activeId} onSelect={onSelect} />
-            ))}
-          </div>
-        ) : null}
+        {items.map(row)}
+        {recent.length > 0 && (
+          <>
+            <h2 className="actions-today">Done today</h2>
+            {recent.map(row)}
+          </>
+        )}
       </div>
     </section>
+  );
+}
+
+const KIND_LABEL: Record<ActionKind, string> = {
+  reply_needed: "Reply",
+  action_needed: "To do",
+  announcement: "Announcement",
+  bulk_digest: "Digest",
+};
+
+const REASON = { sent: "Sent", read: "Read", dismissed: "Dismissed", tackled: "Done" };
+
+function age(timestamp: number, now: number) {
+  if (!Number.isFinite(timestamp) || timestamp <= 0) return null;
+  const minutes = Math.floor((now - timestamp) / 60_000);
+  if (minutes < 1) return "<1 min";
+  if (minutes < 60) return `${minutes} min`;
+  if (minutes < 1440) return `${Math.floor(minutes / 60)} h`;
+  return `${Math.floor(minutes / 1440)} d`;
+}
+
+type RowProps = Pick<Props, "onSelect"> & { item: ActionItem; active: boolean; now: number };
+
+function ActionRow({ item, active, onSelect, now }: RowProps) {
+  const done = item.status === "completed";
+  const sender = item.context?.sender;
+  const name = typeof sender === "string" ? sender.split("<")[0].trim().replace(/^"|"$/g, "") || sender : null;
+  const meta = [KIND_LABEL[item.kind], name, age(Number(item.source_last_ts), now)].filter(Boolean);
+  const urgency = item.urgency ?? "normal";
+
+  return (
+    <button
+      type="button"
+      className={done ? "actions-completed" : "actions-pending"}
+      aria-current={active || undefined}
+      data-urgency={urgency}
+      onClick={() => onSelect(item.id)}
+    >
+      {done ? (
+        <>
+          <Check size={16} strokeWidth={2.2} aria-hidden="true" />
+          <span>{item.title}</span>
+          <span>{REASON[item.completion_reason ?? "tackled"]}</span>
+        </>
+      ) : (
+        <>
+          <span className="actions-title">{item.title}</span>
+          <span className="actions-priority">
+            {urgency === "high" ? "Urgent" : urgency === "low" ? "Low priority" : "Normal priority"}
+          </span>
+          {item.summary && <span className="actions-summary">{item.summary}</span>}
+          <span className="actions-meta">{meta.join(" · ")}</span>
+        </>
+      )}
+    </button>
   );
 }

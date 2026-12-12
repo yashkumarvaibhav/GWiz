@@ -2,7 +2,8 @@ import { CSSProperties, useEffect, useRef, useState } from "react";
 import {
   AlignLeft,
   CalendarDays,
-  ChevronDown,
+  Sparkles,
+  Pencil,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -29,7 +30,7 @@ import {
 import { ChatNotice } from "../chat/ChatNotice";
 import { type WorkspaceService } from "../shell/types";
 import { useAuthStore } from "../../stores/authStore";
-import type { CalendarEventDetail, CalendarEventSummary, CalendarListEntry } from "../../types";
+import type { ConfirmationRecord, CalendarEventDetail, CalendarEventSummary, CalendarListEntry } from "../../types";
 
 type CalendarViewMode = "day" | "week" | "month" | "schedule";
 function isIsoDateOnly(value: string): boolean {
@@ -80,7 +81,7 @@ function getCalendarRangeForView(anchorIso: string, view: CalendarViewMode): { s
   }
 
   if (view === "week") {
-    start.setDate(start.getDate() - start.getDay());
+    start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
     const end = new Date(start);
     end.setDate(end.getDate() + 7);
     return { start: start.toISOString(), end: end.toISOString() };
@@ -105,7 +106,7 @@ function formatCalendarRangeLabel(anchorIso: string, view: CalendarViewMode, sta
   const anchor = safeCalendarAnchor(anchorIso);
 
   if (view === "day") {
-    return anchor.toLocaleDateString([], { month: "long", day: "numeric", year: "numeric" });
+    return anchor.toLocaleDateString([], { weekday: "long", month: "short", day: "numeric" });
   }
   if (view === "month" || view === "schedule") {
     return anchor.toLocaleDateString([], { month: "long", year: "numeric" });
@@ -117,13 +118,8 @@ function formatCalendarRangeLabel(anchorIso: string, view: CalendarViewMode, sta
   if (Number.isNaN(start.getTime()) || Number.isNaN(inclusiveEnd.getTime())) {
     return anchor.toLocaleDateString([], { month: "long", year: "numeric" });
   }
-  if (start.getMonth() === inclusiveEnd.getMonth()) {
-    return start.toLocaleDateString([], { month: "long", year: "numeric" });
-  }
-  if (start.getFullYear() === inclusiveEnd.getFullYear()) {
-    return `${start.toLocaleDateString([], { month: "short" })} – ${inclusiveEnd.toLocaleDateString([], { month: "short", year: "numeric" })}`;
-  }
-  return `${start.toLocaleDateString([], { month: "short", year: "numeric" })} – ${inclusiveEnd.toLocaleDateString([], { month: "short", year: "numeric" })}`;
+  const day = (date: Date) => date.toLocaleDateString([], { month: "short", day: "numeric" });
+  return `${day(start)} – ${start.getMonth() === inclusiveEnd.getMonth() ? inclusiveEnd.getDate() : day(inclusiveEnd)}`;
 }
 
 function formatCalendarEventDate(
@@ -182,7 +178,35 @@ function formatCalendarEventDate(
   return `${startLabel} - ${endDate.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
 }
 
-const CALENDAR_HOUR_HEIGHT = 48; // px per hour in the day/week grids, like calendar.google.com
+const hourHeight = (view: CalendarViewMode) => (view === "day" ? 72 : 64);
+
+function pendingEvent(record?: ConfirmationRecord | null): CalendarEventSummary | null {
+  const preview = record?.preview;
+  if (
+    record?.status !== "pending" ||
+    !preview?.start ||
+    !["calendar.event_invite", "calendar.event_create", "calendar.event_update"].includes(preview.kind)
+  )
+    return null;
+  const allDay = isIsoDateOnly(preview.start);
+  if (!parseCalendarBoundary(preview.start, allDay)) return null;
+  return {
+    id: "draft:" + record.id,
+    status: "pending",
+    title: preview.title || preview.subject || preview.summary,
+    calendar_id: preview.calendar_id || "primary",
+    start: preview.start,
+    end: preview.end,
+    is_all_day: allDay,
+    attendee_count: preview.to?.length ?? 0,
+  };
+}
+
+function eventTint(event: CalendarEventSummary, calendars: CalendarListEntry[]) {
+  if (event.status === "pending") return "pending";
+  const index = calendars.findIndex((c) => c.id === event.calendar_id);
+  return ["info", "ok", "warn", "neutral"][Math.max(index, 0) % 4];
+}
 
 type CalendarCreatePrefill = {
   startIso: string;
@@ -287,7 +311,9 @@ export function formatCalendarClockTime(value: Date): string {
 function formatCalendarHourLabel(hour: number): string {
   const date = new Date();
   date.setHours(hour, 0, 0, 0);
-  return date.toLocaleTimeString([], { hour: "numeric" });
+  return [9, 12].includes(hour)
+    ? date.toLocaleTimeString([], { hour: "numeric" }).toLowerCase()
+    : String(hour % 12 || 12);
 }
 
 function calendarRsvpLabel(status: string | null | undefined): string | null {
@@ -395,7 +421,11 @@ type CalendarPositionedEvent = {
 // Classic week-grid overlap layout: sort by start, group transitively
 // overlapping events into clusters, then give each cluster member a column
 // so simultaneous events share the day's width side by side.
-function layoutCalendarDayEvents(events: CalendarEventSummary[], dayStart: Date): CalendarPositionedEvent[] {
+function layoutCalendarDayEvents(
+  events: CalendarEventSummary[],
+  dayStart: Date,
+  pixels: number,
+): CalendarPositionedEvent[] {
   const dayEnd = new Date(dayStart);
   dayEnd.setDate(dayEnd.getDate() + 1);
 
@@ -426,8 +456,8 @@ function layoutCalendarDayEvents(events: CalendarEventSummary[], dayStart: Date)
       const widthPercent = 100 / columnCount;
       positioned.push({
         event: member.item.event,
-        top: (member.item.startMinutes / 60) * CALENDAR_HOUR_HEIGHT,
-        height: Math.max(18, ((member.item.endMinutes - member.item.startMinutes) / 60) * CALENDAR_HOUR_HEIGHT - 2),
+        top: (member.item.startMinutes / 60) * pixels,
+        height: Math.max(18, ((member.item.endMinutes - member.item.startMinutes) / 60) * pixels - 2),
         leftPercent: member.column * widthPercent,
         widthPercent,
       });
@@ -888,7 +918,7 @@ function CalendarCreateDialog({
             </div>
           ) : null}
 
-          {formError ? <p className="cal-dialog-error">{formError}</p> : null}
+          {formError ? <ChatNotice notice={{ id: "calendar-save", variant: "error", detail: formError }} /> : null}
         </div>
         <div className="cal-dialog-footer">
           <a className="cal-dialog-more" href={moreOptionsUrl} rel="noreferrer noopener" target="_blank">
@@ -906,11 +936,13 @@ function CalendarCreateDialog({
 export function useCalendarPanel({
   activeService,
   formatWorkspaceError,
-  servicePaneWidth,
+  compact,
+  pending,
 }: {
   activeService: WorkspaceService;
   formatWorkspaceError: (error: unknown, fallback: string) => string | null;
-  servicePaneWidth: number;
+  compact: boolean;
+  pending?: ConfirmationRecord | null;
 }) {
   const status = useAuthStore((state) => state.status);
   const user = useAuthStore((state) => state.user);
@@ -918,15 +950,15 @@ export function useCalendarPanel({
   const [calendarAnchorDate, setCalendarAnchorDate] = useState<string>(() => startOfLocalDay(new Date()).toISOString());
   const [calendarDetailLoading, setCalendarDetailLoading] = useState(false);
   const [calendarError, setCalendarError] = useState<string | null>(null);
-  const [calendarEvents, setCalendarEvents] = useState<CalendarEventSummary[]>([]);
+  const [savedEvents, setCalendarEvents] = useState<CalendarEventSummary[]>([]);
   const [calendarLoading, setCalendarLoading] = useState(false);
-  const [calendarView, setCalendarView] = useState<CalendarViewMode>("week");
+  const [calendarView, setCalendarView] = useState<CalendarViewMode>(compact ? "day" : "week");
   const [calendars, setCalendars] = useState<CalendarListEntry[]>([]);
   const [visibleCalendarIds, setVisibleCalendarIds] = useState<string[]>([]);
   const [calendarRefreshNonce, setCalendarRefreshNonce] = useState(0);
   const [calendarSearchDraft, setCalendarSearchDraft] = useState("");
   const [calendarSearchQuery, setCalendarSearchQuery] = useState("");
-  const [calendarViewMenuOpen, setCalendarViewMenuOpen] = useState(false);
+
   const [calendarMiniAnchor, setCalendarMiniAnchor] = useState<string>(() => startOfLocalDay(new Date()).toISOString());
   const [calendarPopoverPosition, setCalendarPopoverPosition] = useState<{ x: number; y: number } | null>(null);
   const [calendarDeleteArmed, setCalendarDeleteArmed] = useState(false);
@@ -949,7 +981,6 @@ export function useCalendarPanel({
     return { start: start.toISOString(), end: end.toISOString() };
   })();
   const calendarFetchRange = calendarSearchQuery ? calendarSearchRange : calendarRange;
-  const visibleCalendarKey = visibleCalendarIds.join("\0");
 
   useEffect(() => {
     let isDisposed = false;
@@ -996,7 +1027,7 @@ export function useCalendarPanel({
 
     setCalendarLoading(true);
 
-    const targetCalendarIds = visibleCalendarIds.length ? visibleCalendarIds : ["primary"];
+    const targetCalendarIds = calendars.length ? visibleCalendarIds : ["primary"];
     const query = calendarSearchQuery.trim() || undefined;
 
     void (async () => {
@@ -1031,7 +1062,8 @@ export function useCalendarPanel({
     calendarRefreshNonce,
     calendarSearchQuery,
     status,
-    visibleCalendarKey,
+    visibleCalendarIds,
+    calendars.length,
     formatWorkspaceError,
   ]);
 
@@ -1073,27 +1105,34 @@ export function useCalendarPanel({
     return () => clearInterval(timer);
   }, [activeService, calendarView]);
 
-  // Open the day/week grids around the morning (or the current hour when
-  // today is visible), like calendar.google.com does on load.
+  const draftStart = pendingEvent(pending)?.start;
   useEffect(() => {
-    if (activeService !== "calendar" || (calendarView !== "day" && calendarView !== "week")) {
-      return;
-    }
+    if (activeService !== "calendar" || !draftStart) return;
+    const date = parseCalendarBoundary(draftStart, isIsoDateOnly(draftStart));
+    if (date) setCalendarAnchorDate(startOfLocalDay(date).toISOString());
+  }, [activeService, draftStart]);
+  useEffect(() => {
     const node = calendarGridScrollRef.current;
-    if (!node) {
-      return;
-    }
-    const rangeStart = new Date(calendarRange.start);
-    const rangeEnd = new Date(calendarRange.end);
-    const now = new Date();
-    const targetHours = now >= rangeStart && now < rangeEnd ? Math.max(now.getHours() - 1.5, 0) : 8;
-    node.scrollTop = targetHours * CALENDAR_HOUR_HEIGHT;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeService, calendarView, calendarRange.start]);
+    if (!node || calendarSearchQuery) return;
+    const date = draftStart && !isIsoDateOnly(draftStart) ? new Date(draftStart) : null;
+    const start =
+      date && date >= new Date(calendarRange.start) && date < new Date(calendarRange.end)
+        ? Math.max(
+            0,
+            Math.min(9, date.getHours() - 1),
+            date.getHours() - Math.max(1, Math.floor(node.clientHeight / hourHeight(calendarView)) - 2),
+          )
+        : 9;
+    node.scrollTop = start * hourHeight(calendarView) - 8;
+  }, [activeService, calendarView, calendarRange.start, calendarRange.end, calendarSearchQuery, draftStart]);
 
   // Clicking an event opens a floating detail card next to the pointer,
   // clamped to the viewport, like the calendar.google.com event popover.
   const openCalendarEvent = async (eventId: string, calendarId: string, anchor: { x: number; y: number }) => {
+    if (eventId.startsWith("draft:")) {
+      setCalendarBusyText("Waiting for you · Review this event in chat.");
+      return;
+    }
     const popoverWidth = 380;
     const popoverHeight = 420;
     setCalendarPopoverPosition({
@@ -1129,8 +1168,8 @@ export function useCalendarPanel({
   };
 
   const changeCalendarView = (view: CalendarViewMode) => {
+    clearCalendarSearch();
     setCalendarView(view);
-    setCalendarViewMenuOpen(false);
   };
 
   const openCalendarDay = (day: Date) => {
@@ -1219,22 +1258,33 @@ export function useCalendarPanel({
   const handleCalendarSlotClick = (day: Date, clientYOffset: number) => {
     const minutes = Math.max(
       0,
-      Math.min(23.5 * 60, Math.floor(((clientYOffset / CALENDAR_HOUR_HEIGHT) * 60) / 30) * 30),
+      Math.min(23.5 * 60, Math.floor(((clientYOffset / hourHeight(calendarView)) * 60) / 30) * 30),
     );
     const slotStart = new Date(day);
     slotStart.setMinutes(minutes, 0, 0);
     openCalendarCreate(slotStart, false);
   };
 
+  const draftEvent = pendingEvent(pending);
+  const calendarEvents = draftEvent && !calendarSearchQuery ? [...savedEvents, draftEvent] : savedEvents;
+  const [weekends, setWeekends] = useState(false);
+  const showWeekend =
+    weekends ||
+    calendarEvents.some((event) => {
+      const start = parseCalendarBoundary(event.start, event.is_all_day);
+      return start && [0, 6].includes(start.getDay());
+    });
+  const weekEnd = new Date(calendarRange.end);
+  if (!showWeekend) weekEnd.setDate(weekEnd.getDate() - 2);
   const calendarRangeLabel = formatCalendarRangeLabel(
     calendarAnchorDate,
     calendarView,
     calendarRange.start,
-    calendarRange.end,
+    weekEnd.toISOString(),
   );
   const calendarScheduleGroups = buildCalendarScheduleGroups(calendarEvents);
   const calendarNow = new Date();
-  const calendarRailVisible = calendarRailOpen ?? servicePaneWidth >= 700;
+  const calendarRailVisible = Boolean(calendarRailOpen);
   const calendarPrimaryId = calendars.find((entry) => entry.primary)?.id ?? "primary";
   // Each calendar shows in its real Google-assigned color so the panel
   // matches calendar.google.com; the hash palette only covers gaps.
@@ -1248,7 +1298,7 @@ export function useCalendarPanel({
       return [];
     }
     const start = new Date(calendarRange.start);
-    const count = calendarView === "day" ? 1 : 7;
+    const count = calendarView === "day" ? 1 : showWeekend ? 7 : 5;
     return Array.from({ length: count }, (_, index) => {
       const day = new Date(start);
       day.setDate(day.getDate() + index);
@@ -1256,7 +1306,7 @@ export function useCalendarPanel({
     });
   })();
   const calendarGridTemplateStyle: CSSProperties = {
-    gridTemplateColumns: `56px repeat(${Math.max(calendarGridDays.length, 1)}, minmax(0, 1fr))`,
+    gridTemplateColumns: `${calendarView === "day" ? 56 : 44}px repeat(${Math.max(calendarGridDays.length, 1)}, minmax(0, 1fr))`,
   };
   const calendarStripPlacements = calendarGridDays.length
     ? buildCalendarStripPlacements(
@@ -1340,12 +1390,13 @@ export function useCalendarPanel({
               <button className="cal-schedule-date" onClick={() => openCalendarDay(group.date)} type="button">
                 <span className={`cal-schedule-daynum ${isToday ? "today" : ""}`}>{group.date.getDate()}</span>
                 <span className="cal-schedule-dayname">
-                  {group.date.toLocaleDateString([], { month: "short", weekday: "short" }).toUpperCase()}
+                  {group.date.toLocaleDateString([], { month: "short", weekday: "short" })}
                 </span>
               </button>
               <div className="cal-schedule-events">
                 {sortCalendarEventsByStart(group.events).map((event) => (
                   <button
+                    data-tint={eventTint(event, calendars)}
                     className="cal-schedule-event"
                     key={`${event.calendar_id}-${event.id}`}
                     onClick={(clickEvent) =>
@@ -1380,22 +1431,21 @@ export function useCalendarPanel({
       setCalendarError(null);
       setCalendarEvents([]);
       setCalendarLoading(false);
-      setCalendarView("week");
+      setCalendarView(compact ? "day" : "week");
       setCalendars([]);
       setVisibleCalendarIds([]);
       setCalendarSearchDraft("");
       setCalendarSearchQuery("");
       setCalendarPopoverPosition(null);
       setCalendarCreatePrefill(null);
-      setCalendarViewMenuOpen(false);
+
       setActiveCalendarEvent(null);
     }
-  }, [status]);
+  }, [status, compact]);
   return {
     user,
     activeCalendarEvent,
     calendarAnchorDate,
-    setCalendarAnchorDate,
     calendarDetailLoading,
     calendarError,
     setCalendarError,
@@ -1407,8 +1457,8 @@ export function useCalendarPanel({
     calendarSearchDraft,
     setCalendarSearchDraft,
     calendarSearchQuery,
-    calendarViewMenuOpen,
-    setCalendarViewMenuOpen,
+    weekends,
+    setWeekends,
     calendarMiniAnchor,
     setCalendarMiniAnchor,
     calendarPopoverPosition,
@@ -1453,7 +1503,9 @@ export function useCalendarPanel({
 export function CalendarPanel({
   model,
   canEditCalendar,
+  onAsk,
 }: {
+  onAsk: (date: Date) => void;
   canEditCalendar: boolean;
   model: ReturnType<typeof useCalendarPanel>;
 }) {
@@ -1461,7 +1513,6 @@ export function CalendarPanel({
     user,
     activeCalendarEvent,
     calendarAnchorDate,
-    setCalendarAnchorDate,
     calendarDetailLoading,
     calendarError,
     setCalendarError,
@@ -1473,8 +1524,8 @@ export function CalendarPanel({
     calendarSearchDraft,
     setCalendarSearchDraft,
     calendarSearchQuery,
-    calendarViewMenuOpen,
-    setCalendarViewMenuOpen,
+    weekends,
+    setWeekends,
     calendarMiniAnchor,
     setCalendarMiniAnchor,
     calendarPopoverPosition,
@@ -1515,22 +1566,17 @@ export function CalendarPanel({
     renderCalendarSchedule,
   } = model;
   return (
-    <section className="service-subpanel panel-a cal-shell">
+    <section
+      className="service-subpanel panel-a cal-shell"
+      data-view={calendarView}
+      style={{ "--hour": hourHeight(calendarView) + "px" } as CSSProperties}
+    >
       {calendarError && (
         <ChatNotice
           notice={{ id: "calendar", variant: "error", detail: calendarError, onDismiss: () => setCalendarError(null) }}
         />
       )}
       <div className="cal-topbar">
-        <button
-          aria-label={calendarRailVisible ? "Hide calendar list" : "Show calendar list"}
-          className="gm-icon-button"
-          onClick={() => setCalendarRailOpen(!calendarRailVisible)}
-          title={calendarRailVisible ? "Hide calendar list" : "Show calendar list"}
-          type="button"
-        >
-          <PanelLeft aria-hidden="true" size={16} />
-        </button>
         <button className="cal-today-button" onClick={goToCalendarToday} title="Jump to today" type="button">
           Today
         </button>
@@ -1553,87 +1599,35 @@ export function CalendarPanel({
           <ChevronRight aria-hidden="true" size={18} />
         </button>
         <h3 className="cal-range-label">{calendarRangeLabel}</h3>
-        <div className="cal-topbar-spacer" />
-        <form
-          className="gm-search cal-search"
-          onSubmit={(event) => {
-            event.preventDefault();
-            submitCalendarSearch();
-          }}
-          role="search"
-        >
-          <Search aria-hidden="true" className="gm-search-icon" size={16} />
-          <input
-            aria-label="Search events"
-            className="gm-search-input"
-            onChange={(event) => setCalendarSearchDraft(event.target.value)}
-            placeholder="Search events"
-            type="text"
-            value={calendarSearchDraft}
-          />
-          {calendarSearchDraft || calendarSearchQuery ? (
+        <div className="pa-segments" role="group" aria-label="Calendar view">
+          {CALENDAR_VIEW_OPTIONS.slice(0, 3).map((option) => (
             <button
-              aria-label="Clear search"
-              className="gm-search-clear"
-              onClick={clearCalendarSearch}
-              title="Clear search"
+              key={option.id}
               type="button"
+              aria-pressed={calendarView === option.id}
+              onClick={() => changeCalendarView(option.id)}
             >
-              <X aria-hidden="true" size={15} />
+              {option.label}
             </button>
-          ) : null}
-        </form>
-        <button
-          aria-label="Refresh events"
-          className="gm-icon-button"
-          onClick={() => setCalendarRefreshNonce((nonce) => nonce + 1)}
-          title="Refresh"
-          type="button"
-        >
-          <RotateCw aria-hidden="true" size={15} />
-        </button>
-        <div className="cal-view-wrap">
-          <button className="cal-view-button" onClick={() => setCalendarViewMenuOpen((open) => !open)} type="button">
-            {CALENDAR_VIEW_OPTIONS.find((option) => option.id === calendarView)?.label ?? "Week"}
-            <ChevronDown aria-hidden="true" size={14} />
-          </button>
-          {calendarViewMenuOpen ? (
-            <>
-              <div className="dr-menu-backdrop" onClick={() => setCalendarViewMenuOpen(false)} />
-              <div className="dr-menu cal-view-menu" role="menu">
-                {CALENDAR_VIEW_OPTIONS.map((option) => (
-                  <button
-                    className={`dr-menu-item ${option.id === calendarView ? "active" : ""}`}
-                    key={option.id}
-                    onClick={() => changeCalendarView(option.id)}
-                    role="menuitem"
-                    type="button"
-                  >
-                    <span>{option.label}</span>
-                    <span className="cal-view-shortcut">{option.shortcut}</span>
-                  </button>
-                ))}
-              </div>
-            </>
-          ) : null}
+          ))}
         </div>
       </div>
-
       {calendarLoading ? <div className="cal-loading-bar" /> : null}
       {calendarBusyText ? <div className="cal-busy">{calendarBusyText}</div> : null}
 
       <div className="cal-body">
         {calendarRailVisible ? (
           <aside className="cal-rail overlay">
-            {canEditCalendar ? (
-              <button className="cal-create-button" onClick={() => openCalendarCreate()} type="button">
-                <Plus aria-hidden="true" size={18} />
-                <span>Create</span>
-              </button>
-            ) : null}
+            <label className="cal-rail-calendar">
+              <input type="checkbox" checked={weekends} onChange={(event) => setWeekends(event.target.checked)} />
+              Always show weekends
+            </label>
             <CalendarMiniMonth
               monthDate={safeCalendarAnchor(calendarMiniAnchor)}
-              onPickDay={(day) => setCalendarAnchorDate(startOfLocalDay(day).toISOString())}
+              onPickDay={(day) => {
+                openCalendarDay(day);
+                setCalendarRailOpen(false);
+              }}
               onShiftMonth={(direction) =>
                 setCalendarMiniAnchor((currentValue) => {
                   const next = safeCalendarAnchor(currentValue);
@@ -1713,6 +1707,7 @@ export function CalendarPanel({
                       {chips.map((event) =>
                         isCalendarStripEvent(event) ? (
                           <button
+                            data-tint={eventTint(event, calendars)}
                             className="cal-month-chip allday"
                             key={`${event.calendar_id}-${event.id}`}
                             onClick={(clickEvent) =>
@@ -1731,6 +1726,7 @@ export function CalendarPanel({
                           </button>
                         ) : (
                           <button
+                            data-tint={eventTint(event, calendars)}
                             className="cal-month-chip"
                             key={`${event.calendar_id}-${event.id}`}
                             onClick={(clickEvent) =>
@@ -1776,9 +1772,7 @@ export function CalendarPanel({
                         onClick={() => openCalendarDay(day)}
                         type="button"
                       >
-                        <span className="cal-day-head-name">
-                          {day.toLocaleDateString([], { weekday: "short" }).toUpperCase()}
-                        </span>
+                        <span className="cal-day-head-name">{day.toLocaleDateString([], { weekday: "short" })}</span>
                         <span className="cal-day-head-num">{day.getDate()}</span>
                       </button>
                     );
@@ -1796,6 +1790,7 @@ export function CalendarPanel({
                     >
                       {calendarStripPlacements.map((placement) => (
                         <button
+                          data-tint={eventTint(placement.event, calendars)}
                           className="cal-strip-chip"
                           key={`${placement.event.calendar_id}-${placement.event.id}-${placement.startColumn}`}
                           onClick={(clickEvent) =>
@@ -1827,11 +1822,16 @@ export function CalendarPanel({
                   ))}
                 </div>
                 {calendarGridDays.map((day) => {
-                  const positioned = layoutCalendarDayEvents(calendarTimedEventsByDay.get(localDayKey(day)) ?? [], day);
+                  const positioned = layoutCalendarDayEvents(
+                    calendarTimedEventsByDay.get(localDayKey(day)) ?? [],
+                    day,
+                    hourHeight(calendarView),
+                  );
                   const isToday = isSameLocalDay(day, calendarNow);
                   return (
                     <div
                       className="cal-day-col"
+                      data-today={isToday}
                       key={localDayKey(day)}
                       onClick={(clickEvent) => {
                         if (!canEditCalendar || clickEvent.target !== clickEvent.currentTarget) {
@@ -1843,6 +1843,8 @@ export function CalendarPanel({
                     >
                       {positioned.map((placement) => (
                         <button
+                          data-tint={eventTint(placement.event, calendars)}
+                          title={placement.event.title + " · " + formatCalendarEventTimeRange(placement.event)}
                           className={`cal-event-block ${placement.height < 36 ? "compact" : ""} ${
                             activeCalendarEvent?.id === placement.event.id ? "active" : ""
                           }`}
@@ -1855,24 +1857,31 @@ export function CalendarPanel({
                             });
                           }}
                           style={{
-                            background: calendarEventColor(placement.event),
-                            color: calendarChipTextColor(calendarEventColor(placement.event)),
-                            height: placement.height,
+                            height: placement.height - 2,
                             left: `${placement.leftPercent}%`,
-                            top: placement.top,
-                            width: `calc(${placement.widthPercent}% - 3px)`,
+                            top: placement.top + 2,
+                            width: `calc(${placement.widthPercent}% - 6px)`,
                           }}
                           type="button"
                         >
                           <span className="cal-event-block-title">{placement.event.title}</span>
-                          <span className="cal-event-block-time">{formatCalendarEventTimeRange(placement.event)}</span>
+                          <span className="cal-event-block-time">
+                            {placement.event.status === "pending"
+                              ? "Waiting for you"
+                              : formatCalendarEventTimeRange(placement.event)
+                                  .toLowerCase()
+                                  .replace(calendarView === "week" ? /\s?[ap]m/g : / [ap]m(?= –)/, "")}
+                            {calendarView === "day" && placement.event.location ? " · " + placement.event.location : ""}
+                          </span>
                         </button>
                       ))}
                       {isToday ? (
                         <div
                           className="cal-now-line"
                           style={{
-                            top: ((calendarNow.getHours() * 60 + calendarNow.getMinutes()) / 60) * CALENDAR_HOUR_HEIGHT,
+                            top:
+                              ((calendarNow.getHours() * 60 + calendarNow.getMinutes()) / 60) *
+                              hourHeight(calendarView),
                           }}
                         >
                           <span className="cal-now-dot" />
@@ -1887,6 +1896,80 @@ export function CalendarPanel({
         </div>
       </div>
 
+      <div className="cal-tools">
+        <button
+          aria-label={calendarRailVisible ? "Hide calendar list" : "Show calendar list"}
+          className="gm-icon-button"
+          onClick={() => setCalendarRailOpen(!calendarRailVisible)}
+          title={calendarRailVisible ? "Hide calendar list" : "Show calendar list"}
+          type="button"
+        >
+          <PanelLeft aria-hidden="true" size={16} />
+        </button>
+
+        <form
+          className="gm-search cal-search"
+          onSubmit={(event) => {
+            event.preventDefault();
+            submitCalendarSearch();
+          }}
+          role="search"
+        >
+          <Search aria-hidden="true" className="gm-search-icon" size={16} />
+          <input
+            aria-label="Search events"
+            className="gm-search-input"
+            onChange={(event) => setCalendarSearchDraft(event.target.value)}
+            placeholder="Search events"
+            type="text"
+            value={calendarSearchDraft}
+          />
+          {calendarSearchDraft || calendarSearchQuery ? (
+            <button
+              aria-label="Clear search"
+              className="gm-search-clear"
+              onClick={clearCalendarSearch}
+              title="Clear search"
+              type="button"
+            >
+              <X aria-hidden="true" size={15} />
+            </button>
+          ) : null}
+        </form>
+        <button
+          aria-label="Refresh events"
+          className="gm-icon-button"
+          onClick={() => setCalendarRefreshNonce((nonce) => nonce + 1)}
+          title="Refresh"
+          type="button"
+        >
+          <RotateCw aria-hidden="true" size={15} />
+        </button>
+        <button
+          type="button"
+          className="pa-btn"
+          aria-pressed={calendarView === "schedule"}
+          onClick={() => changeCalendarView("schedule")}
+        >
+          Schedule
+        </button>
+        {calendarView === "day" && (
+          <button
+            type="button"
+            className="pa-btn cal-ask"
+            onClick={() => onAsk(safeCalendarAnchor(calendarAnchorDate))}
+          >
+            <Sparkles size={16} />
+            Ask about this day
+          </button>
+        )}
+        {canEditCalendar && (
+          <button type="button" className="pa-btn pa-secondary" onClick={() => openCalendarCreate()}>
+            <Plus size={16} />
+            New event
+          </button>
+        )}
+      </div>
       {calendarPopoverPosition ? (
         <>
           <div className="cal-popover-backdrop" onClick={closeCalendarPopover} />
@@ -1897,6 +1980,18 @@ export function CalendarPanel({
             style={{ left: calendarPopoverPosition.x, top: calendarPopoverPosition.y }}
           >
             <div className="cal-popover-actions">
+              {canEditCalendar && activeCalendarEvent?.html_link && (
+                <a
+                  href={activeCalendarEvent.html_link}
+                  className="gm-icon-button"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="Edit in Google Calendar"
+                  aria-label="Edit event"
+                >
+                  <Pencil size={16} />
+                </a>
+              )}
               {canEditCalendar && activeCalendarEvent ? (
                 calendarDeleteArmed ? (
                   <button

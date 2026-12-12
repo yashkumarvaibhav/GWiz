@@ -1539,7 +1539,10 @@ export default function App() {
   const [servicePaneWidth, setServicePaneWidth] = useState(520);
   const [servicePaneCollapsed, setServicePaneCollapsed] = useState(false);
   const resizeCleanupRef = useRef<(() => void) | null>(null);
-  const calendar = useCalendarPanel({ activeService, formatWorkspaceError, servicePaneWidth });
+  const calendar = useCalendarPanel({
+    activeService, formatWorkspaceError, compact: viewportTier === "phone" || viewportTier === "tablet",
+    pending: activeSession?.pending_confirmation
+  });
   const { activeCalendarEvent, setCalendarRefreshNonce } = calendar;
   const drive = useDrivePanel({ activeService, formatWorkspaceError });
   const { activeDriveFile, selectedDriveFileIds, driveFiles } = drive;
@@ -1675,6 +1678,7 @@ export default function App() {
     }
 
     const handleKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (document.querySelector(".gmail-compose-card, .cal-dialog, .cal-popover, .dr-preview-overlay, .dr-dialog")) return;
       if (event.key === "Escape") {
         setTabletSheetOpen(false);
         return;
@@ -4648,7 +4652,12 @@ export default function App() {
                     gmailInsightLoading={gmailInsightLoading}
                   />
                 ) : activeService === "calendar" ? (
-                  <CalendarPanel canEditCalendar={canEditCalendar} model={calendar} />
+                  <CalendarPanel onAsk={(date) => {
+                      setDraft(current => [current, `What does my calendar look like on ${date.toLocaleDateString([], { dateStyle: "full" })}?`].filter(Boolean).join("\n"));
+                      setTabletSheetOpen(false);
+                      setPhoneTab("chat");
+                      setPendingComposerFocus(true);
+                    }} canEditCalendar={canEditCalendar} model={calendar} />
                 ) : activeService === "drive" ? (
                   <DrivePanel model={drive} />
                 ) : activeService === "classroom" ? (

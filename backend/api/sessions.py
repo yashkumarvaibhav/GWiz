@@ -13,6 +13,7 @@ from backend.config.config import get_settings as _get_settings_for_planner
 from backend.persistence.db import append_message, create_chat_session, create_confirmation, create_tool_call, delete_chat_session, get_chat_session, get_pending_confirmation, list_chat_sessions, list_messages, list_tool_calls, update_chat_session_title
 from backend.dependencies import CurrentUser, get_current_user
 from backend.models.schemas import ChatSessionSummary, ConfirmationRecord, CreateSessionRequest, PostMessageRequest, PostMessageResponse, SessionDetailResponse, StoredMessage, ToolCallRecord, UpdateSessionRequest
+from backend.services.usage import usage
 from backend.services.uploads_store import MAX_BATCH_BYTES, MAX_BATCH_FILES, authoritative_batch_size
 
 
@@ -203,6 +204,7 @@ def _post_message_locked(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
 
     _enforce_batch_attachment_quota(current_user.id, payload)
+    usage(current_user.id, charge=True)
 
     # Phase 7 M2.4 (PHASE-07.24): outer per-session RLock wraps the whole
     # turn critical section so concurrent POSTs to the same session

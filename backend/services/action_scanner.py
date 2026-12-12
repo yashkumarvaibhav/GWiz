@@ -33,6 +33,7 @@ from backend.core.action_classifier import (
 )
 from backend.models.schemas import GmailThreadDetail, GmailThreadMessage
 from backend.persistence import action_items as store
+from backend.services.usage import usage
 
 logger = logging.getLogger(__name__)
 
@@ -242,8 +243,13 @@ def run_scan_work(user_id: str, user_email: str, lease_started_at: str) -> None:
         store.purge_stale_action_items(RETENTION_DAYS)
         scan = store.get_scan(user_id, SOURCE)
         prev = scan.get("processed_through") if scan else None
-        since_ms = int(prev) if prev else _now_ms() - FIRST_RUN_DAYS * 86_400_000
-        query_epoch_s = max(0, since_ms // 1000 - OVERLAP_SECONDS)
+        remaining = usage(user_id, require_budget=True)["remaining"]
+        limited = remaining is not None
+        resource = "messages" if limited else "threads"
+        size = min(10, remaining) if limited else LIST_PAGE_SIZE
+        days = 2 if limited else FIRST_RUN_DAYS
+        since_ms = int(prev) if prev else _now_ms() - days * 86_400_000
+        query_epoch_s = max(0, since_ms // 1000 - (0 if limited else OVERLAP_SECONDS))
         query = f"after:{query_epoch_s}"
 
         token = _current_access_token(user_id)
@@ -252,14 +258,14 @@ def run_scan_work(user_id: str, user_email: str, lease_started_at: str) -> None:
         # 1) collect candidate thread ids in the window (bounded pagination)
         ids: list[str] = []
         page_token: str | None = None
-        for _ in range(LIST_PAGE_CEILING):
+        for _ in range(1 if limited else LIST_PAGE_CEILING):
             _renew_or_raise(user_id, lease_started_at)
-            params: dict = {"userId": "me", "maxResults": LIST_PAGE_SIZE, "labelIds": ["INBOX"], "q": query}
+            params: dict = {"userId": "me", "maxResults": size, "labelIds": ["INBOX"], "q": query}
             if page_token:
                 params["pageToken"] = page_token
-            listing = _run_panel_gws(user_id, ["gmail", "users", "threads", "list", "--params", json.dumps(params)])
+            listing = _run_panel_gws(user_id, ["gmail", "users", resource, "list", "--params", json.dumps(params)])
             _renew_or_raise(user_id, lease_started_at)
-            for item in listing.get("threads", []) or []:
+            for item in listing.get(resource, []) or []:
                 if isinstance(item, Mapping) and item.get("id"):
                     ids.append(str(item["id"]))
             page_token = listing.get("nextPageToken") or None
@@ -268,15 +274,19 @@ def run_scan_work(user_id: str, user_email: str, lease_started_at: str) -> None:
 
         # 2) fetch full thread detail
         details: list[GmailThreadDetail] = []
-        for tid in ids:
+        for tid in ids[:size] if limited else ids:
             try:
                 _renew_or_raise(user_id, lease_started_at)
                 payload = _run_panel_gws_with_token(
-                    ["gmail", "users", "threads", "get", "--params",
+                    ["gmail", "users", resource, "get", "--params",
                      json.dumps({"userId": "me", "id": tid, "format": "full"})],
                     token,
                 )
                 _renew_or_raise(user_id, lease_started_at)
+                if limited:
+                    # Do not expand a single qualifying message into an entire
+                    # conversation (possibly much older than the scan window).
+                    payload = {"id": payload["threadId"], "messages": [payload]}
                 details.append(_thread_detail(user_id, payload))
             except ScanLeaseLost:
                 raise
@@ -316,6 +326,7 @@ def run_scan_work(user_id: str, user_email: str, lease_started_at: str) -> None:
                 ct.existing_obligations = existing
                 cthreads.append(ct)
             try:
+                usage(user_id, charge=True)
                 results = classify_threads(cthreads)
                 _renew_or_raise(user_id, lease_started_at)
             except ScanLeaseLost:
@@ -400,6 +411,7 @@ def derive_thread_actions(user_id: str, user_email: str, thread_id: str) -> None
     ct = _to_classifier_thread(detail, addresses)
     ct.thread_id = "0"
     ct.existing_obligations = existing
+    usage(user_id, charge=True)
     try:
         results = classify_threads([ct])
     except Exception:

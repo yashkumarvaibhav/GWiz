@@ -33,6 +33,7 @@ from backend.models.schemas import (
 from backend.persistence import action_items as store
 from backend.persistence.action_items import ActionItem, ActionScan, CompletionReason
 from backend.persistence.db import get_user_identity
+from backend.services.usage import usage
 from backend.services.action_scanner import derive_thread_actions, run_scan_work
 
 router = APIRouter(prefix="/actions", tags=["actions"])
@@ -126,6 +127,7 @@ def start_scan(
     """Kick a background Gmail scan. Idempotent: if a scan already holds the
     lease, returns its status without starting another. The lease flips to
     'running' synchronously here so the first status poll reflects it."""
+    usage(current_user.id, require_budget=True)
     scan = store.acquire_scan_lease(current_user.id, DEFAULT_SOURCE)
     if scan is not None:
         background.add_task(
@@ -229,6 +231,7 @@ def refine_action(
     context = json.loads(item["context_json"]) if item.get("context_json") else {}
     current_body = draft.get("body") or item.get("ai_draft") or ""
     try:
+        usage(current_user.id, charge=True)
         new_body = refine_reply(
             thread_excerpt=str(context.get("snippet") or ""),
             current_draft=current_body,
@@ -347,6 +350,7 @@ def gmail_insight(
         f"{m.sender}: {(m.body or m.snippet or '')[:600]}" for m in detail.messages[-8:]
     )
     try:
+        usage(current_user.id, charge=True)
         insight = summarize_thread(subject=detail.subject, thread_excerpt=excerpt)
     except ActionClassifierUnavailable as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="No language model is configured.") from exc

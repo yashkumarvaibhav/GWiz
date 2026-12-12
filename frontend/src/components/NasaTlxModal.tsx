@@ -181,6 +181,7 @@ export function NasaTlxModal({ open, taskId, onClose, onSubmitted }: NasaTlxModa
                   <input
                     aria-label={`${axis.title}: ${axis.question}`}
                     className="gw-tlx-slider"
+                    disabled={busy}
                     max={100}
                     min={0}
                     onChange={(event) => setAxis(axis.key, Number(event.target.value))}

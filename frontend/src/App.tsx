@@ -5383,7 +5383,7 @@ export default function App() {
   const handleComposerFilesChange = async (event: ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.target.files ?? []);
     event.target.value = "";
-    if (!files.length) {
+    if (!files.length || pendingConfirmation) {
       return;
     }
     const currentBytes = composerAttachments.reduce((sum, item) => sum + (item.size_bytes || 0), 0);
@@ -6170,6 +6170,9 @@ export default function App() {
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (pendingConfirmation) {
+      return;
+    }
     await sendMessage(draft);
   };
 
@@ -6179,7 +6182,7 @@ export default function App() {
     }
 
     event.preventDefault();
-    if (chatBusy || !draft.trim()) {
+    if (chatBusy || Boolean(pendingConfirmation) || !draft.trim()) {
       return;
     }
 
@@ -6459,6 +6462,7 @@ export default function App() {
     const buildComposer = (variant: "empty" | "conversation") => (
       <ChatComposer
         attachments={composerAttachments}
+        blockedByApproval={Boolean(pendingConfirmation)}
         chatBusy={chatBusy}
         composerRef={composerRef}
         contextChip={contextChip}
@@ -6939,12 +6943,12 @@ export default function App() {
                         uncertainResultChip={uncertainResultChip}
                         workingCard={workingCardNode}
                       />
-                      {!isPhone && !pendingConfirmation ? buildComposer("conversation") : null}
+                      {!isPhone ? buildComposer("conversation") : null}
                     </>
                   ) : (
                     <EmptyChat
                       actionPendingCount={actionPending.length}
-                      composer={!isPhone && !pendingConfirmation ? buildComposer("empty") : null}
+                      composer={!isPhone ? buildComposer("empty") : null}
                       greeting={greeting}
                       isPhone={isPhone}
                       notices={chatNoticeStack}
@@ -6956,7 +6960,7 @@ export default function App() {
                   )
                 ) : null}
 
-                {isPhone && activeSession && !pendingConfirmation
+                {isPhone && activeSession
                   ? buildComposer(activeSession.messages.length ? "conversation" : "empty")
                   : null}
               </section>

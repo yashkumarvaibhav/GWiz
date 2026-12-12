@@ -84,6 +84,12 @@
   position: relative;
 }
 
+@media (max-width: 1360px) and (min-width: 1024px) {
+  .gw-empty-stage {
+    padding: 28px 32px;
+  }
+}
+
 @media (max-width: 1023px) {
   .gw-empty-stage {
     padding: 24px;
@@ -120,13 +126,14 @@
 
 .gw-empty-greeting {
   margin: 0;
+  max-width: none;
   font-family: var(--font-display);
   font-weight: 600;
   font-size: 52px;
   line-height: 1;
   letter-spacing: -0.045em;
   color: var(--text);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 @media (max-width: 1023px) and (min-width: 768px) {
@@ -438,6 +445,7 @@
 
 .gw-composer-wrap--phone {
   padding: 6px 12px 12px;
+  gap: 6px;
   max-width: none;
 }
 
@@ -675,12 +683,32 @@
   border-radius: 15px;
 }
 
+.gw-composer--disabled {
+  background: var(--panel);
+  border-color: var(--line-soft);
+  opacity: 0.72;
+  cursor: not-allowed;
+}
+
+.gw-composer--disabled:focus-within {
+  border-color: var(--line-soft);
+  box-shadow: none;
+}
+
+.gw-composer--disabled .gw-composer-textarea:disabled {
+  cursor: not-allowed;
+}
+
 .gw-composer-disclaimer {
   margin: 0;
   text-align: center;
   font-size: 12px;
   line-height: 1.4;
   color: var(--faint);
+}
+
+.gw-composer-hint {
+  color: var(--muted);
 }
 
 /* Transcript, user bubble, assistant g avatar & steps ---------------------- */
@@ -1868,7 +1896,7 @@
 .gw-tlx-grid {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .gw-tlx-row {
@@ -1877,17 +1905,6 @@
   gap: 12px;
   align-items: center;
   font-size: 13px;
-}
-
-@media (max-width: 440px) {
-  .gw-tlx-row {
-    grid-template-columns: 1fr 32px;
-    gap: 6px 12px;
-  }
-
-  .gw-tlx-slider {
-    grid-column: 1 / -1;
-  }
 }
 
 .gw-tlx-label-wrap {
@@ -1910,15 +1927,39 @@
 .gw-tlx-slider {
   -webkit-appearance: none;
   appearance: none;
+  box-sizing: border-box;
+  width: 100%;
+  height: 24px;
+  padding: 9px 0;
+  margin: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.gw-tlx-slider::-webkit-slider-runnable-track {
   width: 100%;
   height: 6px;
   border-radius: 3px;
+  border: 0;
   background: linear-gradient(
     90deg,
     var(--accent) var(--tlx-pct, 50%),
     var(--raised) var(--tlx-pct, 50%)
   );
-  cursor: pointer;
+}
+
+.gw-tlx-slider::-moz-range-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 3px;
+  border: 0;
+  background: linear-gradient(
+    90deg,
+    var(--accent) var(--tlx-pct, 50%),
+    var(--raised) var(--tlx-pct, 50%)
+  );
 }
 
 .gw-tlx-slider::-webkit-slider-thumb {
@@ -1926,8 +1967,9 @@
   appearance: none;
   width: 18px;
   height: 18px;
+  margin-top: -6px;
   border-radius: 50%;
-  background: var(--text);
+  background: #f4f4f5;
   border: 3px solid var(--accent);
   box-sizing: border-box;
   cursor: pointer;
@@ -1937,14 +1979,46 @@
   width: 18px;
   height: 18px;
   border-radius: 50%;
-  background: var(--text);
+  background: #f4f4f5;
   border: 3px solid var(--accent);
   box-sizing: border-box;
   cursor: pointer;
 }
 
+:root[data-theme="light"] .gw-tlx-slider::-webkit-slider-thumb {
+  background: #ffffff;
+}
+
+:root[data-theme="light"] .gw-tlx-slider::-moz-range-thumb {
+  background: #ffffff;
+}
+
+.gw-shell--phone .gw-tlx-grid {
+  gap: 4px;
+}
+
+.gw-shell--phone .gw-tlx-row {
+  grid-template-columns: minmax(0, 1fr) 32px;
+  gap: 0 12px;
+  align-items: baseline;
+}
+
+.gw-shell--phone .gw-tlx-label-wrap {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.gw-shell--phone .gw-tlx-value {
+  grid-column: 2;
+  grid-row: 1;
+}
+
 .gw-shell--phone .gw-tlx-slider {
-  min-height: 28px;
+  grid-column: 1 / -1;
+  grid-row: 2;
+  height: 44px;
+  padding: 19px 0;
+  margin-top: -6px;
 }
 
 .gw-tlx-value {

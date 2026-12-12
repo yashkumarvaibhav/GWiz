@@ -351,7 +351,7 @@ export function ChatTranscript({
                   onRefreshFromSource={
                     isLastAssistant ? () => onSendMessage(refreshText) : undefined
                   }
-                  refreshDisabled={chatBusy}
+                  refreshDisabled={chatBusy || hasPendingConfirmation}
                 />
 
                 {message.content.trim() && !receipt ? (

@@ -1,4 +1,4 @@
-import type { ChangeEvent, FormEvent, KeyboardEvent, RefObject } from "react";
+import { useId, type ChangeEvent, type FormEvent, type KeyboardEvent, type RefObject } from "react";
 import { ArrowUp, Paperclip, Plus, RotateCw, X } from "lucide-react";
 
 import type { StagedUpload } from "../../types";
@@ -11,6 +11,7 @@ type ChatComposerProps = {
   isPhone: boolean;
   draft: string;
   chatBusy: boolean;
+  blockedByApproval?: boolean;
   attachments: StagedUpload[];
   uploadBusy: boolean;
   contextChip: ChatContextChipInfo | null;
@@ -32,6 +33,7 @@ export function ChatComposer({
   isPhone,
   draft,
   chatBusy,
+  blockedByApproval = false,
   attachments,
   uploadBusy,
   contextChip,
@@ -46,7 +48,9 @@ export function ChatComposer({
   onDictationTranscript,
   onDismissContext,
 }: ChatComposerProps) {
-  const canSend = !chatBusy && draft.trim().length > 0;
+  const hintId = useId();
+  const composerDisabled = chatBusy || blockedByApproval;
+  const canSend = !composerDisabled && draft.trim().length > 0;
   const placeholder =
     variant === "empty"
       ? isPhone
@@ -58,7 +62,7 @@ export function ChatComposer({
     <button
       aria-label="Attach files"
       className="gw-composer-icon-btn gw-btn gw-btn-ghost sq"
-      disabled={chatBusy || uploadBusy}
+      disabled={composerDisabled || uploadBusy}
       onClick={() => fileInputRef.current?.click()}
       title="Attach files (staged for the assistant, max 24 h)"
       type="button"
@@ -74,7 +78,7 @@ export function ChatComposer({
   const dictateButton = (
     <VoiceDictation
       className="gw-composer-icon-btn gw-btn gw-btn-ghost sq"
-      disabled={chatBusy}
+      disabled={composerDisabled}
       onError={onDictationError}
       onTranscript={onDictationTranscript}
     />
@@ -85,7 +89,7 @@ export function ChatComposer({
       aria-label={chatBusy ? "Working" : "Send message"}
       className={`gw-composer-send gw-btn sq ${canSend ? "gw-btn-primary gw-composer-send--ready" : "gw-composer-send--idle"}`}
       disabled={!canSend}
-      title="Send"
+      title={blockedByApproval ? "Approve or cancel the draft first" : "Send"}
       type="submit"
     >
       <ArrowUp aria-hidden="true" size={isPhone ? 20 : 18} strokeWidth={2.2} />
@@ -126,6 +130,7 @@ export function ChatComposer({
               <button
                 aria-label={`Remove ${item.filename}`}
                 className="gw-composer-attachment-remove gw-btn gw-btn-ghost"
+                disabled={composerDisabled}
                 onClick={() => onRemoveAttachment(item.id)}
                 type="button"
               >
@@ -143,10 +148,11 @@ export function ChatComposer({
       ) : null}
 
       <form
-        className={`composer-form gw-composer gw-composer--${variant} ${isPhone ? "gw-composer--phone" : ""} sq`}
+        className={`composer-form gw-composer gw-composer--${variant} ${isPhone ? "gw-composer--phone" : ""} ${composerDisabled ? "gw-composer--disabled" : ""} sq`}
         onSubmit={onSubmit}
       >
         <input
+          disabled={composerDisabled}
           hidden
           multiple
           onChange={onFilesChange}
@@ -158,9 +164,10 @@ export function ChatComposer({
           <div className="gw-composer-inline">
             {attachButton}
             <textarea
+              aria-describedby={blockedByApproval ? hintId : undefined}
               aria-label="Message GWiz"
               className="gw-composer-textarea"
-              disabled={chatBusy}
+              disabled={composerDisabled}
               onChange={(event) => onDraftChange(event.target.value)}
               onKeyDown={onKeyDown}
               placeholder={placeholder}
@@ -174,9 +181,10 @@ export function ChatComposer({
         ) : variant === "empty" ? (
           <>
             <textarea
+              aria-describedby={blockedByApproval ? hintId : undefined}
               aria-label="Message GWiz"
               className="gw-composer-textarea gw-composer-textarea--empty"
-              disabled={chatBusy}
+              disabled={composerDisabled}
               onChange={(event) => onDraftChange(event.target.value)}
               onKeyDown={onKeyDown}
               placeholder={placeholder}
@@ -194,9 +202,10 @@ export function ChatComposer({
         ) : (
           <div className="gw-composer-inline">
             <textarea
+              aria-describedby={blockedByApproval ? hintId : undefined}
               aria-label="Message GWiz"
               className="gw-composer-textarea"
-              disabled={chatBusy}
+              disabled={composerDisabled}
               onChange={(event) => onDraftChange(event.target.value)}
               onKeyDown={onKeyDown}
               placeholder={placeholder}
@@ -211,7 +220,11 @@ export function ChatComposer({
         )}
       </form>
 
-      {variant === "conversation" && !isPhone ? (
+      {blockedByApproval ? (
+        <p className="gw-composer-disclaimer gw-composer-hint" id={hintId}>
+          Approve or cancel the draft first
+        </p>
+      ) : variant === "conversation" && !isPhone ? (
         <p className="gw-composer-disclaimer">
           GWiz can make mistakes. Read drafts before you approve them.
         </p>

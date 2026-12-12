@@ -629,12 +629,32 @@ test.describe("chat behavior & approval safety", () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto("/");
 
+    // Open Calendar context first so the Looking at chip is active while a confirmation is pending.
+    await page.getByRole("tab", { name: "Calendar", exact: true }).click();
+    await page.getByRole("button", { name: /Q2 Planning Review/ }).first().click();
+    await expect(page.getByRole("dialog", { name: "Event details" })).toBeVisible();
+    await page.locator(".cal-popover-backdrop").click({ position: { x: 10, y: 10 } });
+    await expect(page.getByText("Looking at: Q2 Planning Review")).toBeVisible();
+
     // Open the email-edit pending confirmation session.
     await page.getByRole("button", { name: "Reply to Priya" }).first().click();
     await expect(page.getByText("Needs your OK")).toBeVisible();
     await expect(page.getByText("Send this reply?")).toBeVisible();
     await page.waitForTimeout(150);
     expect(state.confirmRequests).toHaveLength(0);
+
+    // Composer and Looking at chip remain visible, composer stays gated while draft waits.
+    await expect(page.getByText("Looking at: Q2 Planning Review")).toBeVisible();
+    const pendingComposer = page.getByRole("textbox", { name: "Message GWiz" });
+    await expect(pendingComposer).toBeVisible();
+    await expect(pendingComposer).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Attach files" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Send message" })).toBeDisabled();
+    await expect(page.getByText("Approve or cancel the draft first")).toBeVisible();
+    await page.locator("form.gw-composer").evaluate((form) => {
+      (form as HTMLFormElement).requestSubmit();
+    });
+    expect(state.messagePosts).toHaveLength(0);
 
     // Edit fields locally without dispatching any confirmation endpoint.
     await page.getByRole("button", { name: "Edit", exact: true }).click();
@@ -657,8 +677,10 @@ test.describe("chat behavior & approval safety", () => {
       },
     });
 
-    // Receipt Done chip & inline Rate / Not now workload offer appear.
+    // Receipt Done chip & inline Rate / Not now workload offer appear; composer unlocks.
     await expect(page.getByText("Sent to priya@example.com")).toBeVisible();
+    await expect(pendingComposer).toBeEnabled();
+    await expect(page.getByText("Approve or cancel the draft first")).toHaveCount(0);
     await page.getByRole("button", { name: "Details" }).click();
     await expect(page.getByText(/edited from draft/)).toBeVisible();
     await expect(page.getByText("How much effort did that take?")).toBeVisible();
@@ -837,5 +859,27 @@ test.describe("chat behavior & approval safety", () => {
 
     const navButtons = page.getByRole("navigation", { name: "Main" }).getByRole("button");
     expect(await navButtons.count()).toBe(3);
+
+    // Phone pending confirmation keeps disabled composer, one-line hint, and Looking at chip visible.
+    const messageCountBefore = state.messagePosts.length;
+    state.confirmationMode = "email-edit";
+    await page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Workspace" }).click();
+    await page.getByRole("navigation", { name: "Apps" }).getByRole("button", { name: "Calendar", exact: true }).click();
+    await page.getByRole("button", { name: /Q2 Planning Review/ }).first().click();
+    await expect(page.getByRole("dialog", { name: "Event details" })).toBeVisible();
+    await page.locator(".cal-popover-backdrop").click({ position: { x: 10, y: 10 } });
+    await page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Chat" }).click();
+    await page.getByRole("button", { name: "Open chats" }).click();
+    await page.getByRole("complementary", { name: "Chats" }).getByRole("button", { name: "Reply to Priya" }).first().click();
+    await expect(page.getByText("Send this reply?")).toBeVisible();
+    await expect(page.getByText("Looking at: Q2 Planning Review")).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Message GWiz" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Send message" })).toBeDisabled();
+    await expect(page.getByText("Approve or cancel the draft first")).toBeVisible();
+    await page.locator("form.gw-composer").evaluate((form) => {
+      (form as HTMLFormElement).requestSubmit();
+    });
+    expect(state.messagePosts).toHaveLength(messageCountBefore);
+    expect(state.confirmRequests).toHaveLength(0);
   });
 });

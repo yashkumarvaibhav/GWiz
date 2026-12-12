@@ -726,6 +726,23 @@ async function openSessionByTitle(page: Page, vp: ViewportSpec, title: string): 
   await page.getByRole("complementary").getByRole("button", { name: title }).first().click();
 }
 
+async function assertSingleLine(locator: Locator, maxHeight: number): Promise<void> {
+  const metrics = await locator.evaluate((el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const lineTops = new Set(Array.from(range.getClientRects()).map((rect) => Math.round(rect.top)));
+    const style = getComputedStyle(el);
+    return {
+      lineCount: lineTops.size,
+      height: el.getBoundingClientRect().height,
+      fontSize: style.fontSize,
+      letterSpacing: style.letterSpacing,
+    };
+  });
+  expect(metrics.lineCount).toBe(1);
+  expect(metrics.height).toBeLessThanOrEqual(maxHeight);
+}
+
 async function assertCommonInvariants(page: Page, vp: ViewportSpec, theme: ThemeMode): Promise<void> {
   await expect(page.locator("#root .gw-shell")).toBeVisible();
   await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
@@ -822,6 +839,20 @@ test.describe("UI chat gallery", () => {
           expect(metrics.actionsHeight).toBeGreaterThanOrEqual(44);
           expect(metrics.sendHeight).toBeGreaterThanOrEqual(44);
           expect(metrics.sendWidth).toBeGreaterThanOrEqual(44);
+        }
+
+        if (vp.name === "1440" || vp.name === "1280") {
+          const greetingLocator = page.locator(".gw-empty-greeting").first();
+          await assertSingleLine(greetingLocator, 64);
+          const greetingTypo = await greetingLocator.evaluate((el) => {
+            const style = getComputedStyle(el);
+            return {
+              fontSize: style.fontSize,
+              letterSpacing: Number.parseFloat(style.letterSpacing),
+            };
+          });
+          expect(greetingTypo.fontSize).toBe("52px");
+          expect(greetingTypo.letterSpacing).toBeCloseTo(52 * -0.045, 1);
         }
 
         if (theme === "light") {
@@ -933,6 +964,11 @@ test.describe("UI chat gallery", () => {
         await openSessionByTitle(page, vp, "Email draft for Priya");
         await expect(page.getByText("Needs your OK")).toBeVisible();
         await expect(page.getByText("Send this reply?")).toBeVisible();
+        await expect(page.getByRole("textbox", { name: "Message GWiz" })).toBeDisabled();
+        await expect(page.getByRole("button", { name: "Send message" })).toBeDisabled();
+        const emailDraftHint = page.getByText("Approve or cancel the draft first");
+        await expect(emailDraftHint).toBeVisible();
+        await assertSingleLine(emailDraftHint, 24);
         if (theme === "light") {
           const badgeContrast = await computeWcagRatioInPage(
             page.locator(".gw-approval-badge").first(),
@@ -975,6 +1011,12 @@ test.describe("UI chat gallery", () => {
         await openSessionByTitle(page, vp, "Add design review to calendar");
         await expect(page.getByText("Add this event?")).toBeVisible();
         await expect(page.getByText("No clashes")).toBeVisible();
+        await expect(page.getByText("Looking at: Q2 Planning Review")).toBeVisible();
+        await expect(page.getByRole("textbox", { name: "Message GWiz" })).toBeDisabled();
+        await expect(page.getByRole("button", { name: "Send message" })).toBeDisabled();
+        const calDraftHint = page.getByText("Approve or cancel the draft first");
+        await expect(calDraftHint).toBeVisible();
+        await assertSingleLine(calDraftHint, 24);
         await assertCommonInvariants(page, vp, theme);
         await saveChatShot(page, testInfo, `${vp.name}-calendar-draft-${theme}`);
 
@@ -997,6 +1039,41 @@ test.describe("UI chat gallery", () => {
         const tlxDialog = page.getByRole("dialog", { name: "NASA-TLX workload rating" });
         await expect(tlxDialog).toBeVisible();
         expect(await tlxDialog.locator('input[type="range"]').count()).toBe(7);
+        const tlxMetrics = await tlxDialog.evaluate((dialog) => {
+          const rows = Array.from(dialog.querySelectorAll(".gw-tlx-row"));
+          return rows.map((row) => {
+            const labelWrap = row.querySelector(".gw-tlx-label-wrap") as HTMLElement;
+            const slider = row.querySelector("input.gw-tlx-slider") as HTMLInputElement;
+            const value = row.querySelector(".gw-tlx-value") as HTMLElement;
+            const labelWrapBox = labelWrap.getBoundingClientRect();
+            const sliderBox = slider.getBoundingClientRect();
+            const valueBox = value.getBoundingClientRect();
+            const sliderStyle = getComputedStyle(slider);
+            const trackStyle = getComputedStyle(slider, "::-webkit-slider-runnable-track");
+            return {
+              labelWrapTop: labelWrapBox.top,
+              labelWrapBottom: labelWrapBox.bottom,
+              labelWrapRight: labelWrapBox.right,
+              valueTop: valueBox.top,
+              valueBottom: valueBox.bottom,
+              valueLeft: valueBox.left,
+              sliderHeight: sliderBox.height,
+              sliderBgImage: sliderStyle.backgroundImage,
+              trackHeight: Number.parseFloat(trackStyle.height),
+            };
+          });
+        });
+        expect(tlxMetrics).toHaveLength(7);
+        for (const row of tlxMetrics) {
+          expect(row.sliderBgImage).toBe("none");
+          expect(row.trackHeight).toBe(6);
+          expect(row.valueLeft).toBeGreaterThan(row.labelWrapRight);
+          expect(row.valueTop).toBeGreaterThanOrEqual(row.labelWrapTop - 4);
+          expect(row.valueBottom).toBeLessThanOrEqual(row.labelWrapBottom + 4);
+          if (vp.isPhone) {
+            expect(row.sliderHeight).toBeGreaterThanOrEqual(44);
+          }
+        }
         await assertCommonInvariants(page, vp, theme);
         await saveChatShot(page, testInfo, `${vp.name}-workload-tlx-${theme}`);
       });

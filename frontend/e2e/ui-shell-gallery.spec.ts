@@ -18,7 +18,7 @@ async function waitForShellReady(page: Page, expectedTheme: ThemeMode, viewportW
   await expect(page.locator("html")).toHaveAttribute("data-theme", expectedTheme);
   await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute(
     "content",
-    expectedTheme === "light" ? "#ffffff" : "#101012",
+    expectedTheme === "light" ? "#f4f4f5" : "#101012",
   );
 
   await expect(page.getByText("DEMO MODE")).toHaveCount(0);

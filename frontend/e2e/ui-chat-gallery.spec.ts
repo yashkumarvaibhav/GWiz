@@ -993,6 +993,7 @@ test.describe("UI chat gallery", () => {
         } else {
           await page.getByRole("tab", { name: "Calendar", exact: true }).click();
         }
+        if (vp.isPhone) await page.locator(".cal-shell").getByRole("button", { name: "Week", exact: true }).click();
         await page.getByRole("button", { name: /Q2 Planning Review/ }).first().click();
         await expect(page.getByRole("dialog", { name: "Event details" })).toBeVisible();
         await page.locator(".cal-popover-backdrop").click({ position: { x: 10, y: 10 } });

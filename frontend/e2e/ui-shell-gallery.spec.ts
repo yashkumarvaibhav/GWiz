@@ -334,6 +334,12 @@ async function installGalleryFixtures(
       const rangeEnd = url.searchParams.get("end");
       const query = (url.searchParams.get("query") ?? "").trim().toLowerCase();
       const { events } = buildCalendarFixtures(rangeStart);
+      if (rangeStart && rangeEnd && Date.parse(rangeEnd) - Date.parse(rangeStart) <= 25 * 3600000) {
+        for (const event of events) {
+          event.start = rangeStart.slice(0, 10) + event.start.slice(10);
+          event.end = rangeStart.slice(0, 10) + event.end.slice(10);
+        }
+      }
       const filtered = events.filter(
         (event) =>
           event.calendar_id === calendarId &&

@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import HTTPException
 
 from backend.config.config import get_settings
+from backend.legal import TERMS_VERSION
 from backend.persistence.db import connect
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -23,7 +24,8 @@ def usage(account: str, *, charge=False, require_budget=False):
             db.execute("BEGIN IMMEDIATE")
         day = today()
         row = db.execute(
-            """SELECT email, disabled, user_id, google_sub, coalesce(requests,0) AS used
+            """SELECT email, disabled, user_id, google_sub, terms_accepted_at, terms_version,
+                      coalesce(requests,0) AS used
             FROM users LEFT JOIN daily_ai_usage ON account_id=id AND day=? WHERE id=?""",
             (day.isoformat(), account),
         ).fetchone()
@@ -47,5 +49,6 @@ def usage(account: str, *, charge=False, require_budget=False):
             "remaining": max(0, limit - used) if limit else None,
             "reset_at": reset,
             "user_id": row["user_id"],
+            "terms_current": row["terms_accepted_at"] is not None and row["terms_version"] == TERMS_VERSION,
             "connected": bool(row["google_sub"]),
         }

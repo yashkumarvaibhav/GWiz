@@ -70,6 +70,11 @@ def migrate(db: sqlite3.Connection) -> None:
             db.execute("ALTER TABLE web_sessions ADD COLUMN session_version INTEGER")
             if db.execute("PRAGMA foreign_key_check").fetchone():
                 raise RuntimeError("Foreign key check failed during account migration")
+        columns = {r[1] for r in db.execute("PRAGMA table_info(users)")}
+        if "terms_accepted_at" not in columns:
+            db.execute("ALTER TABLE users ADD COLUMN terms_accepted_at TEXT")
+        if "terms_version" not in columns:
+            db.execute("ALTER TABLE users ADD COLUMN terms_version TEXT")
         db.commit()
     finally:
         db.rollback()

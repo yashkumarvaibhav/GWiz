@@ -15,6 +15,7 @@ from itsdangerous import BadSignature, URLSafeTimedSerializer
 from pydantic import BaseModel, Field, SecretStr
 
 from backend.config.config import get_settings
+from backend.legal import TERMS_VERSION
 from backend.persistence.db import connect, utc_now
 from backend.persistence.ids import new_ulid
 from backend.session import sign_session_id, unsign_session_id
@@ -50,6 +51,10 @@ class Identity(BaseModel):
 
 class Credentials(Identity):
     password: SecretStr = Field(max_length=128)
+
+
+class Signup(Credentials):
+    accept_terms: bool = Field(False, strict=True)
 
 
 class Reset(BaseModel):
@@ -158,18 +163,22 @@ def rotate(db, request, response, account):
 
 
 @router.post("/auth/signup", status_code=201)
-def signup(payload: Credentials, request: Request, response: Response):
+def signup(payload: Signup, request: Request, response: Response):
     throttle(request, "signup")
+    if not payload.accept_terms:
+        raise HTTPException(422, {"code": "terms_required"})
     with connect() as db:
         valid_invite(db, request)
         encoded = password_hash(payload.password)
         db.execute("BEGIN IMMEDIATE")
         invite = valid_invite(db, request)
         account = new_ulid("usr")
+        now = utc_now()
         try:
             db.execute(
-                "INSERT INTO users(id,user_id,password_hash,invite_id,created_at) VALUES(?,?,?,?,?)",
-                (account, payload.user_id.lower(), encoded, invite["id"], utc_now()),
+                """INSERT INTO users(id,user_id,password_hash,invite_id,created_at,terms_accepted_at,terms_version)
+                VALUES(?,?,?,?,?,?,?)""",
+                (account, payload.user_id.lower(), encoded, invite["id"], now, now, TERMS_VERSION),
             )
         except sqlite3.IntegrityError:
             raise HTTPException(409, "User ID unavailable") from None

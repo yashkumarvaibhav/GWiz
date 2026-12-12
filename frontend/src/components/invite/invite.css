@@ -1627,3 +1627,47 @@
     min-height: 44px;
   }
 }
+
+.inv-consent {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  font-size: 15px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.inv-consent a {
+  color: inherit;
+  text-decoration: underline;
+}
+
+.inv-consent input {
+  appearance: none;
+  flex: 0 0 22px;
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  border: 1px solid var(--muted);
+  border-radius: 7px;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+}
+
+.inv-consent input:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.inv-consent input:checked::after {
+  content: "✓";
+  color: var(--on-accent);
+  font: bold 16px/1 sans-serif;
+}
+
+.inv-consent input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}

@@ -181,6 +181,7 @@ export function SignupStep1Screen({
 }: SignupStep1Props) {
   const [userId, setUserId] = useState("");
   const [password, setPassword] = useState("");
+  const [accepted, setAccepted] = useState(false);
   const [confirm, setConfirm] = useState("");
   const [availability, setAvailability] = useState<AvailabilityState>({ status: "idle" });
   const [formError, setFormError] = useState("");
@@ -230,6 +231,7 @@ export function SignupStep1Screen({
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
+    if (!accepted || busy) return;
     const trimmedUserId = userId.trim();
     if (!USER_ID_PATTERN.test(trimmedUserId)) {
       setAvailability({
@@ -260,6 +262,12 @@ export function SignupStep1Screen({
       onSignedUp(res.user_id);
     } catch (err) {
       if (err instanceof RequestError) {
+        if (err.code === "terms_required") {
+          setAccepted(false);
+          setFormError("Please agree to the Terms and Privacy policy to continue.");
+          setBusy(false);
+          return;
+        }
         if (err.status === 403) {
           onInviteExpired();
           return;
@@ -394,17 +402,30 @@ export function SignupStep1Screen({
           ) : null}
         </label>
 
+        <label className="inv-consent">
+          <input
+            checked={accepted}
+            className="sq"
+            disabled={busy}
+            onChange={(event) => setAccepted(event.target.checked)}
+            type="checkbox"
+          />
+          <span>
+            I agree to the <a href="/terms" target="_blank" rel="noopener">Terms</a> and{" "}
+            <a href="/privacy" target="_blank" rel="noopener">Privacy policy</a>, including how GWiz uses my Google data
+          </span>
+        </label>
+
         <button
           className="gw-btn gw-btn-primary sq inv-submit-btn"
-          disabled={busy}
+          disabled={busy || !accepted}
           type="submit"
         >
           {busy ? "Creating account…" : "Continue"}
         </button>
 
         <p className="inv-footnote">
-          Next you’ll connect one Google account. It stays linked to this GWiz account. By continuing you agree to the{" "}
-          <a href="/terms">Terms</a> and <a href="/privacy">Privacy policy</a>.
+          Next you’ll connect one Google account. It stays linked to this GWiz account.
         </p>
       </form>
     </AuthCardShell>

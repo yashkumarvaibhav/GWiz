@@ -832,7 +832,7 @@ export async function signupWithInvite(userId: string, password: string): Promis
   return requestJson<SignupResponse>("/auth/signup", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ user_id: userId, password }),
+    body: JSON.stringify({ user_id: userId, password, accept_terms: true }),
   });
 }
 

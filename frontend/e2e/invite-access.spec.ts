@@ -80,14 +80,22 @@ test.describe("invite-only UI and flows", () => {
 
     await page.getByRole("button", { name: "Sign up with your invite" }).first().click();
     await expect(page.getByRole("heading", { name: "Create your account" })).toBeVisible();
-    await expect(page.getByText("Invited by Yash")).toBeVisible();
+    await expect(page.getByText("Invite from Yash")).toBeVisible();
 
     await page.getByLabel("User ID", { exact: true }).fill("sam.e2e");
     await expect(page.getByText("Available")).toBeVisible();
     await page.getByLabel("Password", { exact: true }).fill("Correct-Horse-42!");
     await expect(page.getByText(/Strong\./)).toBeVisible();
     await page.getByLabel("Confirm password", { exact: true }).fill("Correct-Horse-42!");
-    await page.getByRole("button", { name: "Continue" }).click();
+    const consent = page.getByRole("checkbox", { name: /I agree to the Terms and Privacy policy/ });
+    const next = page.getByRole("button", { name: "Continue" });
+    await expect(consent).not.toBeChecked();
+    await expect(next).toBeDisabled();
+    await consent.check();
+    await expect(next).toBeEnabled();
+    const signup = page.waitForRequest("**/auth/signup");
+    await next.click();
+    expect((await signup).postDataJSON()).toMatchObject({ accept_terms: true });
 
     await expect(page.getByRole("heading", { name: "Connect your Google account" })).toBeVisible();
     await expect(page.getByText("✓ Account sam.e2e created")).toBeVisible();

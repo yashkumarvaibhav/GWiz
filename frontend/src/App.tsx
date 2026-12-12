@@ -1954,7 +1954,9 @@ export default function App() {
       if (requestError instanceof DOMException && requestError.name === "AbortError") {
         return;
       }
-      const message = "Unable to submit the answer.";
+      const message = requestError instanceof Error
+        ? requestError.message
+        : "Unable to submit the answer.";
       setClarificationError({ sessionId, clarificationId, message });
     } finally {
       if (chatAbortControllerRef.current === abortController) {

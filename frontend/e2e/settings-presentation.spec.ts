@@ -57,6 +57,16 @@ for (const theme of ["dark", "light"]) {
     const { width, height } = page.viewportSize()!;
     const phone = width === 360;
     await page.addInitScript(mode => localStorage.setItem("gwiz.theme", mode), theme);
+    // The phone header replaces the account button in a populated chat.
+    const timestamp = "2026-01-01T12:00:00Z";
+    const session = { id: "settings-home", title: "New conversation", created_at: timestamp, updated_at: timestamp };
+    await page.route("**/sessions**", route => {
+      const request = route.request();
+      if (new URL(request.url()).pathname === "/sessions") {
+        return route.fulfill({ json: request.method() === "GET" ? [session] : session });
+      }
+      return route.fulfill({ json: { session, messages: [], tool_calls: [], pending_confirmation: null } });
+    });
     const prefs = {
       preferred_meeting_duration_minutes: 30,
       preferred_hour_start: 9,

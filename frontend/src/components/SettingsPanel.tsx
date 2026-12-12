@@ -1,4 +1,6 @@
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { Check, ExternalLink, Trash2, X } from "lucide-react";
+import "./SettingsPanel.css";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   deleteAccount,
@@ -10,7 +12,6 @@ import {
 } from "../api";
 import type {
   MemoryEntry,
-  ResponseStyle,
   UpdatePreferencesRequest,
   UserPreferences,
 } from "../types";
@@ -23,11 +24,16 @@ type SettingsPanelProps = {
 
 type Tab = "preferences" | "memory" | "account";
 
-const STYLE_OPTIONS: { value: ResponseStyle; label: string }[] = [
-  { value: "concise", label: "Concise — short, direct answers" },
-  { value: "balanced", label: "Balanced — default" },
-  { value: "detailed", label: "Detailed — thorough explanations" },
-];
+const STYLE_OPTIONS = [
+  { value: "concise", label: "Concise", hint: "Short and direct" },
+  { value: "balanced", label: "Balanced", hint: "The default" },
+  { value: "detailed", label: "Detailed", hint: "Full explanations" },
+] as const;
+
+function hourLabel(hour: number) {
+  if (hour === 24) return "Midnight (24:00)";
+  return `${hour % 12 || 12}:00 ${hour < 12 ? "am" : "pm"}`;
+}
 
 const HOUR_OPTIONS = Array.from({ length: 25 }, (_, i) => i);
 
@@ -46,53 +52,44 @@ const TIMEZONE_HINTS = [
 export function SettingsPanel({ open, onClose, onAccountDeleted }: SettingsPanelProps) {
   const [tab, setTab] = useState<Tab>("preferences");
 
+  const dialog = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const element = dialog.current;
+    if (!open || !element) return;
+    element.showModal();
+    return () => element.close();
+  }, [open]);
+
   if (!open) return null;
 
   return (
-    <div className="settings-overlay" role="dialog" aria-modal="true" aria-label="Settings">
-      <div className="settings-modal">
-        <header className="settings-header">
-          <h2>Settings</h2>
-          <button aria-label="Close settings" className="settings-close" onClick={onClose} type="button">
-            ×
-          </button>
-        </header>
-        <nav className="settings-tabs" role="tablist">
+    <dialog ref={dialog} className="gw-settings" aria-label="Settings" onCancel={onClose}>
+      <header>
+        <h2>Settings</h2>
+        <button aria-label="Close settings" onClick={onClose} type="button">
+          <X size={20} strokeWidth={1.8} aria-hidden="true" />
+        </button>
+      </header>
+      <nav role="tablist" aria-label="Settings">
+        {(["preferences", "memory", "account"] as const).map((name) => (
           <button
-            aria-selected={tab === "preferences"}
-            className={`settings-tab ${tab === "preferences" ? "active" : ""}`}
-            onClick={() => setTab("preferences")}
+            key={name}
+            aria-selected={tab === name}
+            onClick={() => setTab(name)}
             role="tab"
             type="button"
           >
-            Preferences
+            {name[0].toUpperCase() + name.slice(1)}
           </button>
-          <button
-            aria-selected={tab === "memory"}
-            className={`settings-tab ${tab === "memory" ? "active" : ""}`}
-            onClick={() => setTab("memory")}
-            role="tab"
-            type="button"
-          >
-            Memory
-          </button>
-          <button
-            aria-selected={tab === "account"}
-            className={`settings-tab ${tab === "account" ? "active" : ""}`}
-            onClick={() => setTab("account")}
-            role="tab"
-            type="button"
-          >
-            Account
-          </button>
-        </nav>
-        <div className="settings-body">
-          {tab === "preferences" && <PreferencesTab />}
-          {tab === "memory" && <MemoryTab />}
-          {tab === "account" && <AccountTab onDeleted={onAccountDeleted} />}
-        </div>
+        ))}
+      </nav>
+      <div role="tabpanel" aria-label={tab} key={tab}>
+        {tab === "preferences" && <PreferencesTab />}
+        {tab === "memory" && <MemoryTab />}
+        {tab === "account" && <AccountTab onDeleted={onAccountDeleted} />}
       </div>
-    </div>
+    </dialog>
   );
 }
 
@@ -118,21 +115,21 @@ function AccountTab({ onDeleted }: { onDeleted: () => void }) {
   };
 
   return (
-    <div className="settings-account">
-      <nav aria-label="Privacy and support" className="settings-account-links">
-        <a href="/privacy">Privacy Policy</a>
-        <a href="/terms">Terms of Service</a>
-        <a href="mailto:support@trygwiz.live">Contact</a>
+    <div className="pref-account">
+      <nav aria-label="Privacy and support" className="pref-account-links">
+        <a href="/privacy">Privacy policy <ExternalLink size={16} aria-hidden="true" /></a>
+        <a href="/terms">Terms of service <ExternalLink size={16} aria-hidden="true" /></a>
+        <a href="mailto:support@trygwiz.live">Contact support <small>support@trygwiz.live</small></a>
       </nav>
-      <section aria-labelledby="delete-account-title" className="settings-account-delete">
+      <section aria-labelledby="delete-account-title" className="pref-account-delete">
         <h3 id="delete-account-title">Delete my account and data</h3>
         <p>
           This permanently deletes your GWiz account, chats, uploads, and settings, and signs you out of all GWiz
           sessions. You will lose your saved history. Items you created or sent in Google Workspace stay there.
         </p>
         {confirming ? (
-          <form className="settings-form" onSubmit={handleDelete}>
-            <label className="settings-field">
+          <form className="pref-form" onSubmit={handleDelete}>
+            <label className="pref-field">
               <span>Type DELETE to confirm</span>
               <input
                 autoCapitalize="characters"
@@ -145,10 +142,9 @@ function AccountTab({ onDeleted }: { onDeleted: () => void }) {
                 value={confirmation}
               />
             </label>
-            {error && <p className="settings-error" role="alert">{error}</p>}
-            <div className="settings-actions settings-delete-actions">
+            {error && <p className="pref-error" role="alert">{error}</p>}
+            <div className="pref-actions">
               <button
-                className="secondary-button"
                 disabled={deleting}
                 onClick={() => {
                   setConfirming(false);
@@ -159,13 +155,13 @@ function AccountTab({ onDeleted }: { onDeleted: () => void }) {
               >
                 Cancel
               </button>
-              <button className="secondary-button danger-button" disabled={deleting || confirmation !== "DELETE"} type="submit">
+              <button className="danger" disabled={deleting || confirmation !== "DELETE"} type="submit">
                 {deleting ? "Deleting…" : "Permanently delete account"}
               </button>
             </div>
           </form>
         ) : (
-          <button className="secondary-button danger-button" onClick={() => setConfirming(true)} type="button">
+          <button className="danger" onClick={() => setConfirming(true)} type="button">
             Delete my account and data
           </button>
         )}
@@ -195,8 +191,8 @@ function PreferencesTab() {
     };
   }, []);
 
-  if (error) return <p className="settings-error">{error}</p>;
-  if (!prefs) return <p className="settings-loading">Loading preferences…</p>;
+  if (error) return <p className="pref-error">{error}</p>;
+  if (!prefs) return <p className="pref-loading">Loading preferences…</p>;
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -221,93 +217,95 @@ function PreferencesTab() {
   };
 
   return (
-    <form className="settings-form" onSubmit={handleSubmit}>
-      <label className="settings-field">
-        <span>Default meeting duration</span>
-        <select
-          value={prefs.preferred_meeting_duration_minutes}
-          onChange={(e) =>
-            setPrefs({ ...prefs, preferred_meeting_duration_minutes: Number(e.target.value) })
-          }
-        >
-          {DURATION_OPTIONS.map((mins) => (
-            <option key={mins} value={mins}>
-              {mins} minutes
-            </option>
-          ))}
-        </select>
-      </label>
-
-      <div className="settings-row">
-        <label className="settings-field">
-          <span>Working hours start</span>
-          <select
-            value={prefs.preferred_hour_start}
-            onChange={(e) =>
-              setPrefs({ ...prefs, preferred_hour_start: Number(e.target.value) })
-            }
-          >
-            {HOUR_OPTIONS.slice(0, 24).map((h) => (
-              <option key={h} value={h}>
-                {String(h).padStart(2, "0")}:00
-              </option>
+    <form className="preferences" onSubmit={handleSubmit} onChange={() => setSavedAt(null)}>
+      <div className="fields">
+        <div role="group" aria-labelledby="response-style">
+          <strong id="response-style">How GWiz writes to you</strong>
+          <div className="styles">
+            {STYLE_OPTIONS.map(({ value, label, hint }) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={prefs.response_style === value}
+                onClick={() => {
+                  setPrefs({ ...prefs, response_style: value });
+                  setSavedAt(null);
+                }}
+              >
+                {label} <small>{hint}</small>
+              </button>
             ))}
-          </select>
-        </label>
-        <label className="settings-field">
-          <span>Working hours end</span>
-          <select
-            value={prefs.preferred_hour_end}
-            onChange={(e) =>
-              setPrefs({ ...prefs, preferred_hour_end: Number(e.target.value) })
-            }
-          >
-            {HOUR_OPTIONS.slice(1).map((h) => (
-              <option key={h} value={h}>
-                {String(h).padStart(2, "0")}:00
-              </option>
-            ))}
-          </select>
-        </label>
+          </div>
+        </div>
+        <div className="schedule">
+          <label className="pref-field">
+            <span><span className="desktop-only">Usual meeting length</span><span className="phone-only">Meeting length</span></span>
+            <select
+              value={prefs.preferred_meeting_duration_minutes}
+              onChange={(e) =>
+                setPrefs({ ...prefs, preferred_meeting_duration_minutes: Number(e.target.value) })
+              }
+            >
+              {DURATION_OPTIONS.map((mins) => (
+                <option key={mins} value={mins}>
+                  {mins} minutes
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="pref-field">
+            <span>Time zone</span>
+            <input
+              list="pref-timezone-hints"
+              title="IANA time zone, e.g. Asia/Kolkata"
+              maxLength={64}
+              onChange={(e) => setPrefs({ ...prefs, default_timezone: e.target.value })}
+              type="text"
+              value={prefs.default_timezone}
+            />
+            <datalist id="pref-timezone-hints">
+              {TIMEZONE_HINTS.map((tz) => (
+                <option key={tz} value={tz} />
+              ))}
+            </datalist>
+          </label>
+          <label className="pref-field">
+            <span>Workday starts</span>
+            <select
+              value={prefs.preferred_hour_start}
+              onChange={(e) =>
+                setPrefs({ ...prefs, preferred_hour_start: Number(e.target.value) })
+              }
+            >
+              {HOUR_OPTIONS.slice(0, 24).map((h) => (
+                <option key={h} value={h}>
+                  {hourLabel(h)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="pref-field">
+            <span>Workday ends</span>
+            <select
+              value={prefs.preferred_hour_end}
+              onChange={(e) =>
+                setPrefs({ ...prefs, preferred_hour_end: Number(e.target.value) })
+              }
+            >
+              {HOUR_OPTIONS.slice(1).map((h) => (
+                <option key={h} value={h}>
+                  {hourLabel(h)}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <p className="desktop-only">GWiz uses these when it suggests meeting times and drafts replies.</p>
       </div>
-
-      <label className="settings-field">
-        <span>Default timezone</span>
-        <input
-          list="settings-timezone-hints"
-          maxLength={64}
-          onChange={(e) => setPrefs({ ...prefs, default_timezone: e.target.value })}
-          type="text"
-          value={prefs.default_timezone}
-        />
-        <datalist id="settings-timezone-hints">
-          {TIMEZONE_HINTS.map((tz) => (
-            <option key={tz} value={tz} />
-          ))}
-        </datalist>
-        <small>IANA name like Asia/Kolkata. Used as the default for new calendar events.</small>
-      </label>
-
-      <label className="settings-field">
-        <span>Response style</span>
-        <select
-          value={prefs.response_style}
-          onChange={(e) => setPrefs({ ...prefs, response_style: e.target.value as ResponseStyle })}
-        >
-          {STYLE_OPTIONS.map((opt) => (
-            <option key={opt.value} value={opt.value}>
-              {opt.label}
-            </option>
-          ))}
-        </select>
-      </label>
-
-      <div className="settings-actions">
-        <button className="primary-button" disabled={saving} type="submit">
-          {saving ? "Saving…" : "Save preferences"}
-        </button>
-        {savedAt ? <span className="settings-saved">Saved at {savedAt}</span> : null}
-      </div>
+      <footer>
+        {savedAt && <span role="status" title={savedAt}><Check size={16} aria-hidden="true" />Saved</span>}
+        <button disabled={saving} type="submit">{saving ? "Saving…" : "Save"}</button>
+      </footer>
     </form>
   );
 }
@@ -390,27 +388,23 @@ function MemoryTab() {
   const capProgress = useMemo(() => Math.min(1, total / cap), [total, cap]);
 
   return (
-    <div className="memory-tab">
-      <p className="memory-blurb">
-        Durable facts the assistant should remember about you across sessions. Pinned entries are
-        always injected into the prompt; unpinned entries compete for budget oldest-first.
+    <div className="fact-tab">
+      <p className="fact-blurb">
+        Facts GWiz keeps between chats. Pinned ones are used in every chat.
       </p>
-
-      <div className="memory-cap-bar">
-        <div className="memory-cap-fill" style={{ width: `${capProgress * 100}%` }} />
-        <span className="memory-cap-label">
-          {total} / {cap} entries
-        </span>
+      <div className="capacity">
+        <span><span style={{ width: `${capProgress * 100}%` }} /></span>
+        {total} of {cap} used
       </div>
 
-      {error ? <p className="settings-error">{error}</p> : null}
+      {error ? <p className="pref-error">{error}</p> : null}
 
-      <form className="memory-add-form" onSubmit={handleAdd}>
+      <form className="fact-add-form" onSubmit={handleAdd}>
         <input
           aria-label="memory key"
           maxLength={256}
           onChange={(e) => setNewKey(e.target.value)}
-          placeholder="key (e.g. fcs_full_name)"
+          placeholder="Name, e.g. OS course"
           type="text"
           value={newKey}
         />
@@ -418,20 +412,19 @@ function MemoryTab() {
           aria-label="memory value"
           maxLength={4096}
           onChange={(e) => setNewValue(e.target.value)}
-          placeholder="value (e.g. Foundations of Computer Security)"
+          placeholder="Operating Systems, CSE231"
           type="text"
           value={newValue}
         />
-        <label className="memory-pin-toggle">
+        <label className="fact-pin-toggle">
           <input
             checked={newPinned}
             onChange={(e) => setNewPinned(e.target.checked)}
             type="checkbox"
           />
-          <span>pin</span>
+          <span>Pin</span>
         </label>
         <button
-          className="primary-button compact-button"
           disabled={!newKey.trim() || !newValue.trim() || busyKey !== null}
           type="submit"
         >
@@ -440,39 +433,34 @@ function MemoryTab() {
       </form>
 
       {loading ? (
-        <p className="settings-loading">Loading memory…</p>
+        <p className="pref-loading">Loading memory…</p>
       ) : entries.length === 0 ? (
-        <p className="memory-empty">No memory entries yet. Add some above or let the assistant remember things during chat.</p>
+        <p className="fact-empty">No memory entries yet. Add some above or let the assistant remember things during chat.</p>
       ) : (
-        <ul className="memory-list">
+        <ul className="fact-list">
           {entries.map((entry) => (
-            <li className={`memory-item ${entry.pinned ? "pinned" : ""}`} key={entry.key}>
-              <div className="memory-item-head">
-                <code className="memory-key">{entry.key}</code>
-                <span className={`memory-source memory-source-${entry.source}`}>
-                  {entry.source === "llm" ? "remembered by assistant" : "set by you"}
-                </span>
+            <li key={entry.key}>
+              <div title={`${entry.source === "llm" ? "Remembered by assistant" : "Set by you"} · Updated ${new Date(entry.updated_at).toLocaleString()}`}>
+                <strong>{entry.key}</strong>
+                <p>{entry.value}</p>
               </div>
-              <p className="memory-value">{entry.value}</p>
-              <div className="memory-item-actions">
-                <button
-                  className="ghost-button compact-button"
-                  disabled={busyKey === entry.key}
-                  onClick={() => void handleTogglePin(entry)}
-                  type="button"
-                >
-                  {entry.pinned ? "Unpin" : "Pin"}
-                </button>
-                <button
-                  className="ghost-button compact-button danger"
-                  disabled={busyKey === entry.key}
-                  onClick={() => void handleDelete(entry)}
-                  type="button"
-                >
-                  Forget
-                </button>
-                <span className="memory-ts">Updated {new Date(entry.updated_at).toLocaleString()}</span>
-              </div>
+              <button
+                aria-label={`${entry.pinned ? "Unpin" : "Pin"} ${entry.key}`}
+                aria-pressed={entry.pinned}
+                disabled={busyKey === entry.key}
+                onClick={() => void handleTogglePin(entry)}
+                type="button"
+              >
+                {entry.pinned ? "Pinned" : "Pin"}
+              </button>
+              <button
+                aria-label={`Forget ${entry.key}`}
+                disabled={busyKey === entry.key}
+                onClick={() => void handleDelete(entry)}
+                type="button"
+              >
+                <Trash2 size={16} strokeWidth={1.8} aria-hidden="true" />
+              </button>
             </li>
           ))}
         </ul>

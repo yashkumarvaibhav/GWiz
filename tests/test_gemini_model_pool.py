@@ -337,10 +337,19 @@ def test_turn_does_not_jump_back_when_a_preferred_model_recovers(monkeypatch, qu
     first.assert_not_called()
 
 
-@pytest.mark.parametrize("code", [400, 403, 404, 422])
+@pytest.mark.parametrize(
+    ("code", "status"),
+    [
+        (400, "INVALID_ARGUMENT"),
+        (400, "FAILED_PRECONDITION"),
+        (401, "UNAUTHENTICATED"),
+        (413, "PAYLOAD_TOO_LARGE"),
+        (422, "UNPROCESSABLE_ENTITY"),
+    ],
+)
 @pytest.mark.parametrize("structured", [False, True])
-def test_request_rejection_skips_pool_for_one_call(monkeypatch, quota, code, structured):
-    rejection = errors.ClientError(code, {"error": {"status": "INVALID_ARGUMENT" if code == 400 else "DENIED"}})
+def test_request_rejection_skips_pool_for_one_call(monkeypatch, quota, code, status, structured):
+    rejection = errors.ClientError(code, {"error": {"status": status}})
     chain, (first, second), _ = create_providers(
         monkeypatch, quota, [rejection, response(types.Part(text='{"answer":"ok"}'))], []
     )
@@ -379,3 +388,28 @@ def test_gemini_server_error_still_tries_next_model(monkeypatch, quota):
     assert result.text == "next"
     first.assert_called_once()
     second.assert_called_once()
+
+
+@pytest.mark.parametrize(("code", "status"), [(403, "PERMISSION_DENIED"), (404, "NOT_FOUND")])
+@pytest.mark.parametrize("structured", [False, True])
+def test_model_rejection_warns_and_rotates(monkeypatch, quota, caplog, code, status, structured):
+    rejection = errors.ClientError(code, {"error": {"status": status}})
+    chain, (first, second), _ = create_providers(
+        monkeypatch, quota, [rejection], [response(types.Part(text='{"answer":"next"}'))]
+    )
+    openrouter = Mock()
+    pool = providers.ProviderChain([*chain, openrouter])
+    if structured:
+        result = pool.generate_structured(schema=Answer, contents=[], system_instruction="Answer")
+        assert result == Answer(answer="next")
+    else:
+        result = pool.generate_content(contents=[], system_instruction="Answer", function_declarations=[])
+        assert result.text == '{"answer":"next"}'
+
+    first.assert_called_once()
+    second.assert_called_once()
+    assert not openrouter.mock_calls
+    assert any(
+        record.levelname == "WARNING" and "provider=Gemini error=ClientError" in record.getMessage()
+        for record in caplog.records
+    )

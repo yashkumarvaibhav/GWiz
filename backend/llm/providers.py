@@ -668,12 +668,11 @@ def _developer_gemini(provider: LLMProvider) -> bool:
 
 
 def _gemini_request_rejected(provider: LLMProvider, exc: Exception) -> bool:
-    # Quota exhaustion is handled separately by GeminiProvider._generate.
+    # Access and availability (403, 404) can differ by model. Quota is handled in _generate.
     return (
         _developer_gemini(provider)
         and isinstance(exc, errors.APIError)
-        and 400 <= exc.code < 500
-        and exc.code != 429
+        and exc.code in {400, 401, 413, 422}
     )
 
 

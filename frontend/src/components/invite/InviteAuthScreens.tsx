@@ -328,6 +328,7 @@ export function SignupStep1Screen({
         <label className="inv-field">
           User ID
           <input
+            aria-label="User ID"
             autoCapitalize="none"
             autoComplete="username"
             autoCorrect="off"
@@ -357,6 +358,7 @@ export function SignupStep1Screen({
         <label className="inv-field">
           Password
           <input
+            aria-label="Password"
             autoComplete="new-password"
             className={`inv-input sq ${password.length > 0 && !strength.valid ? "invalid" : ""}`}
             disabled={busy}
@@ -374,6 +376,7 @@ export function SignupStep1Screen({
         <label className="inv-field">
           Confirm password
           <input
+            aria-label="Confirm password"
             autoComplete="new-password"
             className={`inv-input sq ${confirmMismatch ? "invalid" : ""}`}
             disabled={busy}
@@ -518,6 +521,7 @@ export function SigninScreen({
         <label className="inv-field">
           User ID
           <input
+            aria-label="User ID"
             autoCapitalize="none"
             autoComplete="username"
             autoCorrect="off"
@@ -713,6 +717,7 @@ export function ResetPasswordScreen({
             <label className="inv-field">
               User ID
               <input
+                aria-label="User ID"
                 autoCapitalize="none"
                 autoComplete="username"
                 autoCorrect="off"
@@ -739,6 +744,7 @@ export function ResetPasswordScreen({
           <label className="inv-field">
             Password
             <input
+              aria-label="Password"
               autoComplete="new-password"
               className={`inv-input sq ${password.length > 0 && !strength.valid ? "invalid" : ""}`}
               disabled={busy}
@@ -756,6 +762,7 @@ export function ResetPasswordScreen({
           <label className="inv-field">
             Confirm password
             <input
+              aria-label="Confirm password"
               autoComplete="new-password"
               className={`inv-input sq ${confirmMismatch ? "invalid" : ""}`}
               disabled={busy}

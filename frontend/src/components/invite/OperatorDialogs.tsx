@@ -137,6 +137,7 @@ export function NewInviteDialog({
         <label className="inv-dialog-field">
           Who is it for?
           <input
+            aria-label="Who is it for?"
             autoFocus
             className="inv-dialog-input sq"
             disabled={busy}
@@ -157,6 +158,7 @@ export function NewInviteDialog({
             Note on their sign-up page <span className="inv-dialog-opt">(optional)</span>
           </span>
           <textarea
+            aria-label="Note on their sign-up page"
             className="inv-dialog-textarea sq"
             disabled={busy}
             maxLength={280}

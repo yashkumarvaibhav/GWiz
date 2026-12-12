@@ -8,7 +8,7 @@ from typing import Any
 from backend.config.config import get_settings, normalize_google_scopes
 from backend.persistence.crypto import encrypt_token
 from backend.persistence.ids import new_ulid
-from backend.persistence.invites import migrate
+from backend.persistence.invites import migrate, subject_key
 
 
 def _delete_checkpoint_rows_for_thread(connection: sqlite3.Connection, thread_id: str) -> None:
@@ -435,6 +435,35 @@ def initialize_database() -> None:
         connection.commit()
 
 
+class BindingError(Exception):
+    pass
+
+
+def _bind_google(db, session_id, profile):
+    # Recheck the originating login under the write lock after the network
+    # round trip. A reset, logout, disable or concurrent bind wins cleanly.
+    db.execute("BEGIN IMMEDIATE")
+    account = db.execute("""SELECT u.id, google_sub FROM users u JOIN web_sessions s ON s.user_id=u.id
+        WHERE s.id=? AND s.session_version=u.session_version AND NOT u.disabled""",(session_id,)).fetchone()
+    if not account:
+        raise BindingError("session_expired")
+    sub = profile.get("sub")
+    if not isinstance(sub, str) or not sub or profile.get("email_verified") is False:
+        raise BindingError("invalid_google_account")
+    if profile.get("email", "").casefold() in get_settings().operator_email_set and profile.get("email_verified") is not True:
+        raise BindingError("invalid_google_account")
+    if account["google_sub"]:
+        if account["google_sub"] != sub:
+            raise BindingError("wrong_google_account")
+        return
+    if db.execute("SELECT 1 FROM users WHERE google_sub=?", (sub,)).fetchone() or db.execute(
+        "SELECT 1 FROM tombstones WHERE subject_key=?", (subject_key(sub),)
+    ).fetchone():
+        raise BindingError("google_account_used")
+    db.execute("UPDATE users SET google_sub=? WHERE id=?", (sub,account["id"]))
+    db.execute("UPDATE connection_total SET total=total+1")
+
+
 def upsert_user_with_tokens(
     *,
     profile: dict[str, Any],
@@ -442,6 +471,7 @@ def upsert_user_with_tokens(
     access_token: str,
     expires_in: int | None,
     scopes: list[str],
+    login_session: str | None = None,
 ) -> str:
     canonical_scopes = normalize_google_scopes(scopes)
     now = utc_now()
@@ -450,6 +480,8 @@ def upsert_user_with_tokens(
     ).isoformat()
 
     with connect() as connection:
+        if get_settings().invite_only:
+            _bind_google(connection, login_session, profile)
         existing_user = connection.execute(
             "SELECT id FROM users WHERE google_sub = ?",
             (profile["sub"],),
@@ -471,6 +503,7 @@ def upsert_user_with_tokens(
                 ),
             )
         else:
+            connection.execute("UPDATE connection_total SET total=total+1")
             user_id = new_ulid("usr")
             connection.execute(
                 """

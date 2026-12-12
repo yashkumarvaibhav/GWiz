@@ -16,7 +16,9 @@ from backend.api.panels import invalidate_gmail_cache
 from backend.config.config import get_settings, normalize_google_scopes
 from backend.persistence.accounts import delete_user_account
 from backend.persistence.crypto import decrypt_token
-from backend.persistence.db import create_web_session, delete_web_session, upsert_user_with_tokens
+from itsdangerous import BadSignature, URLSafeTimedSerializer
+from backend.api.access import digest
+from backend.persistence.db import BindingError, create_web_session, delete_web_session, upsert_user_with_tokens
 from backend.dependencies import CurrentUser, get_current_user
 from backend.services.google_oauth import (
     build_google_auth_url,
@@ -121,6 +123,17 @@ def _clear_oauth_flow_cookies(response: Response) -> None:
     response.delete_cookie(_oauth_return_to_cookie_name())
 
 
+def _state_signer():
+    return URLSafeTimedSerializer(get_settings().app_session_secret, salt="google-connect")
+
+
+def _state(user: CurrentUser | None, uri: str):
+    nonce = secrets.token_urlsafe(32)
+    if get_settings().invite_only and user:
+        return _state_signer().dumps([digest(user.session_id), uri, nonce])
+    return nonce
+
+
 @public_router.head("/google/login", include_in_schema=False)
 def google_login_available() -> Response:
     """Check readiness without starting an OAuth flow or setting state cookies."""
@@ -130,9 +143,15 @@ def google_login_available() -> Response:
 
 @public_router.get("/google/login")
 async def google_login(request: Request) -> RedirectResponse:
+    user = None
+    if get_settings().invite_only:
+        try:
+            user = get_current_user(request)
+        except HTTPException:
+            return RedirectResponse(_redirect_to_frontend("/?signin=1"), 302)
     _ensure_google_oauth_settings()
-    state = secrets.token_urlsafe(32)
     redirect_uri = _oauth_callback_url(request)
+    state = _state(user, redirect_uri)
     auth_url = build_google_auth_url(state=state, redirect_uri=redirect_uri)
     response = RedirectResponse(auth_url, status_code=status.HTTP_302_FOUND)
     _set_oauth_flow_cookies(
@@ -157,7 +176,9 @@ async def google_callback(
     redirect_uri = request.cookies.get(_oauth_redirect_cookie_name()) or _oauth_callback_url(request)
 
     if error:
-        logger.warning("Google OAuth returned an error: %s", error)
+        logger.warning("Google OAuth returned an error")
+        if settings.invite_only:
+            error = "access_denied"
         response = RedirectResponse(_redirect_to_frontend_for_request(request, f"/?auth_error={error}"), status_code=status.HTTP_302_FOUND)
         _clear_oauth_flow_cookies(response)
         return response
@@ -172,12 +193,22 @@ async def google_callback(
         )
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="OAuth state validation failed")
 
+    login = None
+    if settings.invite_only:
+        login = get_current_user(request)
+        try:
+            binding = _state_signer().loads(state, max_age=600)
+        except BadSignature:
+            binding = None
+        if not binding or binding[:2] != [digest(login.session_id), redirect_uri]:
+            raise HTTPException(400, "OAuth state validation failed")
+
     try:
         token_payload = await exchange_code_for_tokens(code, redirect_uri=redirect_uri)
         access_token = token_payload["access_token"]
         profile = await fetch_google_userinfo(access_token)
     except httpx.HTTPError as exc:
-        logger.warning("Google OAuth code exchange or profile lookup failed (redirect_uri=%s): %s", redirect_uri, exc)
+        logger.warning("Google OAuth code exchange or profile lookup failed")
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Google OAuth exchange failed") from exc
 
     granted_scopes = normalize_google_scopes(token_payload.get("scope", "").split()) or set(settings.base_scopes)
@@ -190,13 +221,18 @@ async def google_callback(
             access_token=access_token,
             expires_in=token_payload.get("expires_in"),
             scopes=sorted(granted_scopes),
+            **({"login_session": login.session_id} if login else {}),
         )
+    except BindingError as exc:
+        response = RedirectResponse(_redirect_to_frontend_for_request(request, f"/?auth_error={exc}"), 302)
+        _clear_oauth_flow_cookies(response)
+        return response
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Remove GWiz access in your Google Account, then reconnect to grant the current permissions.",
         ) from exc
-    session_id = create_web_session(user_id)
+    session_id = login.session_id if login else create_web_session(user_id)
 
     response = RedirectResponse(_redirect_to_frontend_for_request(request, "/?login=success"), status_code=status.HTTP_302_FOUND)
     response.set_cookie(
@@ -234,9 +270,9 @@ def scope_upgrade(
     current_user: CurrentUser = Depends(get_current_user),
 ) -> ScopeUpgradeResponse:
     _ensure_google_oauth_settings()
-    state = secrets.token_urlsafe(32)
     requested_scopes = current_user.scopes + payload.scopes
     redirect_uri = _oauth_callback_url(request)
+    state = _state(current_user, redirect_uri)
     auth_url = build_google_auth_url(state=state, requested_scopes=requested_scopes, redirect_uri=redirect_uri)
     _set_oauth_flow_cookies(
         response,

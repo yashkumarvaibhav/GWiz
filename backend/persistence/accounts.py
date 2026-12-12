@@ -4,7 +4,9 @@ import sqlite3
 from contextlib import closing
 
 from backend.agents.saver import saver_lock
-from backend.persistence.db import connect
+from backend.config.config import get_settings
+from backend.persistence.invites import subject_key
+from backend.persistence.db import connect, utc_now
 from backend.services.uploads_store import remove_account_upload_files
 
 
@@ -93,10 +95,13 @@ def delete_user_account(user_id: str) -> sqlite3.Row | None:
     with saver_lock(), closing(connect()) as connection, connection:
         connection.execute("PRAGMA secure_delete = ON")
         connection.execute("BEGIN IMMEDIATE")
-        user = connection.execute("SELECT id, email, google_sub FROM users WHERE id = ?", (user_id,)).fetchone()
+        user = connection.execute("SELECT id, email, google_sub, invite_id FROM users WHERE id = ?", (user_id,)).fetchone()
         if user is None:
             return None
 
+        if get_settings().invite_only and user["google_sub"]:
+            connection.execute("INSERT OR REPLACE INTO tombstones VALUES(?,?,?)",
+                               (subject_key(user["google_sub"]), user["invite_id"], utc_now()))
         tables = {row["name"] for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
         if tables.intersection(("telemetry_events", "evaluation_feedback", "nasa_tlx_ratings")):
             _delete_research_rows(connection, user, tables)

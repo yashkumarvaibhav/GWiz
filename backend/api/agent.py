@@ -22,12 +22,13 @@ from __future__ import annotations
 from dataclasses import asdict, is_dataclass
 from typing import Any
 
-from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi import Depends, APIRouter, File, HTTPException, UploadFile
 from pydantic import BaseModel
 
 from backend.core.agent_controller import AgentController
 from backend.core.memory import SharedMemoryStore
 from backend.core.preferences import PreferencesStore
+from backend.dependencies import charge_ai_request
 from backend.core.telemetry import get_telemetry
 from backend.langchain.langchain_agent import get_langchain_capabilities
 from backend.services.whisper import transcribe_audio
@@ -88,7 +89,7 @@ class ReviewRequest(BaseModel):
 # -- Routes --------------------------------------------------------------------
 
 
-@router.post("/transcribe")
+@router.post("/transcribe", dependencies=[Depends(charge_ai_request)])
 async def transcribe_audio_endpoint(file: UploadFile = File(...)) -> dict[str, str]:
     try:
         text = await transcribe_audio(file)
@@ -102,7 +103,7 @@ def langchain_capabilities() -> dict[str, Any]:
     return get_langchain_capabilities()
 
 
-@router.post("/respond", response_model=None)
+@router.post("/respond", dependencies=[Depends(charge_ai_request)], response_model=None)
 def agent_respond(request: AgentRespondRequest) -> dict[str, Any]:
     """Run partner's email-respond flow: parse intent → plan → draft reply."""
     core_text = request.text

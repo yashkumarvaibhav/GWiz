@@ -9,15 +9,16 @@ import httpx
 from cryptography.exceptions import InvalidTag
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import RedirectResponse
+from itsdangerous import BadSignature, URLSafeTimedSerializer
 from pydantic import BaseModel
+
+from backend.api.access import digest
 
 from backend.api.actions import invalidate_gmail_insights
 from backend.api.panels import invalidate_gmail_cache
 from backend.config.config import get_settings, normalize_google_scopes
 from backend.persistence.accounts import delete_user_account
 from backend.persistence.crypto import decrypt_token
-from itsdangerous import BadSignature, URLSafeTimedSerializer
-from backend.api.access import digest
 from backend.persistence.db import BindingError, create_web_session, delete_web_session, upsert_user_with_tokens
 from backend.dependencies import CurrentUser, get_current_user
 from backend.services.google_oauth import (
@@ -118,9 +119,8 @@ def _set_oauth_flow_cookies(response: Response, *, state: str, redirect_uri: str
 
 def _clear_oauth_flow_cookies(response: Response) -> None:
     settings = get_settings()
-    response.delete_cookie(settings.oauth_state_cookie_name)
-    response.delete_cookie(_oauth_redirect_cookie_name())
-    response.delete_cookie(_oauth_return_to_cookie_name())
+    for key in (settings.oauth_state_cookie_name, _oauth_redirect_cookie_name(), _oauth_return_to_cookie_name()):
+        response.delete_cookie(key, secure=settings.invite_only, httponly=settings.invite_only)
 
 
 def _state_signer():
@@ -183,13 +183,14 @@ async def google_callback(
         _clear_oauth_flow_cookies(response)
         return response
 
-    if not code or not state or not cookie_state or state != cookie_state:
+    matches = bool(state and cookie_state and secrets.compare_digest(state.encode(), cookie_state.encode()))
+    if not code or not matches:
         logger.warning(
             "OAuth state check failed: code=%s state=%s state_cookie=%s match=%s",
             bool(code),
             bool(state),
             bool(cookie_state),
-            bool(state and cookie_state and state == cookie_state),
+            matches,
         )
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="OAuth state validation failed")
 
@@ -295,7 +296,7 @@ def logout(request: Request) -> Response:
             delete_web_session(session_id)
 
     response = Response(status_code=status.HTTP_204_NO_CONTENT)
-    response.delete_cookie(settings.session_cookie_name)
+    response.delete_cookie(settings.session_cookie_name, secure=settings.invite_only, httponly=settings.invite_only)
     return response
 
 

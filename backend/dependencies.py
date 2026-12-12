@@ -5,6 +5,7 @@ from fastapi import Depends, HTTPException, Request, status
 
 from backend.config.config import get_settings, normalize_google_scopes
 from backend.persistence.db import get_session_user
+from backend.services.usage import usage
 from backend.session import unsign_session_id
 
 
@@ -56,3 +57,7 @@ def require_legacy_agent_enabled() -> None:
             status_code=status.HTTP_410_GONE,
             detail="This legacy endpoint is disabled. Set WORKSPACE_AGENT_LEGACY_ENABLED=true to enable it.",
         )
+
+
+def charge_ai_request(user: CurrentUser = Depends(get_current_user)) -> None:
+    usage(user.id, charge=True)

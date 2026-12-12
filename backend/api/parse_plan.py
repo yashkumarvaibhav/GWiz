@@ -8,10 +8,11 @@ from __future__ import annotations
 from dataclasses import asdict, is_dataclass
 from typing import Any
 
-from fastapi import APIRouter
+from fastapi import Depends, APIRouter
 from pydantic import BaseModel
 
 from backend.core.planner import plan_from_intent
+from backend.dependencies import charge_ai_request
 from backend.core.telemetry import get_telemetry
 from backend.services.docs_service import summarize_document
 from backend.services.email_parser import parse_email
@@ -41,7 +42,7 @@ class DocumentSummarizeRequest(BaseModel):
     document_text: str = ""
 
 
-@router.post("/parse", response_model=None)
+@router.post("/parse", dependencies=[Depends(charge_ai_request)], response_model=None)
 def parse(request: EmailRequest) -> dict[str, Any]:
     telemetry = get_telemetry()
     telemetry.log("parse_requested")
@@ -50,7 +51,7 @@ def parse(request: EmailRequest) -> dict[str, Any]:
     return _serialize(parsed)
 
 
-@router.post("/plan", response_model=None)
+@router.post("/plan", dependencies=[Depends(charge_ai_request)], response_model=None)
 def plan(request: EmailRequest) -> dict[str, Any]:
     telemetry = get_telemetry()
     telemetry.log("plan_requested")
@@ -60,7 +61,7 @@ def plan(request: EmailRequest) -> dict[str, Any]:
     return _serialize(plan_output)
 
 
-@router.post("/documents/summarize", response_model=None)
+@router.post("/documents/summarize", dependencies=[Depends(charge_ai_request)], response_model=None)
 def summarize_document_endpoint(request: DocumentSummarizeRequest) -> dict[str, Any]:
     telemetry = get_telemetry()
     telemetry.log("document_summarize_requested")

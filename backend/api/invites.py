@@ -35,7 +35,7 @@ class Invite(BaseModel):
 def create(payload: Invite, response: Response, user: CurrentUser = Depends(get_current_user)):
     if not payload.label.strip():
         raise HTTPException(422, "Enter an invite label")
-    inviter = (user.name or "Yash").split()[0] if (user.name or "").strip() else "Yash"
+    inviter = ((user.name or "").strip() or "Yash").split()[0]
     key = new_ulid("inv")
     token = secrets.token_urlsafe(32)
     now = int(time.time())

@@ -30,6 +30,7 @@ from backend.api.sessions import (
     _serialize_session,
     _serialize_tool_call,
 )
+from backend.services.usage import usage
 from backend.chat_engine import TurnResult
 from backend.dependencies import CurrentUser, get_current_user
 from backend.models.schemas import ChatSessionSummary, ConfirmationRecord, StoredMessage, ToolCallRecord
@@ -318,6 +319,7 @@ def _submit_clarification_answer_locked(
     # The endpoint must NOT trust client-supplied option_ids — if a
     # malicious user posts forged ids, we reject with 400.
     _validate_clarification_answer(target, payload)
+    usage(current_user.id, charge=True)
 
     # Bug 2 fix: persist the user's answer as a user message in the
     # transcript BEFORE resuming the planner. Earlier code skipped

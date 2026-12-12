@@ -5,6 +5,8 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, FastAPI, Request, status
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html, get_swagger_ui_oauth2_redirect_html
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
@@ -114,6 +116,14 @@ async def workspace_reconnect_error(_: Request, exc: WorkspaceReconnectRequired)
     )
 
 
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, exc: RequestValidationError):
+    # The default response echoes invalid input, including passwords and reset tokens.
+    if get_settings().invite_only and request.scope["path"].startswith("/auth/"):
+        return JSONResponse({"detail": "Invalid account details"}, 422)
+    return await request_validation_exception_handler(request, exc)
+
+
 class InviteGuard:
     def __init__(self, app):
         self.app = app
@@ -122,7 +132,15 @@ class InviteGuard:
         if scope["type"] == "http" and get_settings().invite_only:
             request = Request(scope)
             origins = request.headers.getlist("origin")
-            if request.method not in {"GET", "HEAD", "OPTIONS"} and (
+            # Some existing Gmail reads can trigger AI work. Same-origin GETs
+            # normally omit Origin, so also accept browser fetch metadata there.
+            ai_read = request.method == "GET" and scope["path"].startswith(
+                ("/actions/gmail-insight/", "/actions/for-thread/")
+            )
+            check_origin = request.method not in {"GET", "HEAD", "OPTIONS"} or (
+                ai_read and (origins or request.headers.get("sec-fetch-site") != "same-origin")
+            )
+            if check_origin and (
                 len(origins) != 1 or origins[0].lower() not in _configured_origins()
             ):
                 return await JSONResponse({"detail": "Invalid origin"}, 403)(scope, receive, send)

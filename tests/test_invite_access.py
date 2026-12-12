@@ -366,3 +366,62 @@ def test_scan(member, monkeypatch, budget, expected):
     assert calls == list(map(str, range(expected)))
     assert classify.call_count == expected
     assert member.get("/auth/usage").json()["used"] == expected
+
+
+def test_stale_oauth_and_scope_upgrade(member, monkeypatch):
+    exchange = AsyncMock(return_value={"access_token": "fixture", "refresh_token": "fixture"})
+    monkeypatch.setattr(auth, "exchange_code_for_tokens", exchange)
+    monkeypatch.setattr(
+        auth, "fetch_google_userinfo", AsyncMock(return_value={"sub": "scope-account", "email": "u@example.org"})
+    )
+    start = member.get("/auth/google/login").headers["location"]
+    state = parse_qs(urlsplit(start).query)["state"][0]
+    assert member.post("/auth/signin", json=credentials()).status_code == 200
+    assert member.get("/auth/google/callback", params={"code": "fake", "state": state}).status_code == 400
+    exchange.assert_not_called()
+    upgrade = member.post("/auth/scope_upgrade", json={"scopes": ["openid"]})
+    state = parse_qs(urlsplit(upgrade.json()["auth_url"]).query)["state"][0]
+    assert (
+        member.get("/auth/google/callback", params={"code": "fake", "state": state})
+        .headers["location"]
+        .endswith("login=success")
+    )
+    assert member.get("/auth/usage").json()["connected"]
+
+
+def test_disabled_can_only_erase_data(member, owner):
+    account = member.get("/auth/me").json()["user"]["id"]
+    assert owner.post(f"/operator/people/{account}/disable").status_code == 200
+    assert member.post("/auth/signin", json=credentials()).json()["disabled"]
+    assert member.get("/auth/google/login").headers["location"] == SITE + "/?signin=1"
+    assert member.post("/sessions", json={}).status_code == 401
+    assert member.post("/auth/account/delete", json={"confirmation": "DELETE"}).status_code == 204
+    assert owner.get("/operator/people").json() == []
+
+
+def test_secret_redaction_and_expiry(member, owner):
+    import logging
+
+    value = secrets.token_urlsafe(120)
+    response = member.post("/auth/signup", json=credentials(password=value))
+    assert response.status_code == 422 and value not in response.text
+    record = logging.makeLogRecord({"args": ("client", "GET", "/invite/" + value + "?state=" + value, "1.1", 303)})
+    assert main._PathOnlyAccessLog().filter(record)
+    assert value not in str(record.args)
+    account = member.get("/auth/me").json()["user"]["id"]
+    path = f"/operator/people/{account}/reset"
+    token = owner.post(path).json()["link"].split("#reset=")[1]
+    with connect() as db:
+        db.execute("UPDATE password_resets SET expires_at=0")
+    assert member.post("/auth/reset", json={"token": token, "password": PASSWORD}).status_code == 400
+    assert member.get("/actions/gmail-insight/id", headers={"origin": "https://untrusted.example"}).status_code == 403
+
+
+def test_india_midnight(member):
+    from freezegun import freeze_time
+
+    account = member.get("/auth/me").json()["user"]["id"]
+    with freeze_time("2026-12-12 18:29:59+00:00"):
+        assert usage(account, charge=True)["used"] == 1
+    with freeze_time("2026-12-12 18:30:00+00:00"):
+        assert usage(account)["used"] == 0

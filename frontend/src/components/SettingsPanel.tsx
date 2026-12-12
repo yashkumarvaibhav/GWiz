@@ -10,11 +10,7 @@ import {
   updatePreferences,
   upsertMemory,
 } from "../api";
-import type {
-  MemoryEntry,
-  UpdatePreferencesRequest,
-  UserPreferences,
-} from "../types";
+import type { MemoryEntry, UpdatePreferencesRequest, UserPreferences } from "../types";
 
 import type { ThemePreference } from "../theme/theme";
 
@@ -22,14 +18,15 @@ type Appearance = { theme: ThemePreference; onTheme: (theme: ThemePreference) =>
 type Account = {
   name: string;
   email: string;
-  onSignOut: () => void;
+  onSignOut: () => Promise<void>;
   onReconnect: () => Promise<void>;
 };
-type SettingsPanelProps = Appearance & Account & {
-  open: boolean;
-  onClose: () => void;
-  onAccountDeleted: () => void;
-};
+type SettingsPanelProps = Appearance &
+  Account & {
+    open: boolean;
+    onClose: () => void;
+    onAccountDeleted: () => void;
+  };
 
 type Tab = "preferences" | "memory" | "account";
 
@@ -58,7 +55,14 @@ const TIMEZONE_HINTS = [
   "Europe/Berlin",
 ];
 
-export function SettingsPanel({ open, onClose, onAccountDeleted, theme, onTheme, ...account }: SettingsPanelProps) {
+export function SettingsPanel({
+  open,
+  onClose,
+  onAccountDeleted,
+  theme,
+  onTheme,
+  ...account
+}: SettingsPanelProps) {
   const [tab, setTab] = useState<Tab>("preferences");
 
   const dialog = useRef<HTMLDialogElement>(null);
@@ -82,13 +86,7 @@ export function SettingsPanel({ open, onClose, onAccountDeleted, theme, onTheme,
       </header>
       <nav role="tablist" aria-label="Settings">
         {(["preferences", "memory", "account"] as const).map((name) => (
-          <button
-            key={name}
-            aria-selected={tab === name}
-            onClick={() => setTab(name)}
-            role="tab"
-            type="button"
-          >
+          <button key={name} aria-selected={tab === name} onClick={() => setTab(name)} role="tab" type="button">
             {name[0].toUpperCase() + name.slice(1)}
           </button>
         ))}
@@ -103,6 +101,7 @@ export function SettingsPanel({ open, onClose, onAccountDeleted, theme, onTheme,
 }
 
 function AccountTab({ name, email, onSignOut, onReconnect, onDeleted }: Account & { onDeleted: () => void }) {
+  const [signOutFailed, setSignOutFailed] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [failed, setFailed] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -129,26 +128,47 @@ function AccountTab({ name, email, onSignOut, onReconnect, onDeleted }: Account 
     <div className="pref-account">
       <div className="pref-profile">
         <span aria-hidden="true">{(name || email).slice(0, 1).toUpperCase()}</span>
-        <div><strong>{name || email}</strong><p>{email} · signed in with Google</p></div>
+        <div>
+          <strong>{name || email}</strong>
+          <p>{email} · signed in with Google</p>
+        </div>
       </div>
       <nav aria-label="Privacy and support" className="pref-account-links">
         <div className="pref-access">
-          <div><strong>Google access</strong><p>Gmail, Calendar, Drive and 7 more apps</p></div>
-          <button disabled={connecting} onClick={async () => {
-            setFailed(false);
-            setConnecting(true);
-            try {
-              await onReconnect();
-            } catch {
-              setFailed(true);
-              setConnecting(false);
-            }
-          }}>Reconnect</button>
+          <div>
+            <strong>Google access</strong>
+            <p>Gmail, Calendar, Drive and 7 more apps</p>
+          </div>
+          <button
+            disabled={connecting}
+            onClick={async () => {
+              setFailed(false);
+              setConnecting(true);
+              try {
+                await onReconnect();
+              } catch {
+                setFailed(true);
+                setConnecting(false);
+              }
+            }}
+          >
+            Reconnect
+          </button>
         </div>
-        {failed && <p role="alert" className="pref-error">Couldn’t reconnect to Google. Try again.</p>}
-        <a href="/privacy">Privacy policy <ExternalLink size={16} aria-hidden="true" /></a>
-        <a href="/terms">Terms of service <ExternalLink size={16} aria-hidden="true" /></a>
-        <a href="mailto:support@trygwiz.live">Contact support <small>support@trygwiz.live</small></a>
+        {failed && (
+          <p role="alert" className="pref-error">
+            Couldn’t reconnect to Google. Try again.
+          </p>
+        )}
+        <a href="/privacy">
+          Privacy policy <ExternalLink size={16} aria-hidden="true" />
+        </a>
+        <a href="/terms">
+          Terms of service <ExternalLink size={16} aria-hidden="true" />
+        </a>
+        <a href="mailto:support@trygwiz.live">
+          Contact support <small>support@trygwiz.live</small>
+        </a>
       </nav>
       <section aria-labelledby="delete-account-title" className="pref-account-delete">
         <h3 id="delete-account-title">Delete my account and data</h3>
@@ -171,7 +191,11 @@ function AccountTab({ name, email, onSignOut, onReconnect, onDeleted }: Account 
                 value={confirmation}
               />
             </label>
-            {error && <p className="pref-error" role="alert">{error}</p>}
+            {error && (
+              <p className="pref-error" role="alert">
+                {error}
+              </p>
+            )}
             <div className="pref-actions">
               <button
                 disabled={deleting}
@@ -195,7 +219,21 @@ function AccountTab({ name, email, onSignOut, onReconnect, onDeleted }: Account 
           </button>
         )}
       </section>
-      <button className="pref-logout" disabled={deleting} onClick={onSignOut}><LogOut size={17} /> Sign out</button>
+      <button
+        className="pref-logout"
+        disabled={deleting}
+        onClick={() => {
+          setSignOutFailed(false);
+          void onSignOut().catch(() => setSignOutFailed(true));
+        }}
+      >
+        <LogOut size={17} /> Sign out
+      </button>
+      {signOutFailed && (
+        <p role="alert" className="pref-error">
+          Couldn’t sign out. Try again.
+        </p>
+      )}
     </div>
   );
 }
@@ -253,11 +291,20 @@ function PreferencesTab({ theme, onTheme }: Appearance) {
         <div role="group" aria-label="Appearance">
           <strong>Appearance</strong>
           <div className="pref-theme">
-            {(["dark", "light", "system"] as const).map(mode =>
+            {(["dark", "light", "system"] as const).map((mode) => (
               <button key={mode} type="button" aria-pressed={theme === mode} onClick={() => onTheme(mode)}>
-                {mode === "system" ? <><span className="desktop-only">Match system</span><span className="phone-only">System</span></> : mode === "dark" ? "Dark" : "Light"}
+                {mode === "system" ? (
+                  <>
+                    <span className="desktop-only">Match system</span>
+                    <span className="phone-only">System</span>
+                  </>
+                ) : mode === "dark" ? (
+                  "Dark"
+                ) : (
+                  "Light"
+                )}
               </button>
-            )}
+            ))}
           </div>
         </div>
         <div role="group" aria-labelledby="response-style">
@@ -280,12 +327,13 @@ function PreferencesTab({ theme, onTheme }: Appearance) {
         </div>
         <div className="schedule">
           <label className="pref-field">
-            <span><span className="desktop-only">Usual meeting length</span><span className="phone-only">Meeting length</span></span>
+            <span>
+              <span className="desktop-only">Usual meeting length</span>
+              <span className="phone-only">Meeting length</span>
+            </span>
             <select
               value={prefs.preferred_meeting_duration_minutes}
-              onChange={(e) =>
-                setPrefs({ ...prefs, preferred_meeting_duration_minutes: Number(e.target.value) })
-              }
+              onChange={(e) => setPrefs({ ...prefs, preferred_meeting_duration_minutes: Number(e.target.value) })}
             >
               {DURATION_OPTIONS.map((mins) => (
                 <option key={mins} value={mins}>
@@ -314,9 +362,7 @@ function PreferencesTab({ theme, onTheme }: Appearance) {
             <span>Workday starts</span>
             <select
               value={prefs.preferred_hour_start}
-              onChange={(e) =>
-                setPrefs({ ...prefs, preferred_hour_start: Number(e.target.value) })
-              }
+              onChange={(e) => setPrefs({ ...prefs, preferred_hour_start: Number(e.target.value) })}
             >
               {HOUR_OPTIONS.slice(0, 24).map((h) => (
                 <option key={h} value={h}>
@@ -329,9 +375,7 @@ function PreferencesTab({ theme, onTheme }: Appearance) {
             <span>Workday ends</span>
             <select
               value={prefs.preferred_hour_end}
-              onChange={(e) =>
-                setPrefs({ ...prefs, preferred_hour_end: Number(e.target.value) })
-              }
+              onChange={(e) => setPrefs({ ...prefs, preferred_hour_end: Number(e.target.value) })}
             >
               {HOUR_OPTIONS.slice(1).map((h) => (
                 <option key={h} value={h}>
@@ -344,9 +388,20 @@ function PreferencesTab({ theme, onTheme }: Appearance) {
         <p className="desktop-only">GWiz uses these when it suggests meeting times and drafts replies.</p>
       </div>
       <footer>
-        {error && <span role="alert" className="pref-error">{error}</span>}
-        {savedAt && <span role="status" title={savedAt}><Check size={16} aria-hidden="true" />Saved</span>}
-        <button disabled={saving} type="submit">{saving ? "Saving…" : "Save"}</button>
+        {error && (
+          <span role="alert" className="pref-error">
+            {error}
+          </span>
+        )}
+        {savedAt && (
+          <span role="status" title={savedAt}>
+            <Check size={16} aria-hidden="true" />
+            Saved
+          </span>
+        )}
+        <button disabled={saving} type="submit">
+          {saving ? "Saving…" : "Save"}
+        </button>
       </footer>
     </form>
   );
@@ -431,11 +486,11 @@ function MemoryTab() {
 
   return (
     <div className="fact-tab">
-      <p className="fact-blurb">
-        Facts GWiz keeps between chats. Pinned ones are used in every chat.
-      </p>
+      <p className="fact-blurb">Facts GWiz keeps between chats. Pinned ones are used in every chat.</p>
       <div className="capacity">
-        <span><span style={{ width: `${capProgress * 100}%` }} /></span>
+        <span>
+          <span style={{ width: `${capProgress * 100}%` }} />
+        </span>
         {total} of {cap} used
       </div>
 
@@ -459,17 +514,10 @@ function MemoryTab() {
           value={newValue}
         />
         <label className="fact-pin-toggle">
-          <input
-            checked={newPinned}
-            onChange={(e) => setNewPinned(e.target.checked)}
-            type="checkbox"
-          />
+          <input checked={newPinned} onChange={(e) => setNewPinned(e.target.checked)} type="checkbox" />
           <span>Pin</span>
         </label>
-        <button
-          disabled={!newKey.trim() || !newValue.trim() || busyKey !== null}
-          type="submit"
-        >
+        <button disabled={!newKey.trim() || !newValue.trim() || busyKey !== null} type="submit">
           Add
         </button>
       </form>
@@ -477,12 +525,16 @@ function MemoryTab() {
       {loading ? (
         <p className="pref-loading">Loading memory…</p>
       ) : entries.length === 0 ? (
-        <p className="fact-empty">No memory entries yet. Add some above or let the assistant remember things during chat.</p>
+        <p className="fact-empty">
+          No memory entries yet. Add some above or let the assistant remember things during chat.
+        </p>
       ) : (
         <ul className="fact-list">
           {entries.map((entry) => (
             <li key={entry.key}>
-              <div title={`${entry.source === "llm" ? "Remembered by assistant" : "Set by you"} · Updated ${new Date(entry.updated_at).toLocaleString()}`}>
+              <div
+                title={`${entry.source === "llm" ? "Remembered by assistant" : "Set by you"} · Updated ${new Date(entry.updated_at).toLocaleString()}`}
+              >
                 <strong>{entry.key}</strong>
                 <p>{entry.value}</p>
               </div>

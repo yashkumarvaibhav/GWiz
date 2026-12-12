@@ -1,5 +1,7 @@
 import { useState, useEffect, useRef } from "react";
-import type { WorkspaceService } from "../shell/types";
+import type { ChatContextChipInfo } from "../chat/chatHelpers";
+import type { ViewContext } from "../../types";
+import { WORKSPACE_SERVICES, type WorkspaceService } from "../shell/types";
 import type {
   GenericPanelCollection,
   GenericPanelConfig,
@@ -30,16 +32,9 @@ type GenericPanelState = {
   activeCollectionId: string | null;
   query: string;
   activeItem: GenericPanelRow | null;
-  // HALLUCINATION_MITIGATION_PLAN.md §5 B4 + post-PR-3 review fix:
-  // ISO8601 timestamp captured when activeItem was last refreshed. Used
-  // by buildViewContext to assemble the panel_snapshot so the backend's
-  // _extract_fresh_panel_snapshot can decide whether to trust the
-  // snapshot under PANEL_SNAPSHOT_MAX_AGE_SECONDS (default 30s).
-  activeItemFetchedAt: string | null;
   loading: boolean;
   detailLoading: boolean;
   error: string | null;
-  selectedRowIds: string[];
 };
 
 function createEmptyGenericPanelState(): GenericPanelState {
@@ -50,11 +45,9 @@ function createEmptyGenericPanelState(): GenericPanelState {
     activeCollectionId: null,
     query: "",
     activeItem: null,
-    activeItemFetchedAt: null,
     loading: false,
     detailLoading: false,
     error: null,
-    selectedRowIds: [],
   };
 }
 
@@ -72,7 +65,7 @@ function isGenericPanelService(service: WorkspaceService): service is GenericPan
   );
 }
 
-export function genericPanelServiceSingular(service: GenericPanelService): string {
+function genericPanelServiceSingular(service: GenericPanelService): string {
   if (service === "docs") {
     return "document";
   }
@@ -139,7 +132,7 @@ function buildTaskSelectionItem(task: GenericPanelRow): Record<string, unknown> 
   };
 }
 
-export function buildGenericPanelSelectionItem(
+function buildGenericPanelSelectionItem(
   service: GenericPanelService,
   item: GenericPanelRow,
 ): Record<string, unknown> {
@@ -315,13 +308,11 @@ export function useWorkspacePanels(
     const hasGenericPanelAccess =
       activeGenericPanelService === "people"
         ? grantedScopes.includes(CONTACTS_SCOPE) || grantedScopes.includes(CONTACTS_READ_SCOPE)
-        : activeGenericPanelService === "classroom"
-          ? grantedScopes.includes(CLASSROOM_COURSES_SCOPE)
-          : activeGenericPanelService === "chat"
-            ? grantedScopes.includes(CHAT_SPACES_SCOPE)
-            : genericPanelNeedsDriveScope(activeGenericPanelService)
-              ? grantedScopes.includes(DRIVE_FULL_SCOPE)
-              : false;
+        : activeGenericPanelService === "chat"
+          ? grantedScopes.includes(CHAT_SPACES_SCOPE)
+          : genericPanelNeedsDriveScope(activeGenericPanelService)
+            ? grantedScopes.includes(DRIVE_FULL_SCOPE)
+            : false;
 
     if (!hasGenericPanelAccess) {
       setGenericPanel((current) => ({
@@ -338,9 +329,7 @@ export function useWorkspacePanels(
       ...current,
       loading: true,
       activeItem: null,
-      activeItemFetchedAt: null,
       error: null,
-      selectedRowIds: [],
     }));
 
     void (async () => {
@@ -367,7 +356,6 @@ export function useWorkspacePanels(
             activeCollectionId,
             loading: false,
             error: null,
-            selectedRowIds: [],
           }));
         }
       } catch (requestError) {
@@ -428,8 +416,6 @@ export function useWorkspacePanels(
     setGenericPanel((current) => ({
       ...current,
       activeItem: null,
-      activeItemFetchedAt: null,
-      selectedRowIds: [],
     }));
     const query = genericPanel.query || undefined;
 
@@ -613,7 +599,6 @@ export function useWorkspacePanels(
     setGenericPanel((current) => ({
       ...current,
       activeItem: item,
-      activeItemFetchedAt: null,
       detailLoading: true,
     }));
     try {
@@ -622,7 +607,6 @@ export function useWorkspacePanels(
       setGenericPanel((current) => ({
         ...current,
         activeItem: detail.item,
-        activeItemFetchedAt: new Date().toISOString(),
         error: null,
       }));
     } catch (requestError) {
@@ -650,7 +634,6 @@ export function useWorkspacePanels(
       ...current,
       activeCollectionId: nextCollectionId,
       activeItem: null,
-      selectedRowIds: [],
     }));
   };
 
@@ -831,7 +814,7 @@ export function useWorkspacePanels(
     setPeopleBusy("Deleting contact…");
     try {
       await deleteContact(item.id);
-      setGenericPanel((current) => ({ ...current, activeItem: null, activeItemFetchedAt: null }));
+      setGenericPanel((current) => ({ ...current, activeItem: null }));
       refreshGenericPanel();
     } catch (requestError) {
       setGenericPanelError(requestError, "Unable to delete the contact.");
@@ -853,7 +836,6 @@ export function useWorkspacePanels(
     setGenericPanel((current) => ({
       ...current,
       activeItem: person,
-      activeItemFetchedAt: new Date().toISOString(),
     }));
   };
 
@@ -881,7 +863,6 @@ export function useWorkspacePanels(
     setGenericPanel((current) => ({
       ...current,
       activeItem: item,
-      activeItemFetchedAt: new Date().toISOString(),
     }));
   };
 
@@ -932,20 +913,48 @@ export function useWorkspacePanels(
     "Conversation";
 
   function clearIfSelected(id: string) {
-    setGenericPanel((current) =>
-      current.activeItem?.id === id ? { ...current, activeItem: null, activeItemFetchedAt: null } : current,
-    );
+    setGenericPanel((current) => (current.activeItem?.id === id ? { ...current, activeItem: null } : current));
   }
   function closeItem() {
     detailRequest.current++;
     setGenericPanel((current) => ({
       ...current,
       activeItem: null,
-      activeItemFetchedAt: null,
       detailLoading: false,
     }));
   }
+  // Keep the chip and submitted selection tied to the same row. Only a
+  // freshly fetched Classroom detail can supply a course snapshot.
+  const service = activeService === "classroom" ? activeService : activeGenericPanelService;
+  const item = activeService === "classroom" ? clActiveCourse : genericPanel.activeItem;
+  const label = WORKSPACE_SERVICES.find((entry) => entry.id === service)?.label;
+  const contextChip: ChatContextChipInfo | null =
+    service && item
+      ? {
+          key: service === "classroom" ? "classroom:" + item.id : "panel:" + service + ":open:" + item.id,
+          service,
+          label:
+            genericPanelString(item, "title") ||
+            genericPanelString(item, "name") ||
+            genericPanelString(item, "display_name") ||
+            "Open " + genericPanelServiceSingular(service),
+          dismissLabel: "Dismiss " + label + " context",
+          clearKind: "dismiss",
+        }
+      : null;
+  const viewContext: ViewContext | null =
+    service && item
+      ? {
+          active_service: service,
+          selection: [buildGenericPanelSelectionItem(service, item)],
+          ...(service === "classroom" && clDetailFetchedAt
+            ? { panel_snapshot: { service, fetched_at: clDetailFetchedAt, payload: item } }
+            : {}),
+        }
+      : null;
   return {
+    contextChip,
+    viewContext,
     activeGenericPanelService,
     genericPanel,
     setGenericPanel,
@@ -957,7 +966,6 @@ export function useWorkspacePanels(
     clCourses,
     clCoursesLoading,
     clDetailLoading,
-    clDetailFetchedAt,
     clTab,
     setClTab,
     clExpandedWorkId,

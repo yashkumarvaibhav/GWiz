@@ -1,3 +1,8 @@
+import { ArrowLeft, BookOpen, ClipboardList, GraduationCap, Paperclip } from "lucide-react";
+import { genericPanelString as field, type PanelModel } from "./useWorkspacePanels";
+import { Avatar, LinkOut } from "./PanelTools";
+import type { GenericPanelRow } from "../../types";
+
 type ClassroomAttachment = {
   kind: "drive" | "form" | "youtube" | "link";
   title: string;
@@ -68,10 +73,6 @@ function formatClassroomTimestamp(value: string | null | undefined): string {
   return parsed.toLocaleString([], { month: "short", day: "numeric", year: "numeric" });
 }
 
-import { ArrowLeft, BookOpen, ClipboardList, GraduationCap, Paperclip } from "lucide-react";
-import { genericPanelString as field, type PanelModel } from "./useWorkspacePanels";
-import { Avatar, LinkOut } from "./PanelTools";
-import type { GenericPanelRow } from "../../types";
 
 function Attachments({ items }: { items?: ClassroomAttachment[] | null }) {
   return items?.length ? (

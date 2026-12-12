@@ -6,7 +6,7 @@ import {
 } from "./components/panels/selection";
 import { WorkspacePanels } from "./components/panels/WorkspacePanels";
 import {
-  useWorkspacePanels, buildGenericPanelSelectionItem, genericPanelServiceSingular, genericPanelNeedsDriveScope,
+  useWorkspacePanels, genericPanelNeedsDriveScope,
   CONTACTS_SCOPE, CONTACTS_READ_SCOPE, CLASSROOM_COURSES_SCOPE, CHAT_SPACES_SCOPE, TASKS_SCOPE,
 } from "./components/panels/useWorkspacePanels";
 import { useGmailPanel, GmailPanel } from "./components/panels/GmailPanel";
@@ -96,7 +96,6 @@ import type {
   DriveFileSummary,
   StagedUpload,
   MessageAttachment,
-  GenericPanelRow,
   GmailThreadSummary,
   HealthResponse,
   ResolveConfirmationResponse,
@@ -585,7 +584,7 @@ export default function App() {
   // one-shot reveal animation; history rendered on session load does not.
   const revealMessageIdsRef = useRef(new Set<string>());
   const panels = useWorkspacePanels(activeService, status, grantedScopes, formatWorkspaceError);
-  const { activeGenericPanelService, genericPanel, clActiveCourse, clDetailFetchedAt } = panels;
+  const { activeGenericPanelService } = panels;
 
   // Chat-actions (···) menu: close on outside click / Escape, with listeners attached
   // only while the menu is open (avoid leaking document listeners).
@@ -688,7 +687,8 @@ export default function App() {
     }
 
     const handleKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (document.querySelector(".gmail-compose-card, .cal-dialog, .cal-popover, .dr-preview-overlay, .dr-dialog")) return;
+      if (document.querySelector(".gmail-compose-card, .cal-dialog, .cal-popover, .dr-preview-overlay, .dr-dialog, dialog[open]")) return;
+      if (event.key === "Escape" && document.querySelector(".pb-preview")) return;
       if (event.key === "Escape") {
         setTabletSheetOpen(false);
         return;
@@ -723,6 +723,7 @@ export default function App() {
 
     const handleFocusIn = (event: FocusEvent) => {
       const panel = workspacePanelRef.current;
+      if (document.querySelector("dialog[open]")) return;
       if (!panel || !(event.target instanceof Node) || panel.contains(event.target)) {
         return;
       }
@@ -819,9 +820,9 @@ export default function App() {
         if (!isDisposed) {
           setHealthError(null);
         }
-      } catch (requestError) {
+      } catch {
         if (!isDisposed) {
-          setHealthError(requestError instanceof Error ? requestError.message : "Unable to reach the backend.");
+          setHealthError("Unable to reach the backend.");
         }
       }
     })();
@@ -899,9 +900,9 @@ export default function App() {
           setChatError(null);
           void loadActions().catch(() => {});
         }
-      } catch (requestError) {
+      } catch {
         if (!isDisposed) {
-          setChatError(requestError instanceof Error ? requestError.message : "Unable to load chat sessions.");
+          setChatError("Unable to load chat sessions.");
         }
       } finally {
         if (!isDisposed) {
@@ -955,8 +956,8 @@ export default function App() {
           setActiveSession(detail);
           syncSessionPath(detail.session.id, "replace");
           setChatError(null);
-        } catch (requestError) {
-          setChatError(requestError instanceof Error ? requestError.message : "Unable to open the selected conversation.");
+        } catch {
+          setChatError("Unable to open the selected conversation.");
         } finally {
           setChatBootstrapping(false);
         }
@@ -998,6 +999,7 @@ export default function App() {
   }, [conversationsCollapsed, servicePaneCollapsed, viewportTier]);
 
   const pendingConfirmation = activeSession?.pending_confirmation ?? null;
+  const hasPendingConfirmation = Boolean(pendingConfirmation);
   const confirmationEditableFields = pendingConfirmation?.preview.editable_fields ?? [];
   const isEditableConfirmation = confirmationEditableFields.length > 0;
   const confirmationSupportsRecipients = confirmationEditableFields.includes("to");
@@ -1015,7 +1017,7 @@ export default function App() {
   useEffect(() => {
     setConfirmationDraft(buildConfirmationDraft(pendingConfirmation?.preview));
     setDestructiveConfirmed(false);
-  }, [pendingConfirmation?.id]);
+  }, [pendingConfirmation?.id, pendingConfirmation?.preview]);
 
   useEffect(() => {
     stickToBottomRef.current = true;
@@ -1095,7 +1097,7 @@ export default function App() {
       transcriptBottomAnchorRef.current?.scrollIntoView({ block: "end" });
     });
     return () => cancelAnimationFrame(frame);
-  }, [activeSession?.session.id, activeSession?.messages.length, chatBusy, Boolean(pendingConfirmation)]);
+  }, [activeSession?.session.id, activeSession?.messages.length, chatBusy, hasPendingConfirmation]);
 
   useEffect(() => {
     setSessionTitleDraft(activeSession?.session.title ?? "");
@@ -1207,8 +1209,8 @@ export default function App() {
       });
       setSessionRenameOpen(false);
       setChatError(null);
-    } catch (requestError) {
-      setChatError(requestError instanceof Error ? requestError.message : "Unable to rename the conversation.");
+    } catch {
+      setChatError("Unable to rename the conversation.");
     } finally {
       setSessionActionBusy(null);
     }
@@ -1237,8 +1239,8 @@ export default function App() {
         setSessions([session]);
         activateSession(detail, "replace");
       }
-    } catch (requestError) {
-      setChatError(requestError instanceof Error ? requestError.message : "Unable to delete the conversation.");
+    } catch {
+      setChatError("Unable to delete the conversation.");
     } finally {
       setSessionActionBusy(null);
     }
@@ -1251,8 +1253,8 @@ export default function App() {
       const detail = await fetchSession(sessionId);
       activateSession(detail);
       setChatError(null);
-    } catch (requestError) {
-      setChatError(requestError instanceof Error ? requestError.message : "Unable to open the selected conversation.");
+    } catch {
+      setChatError("Unable to open the selected conversation.");
     } finally {
       setChatBootstrapping(false);
     }
@@ -1274,8 +1276,8 @@ export default function App() {
           : currentSession,
       );
       setChatError(null);
-    } catch (requestError) {
-      setChatError(requestError instanceof Error ? requestError.message : "Unable to rename the conversation.");
+    } catch {
+      setChatError("Unable to rename the conversation.");
     }
   };
 
@@ -1298,8 +1300,8 @@ export default function App() {
           activateSession(detail, "replace");
         }
       }
-    } catch (requestError) {
-      setChatError(requestError instanceof Error ? requestError.message : "Unable to delete the conversation.");
+    } catch {
+      setChatError("Unable to delete the conversation.");
     }
   };
 
@@ -1369,22 +1371,7 @@ export default function App() {
       };
     }
 
-    const readPanelTitle = (item: GenericPanelRow | null | undefined, fallback: string) => {
-      if (!item) return fallback;
-      const candidate = item.title ?? item.name ?? item.display_name ?? item.subject;
-      return typeof candidate === "string" && candidate.trim() ? candidate.trim() : fallback;
-    };
-
-    if (activeService === "classroom") {
-      if (!clActiveCourse) return null;
-      return {
-        key: `classroom:${clActiveCourse.id}`,
-        service: "classroom",
-        label: readPanelTitle(clActiveCourse, "Classroom course"),
-        dismissLabel: "Dismiss Classroom context",
-        clearKind: "dismiss",
-      };
-    }
+    if (panels.contextChip) return panels.contextChip;
 
     if (activeService === "calendar" && activeCalendarEvent) {
       const startDate = activeCalendarEvent.start ? new Date(activeCalendarEvent.start) : null;
@@ -1431,42 +1418,6 @@ export default function App() {
           service: "drive",
           label: activeDriveFile.name,
           dismissLabel: "Dismiss Drive file context",
-          clearKind: "dismiss",
-        };
-      }
-      return null;
-    }
-
-    if (activeGenericPanelService) {
-      const serviceTitle =
-        WORKSPACE_SERVICES.find((service) => service.id === activeGenericPanelService)?.label ?? "Workspace";
-      if (genericPanel.selectedRowIds.length > 0) {
-        const label =
-          genericPanel.selectedRowIds.length === 1
-            ? readPanelTitle(
-                genericPanel.activeItem?.id === genericPanel.selectedRowIds[0]
-                  ? genericPanel.activeItem
-                  : genericPanel.rows.find((candidate) => candidate.id === genericPanel.selectedRowIds[0]),
-                `Selected ${genericPanelServiceSingular(activeGenericPanelService)}`,
-              )
-            : `${genericPanel.selectedRowIds.length} ${serviceTitle} items`;
-        return {
-          key: `panel:${activeGenericPanelService}:sel:${genericPanel.selectedRowIds.join(",")}`,
-          service: activeGenericPanelService,
-          label,
-          dismissLabel: `Dismiss ${serviceTitle} context`,
-          clearKind: "selection",
-        };
-      }
-      if (genericPanel.activeItem) {
-        return {
-          key: `panel:${activeGenericPanelService}:open:${genericPanel.activeItem.id}`,
-          service: activeGenericPanelService,
-          label: readPanelTitle(
-            genericPanel.activeItem,
-            `Open ${genericPanelServiceSingular(activeGenericPanelService)}`,
-          ),
-          dismissLabel: `Dismiss ${serviceTitle} context`,
           clearKind: "dismiss",
         };
       }
@@ -1543,26 +1494,7 @@ export default function App() {
         ],
       };
     }
-    // Classroom's native shell: the open course is the selection, and the
-    // already-fetched detail doubles as a panel snapshot for B4 grounding.
-    if (activeService === "classroom") {
-      if (clActiveCourse) {
-        return {
-          active_service: "classroom",
-          selection: [buildGenericPanelSelectionItem("classroom", clActiveCourse)],
-          ...(clDetailFetchedAt
-            ? {
-                panel_snapshot: {
-                  service: "classroom",
-                  fetched_at: clDetailFetchedAt,
-                  payload: clActiveCourse as unknown as Record<string, unknown>,
-                },
-              }
-            : {}),
-        };
-      }
-      return null;
-    }
+    if (panels.viewContext) return panels.viewContext;
 
     if (activeService === "calendar" && activeCalendarEvent) {
       return {
@@ -1596,35 +1528,6 @@ export default function App() {
       }
     }
 
-
-    if (activeGenericPanelService) {
-      if (genericPanel.selectedRowIds.length > 0) {
-        const selection = genericPanel.selectedRowIds
-          .map((itemId) => {
-            if (genericPanel.activeItem?.id === itemId) {
-              return buildGenericPanelSelectionItem(activeGenericPanelService, genericPanel.activeItem);
-            }
-
-            const item = genericPanel.rows.find((candidate) => candidate.id === itemId);
-            return item ? buildGenericPanelSelectionItem(activeGenericPanelService, item) : null;
-          })
-          .filter((item): item is Record<string, unknown> => item !== null);
-
-        if (selection.length > 0) {
-          return {
-            active_service: activeGenericPanelService,
-            selection,
-          };
-        }
-      }
-
-      if (genericPanel.activeItem) {
-        return {
-          active_service: activeGenericPanelService,
-          selection: [buildGenericPanelSelectionItem(activeGenericPanelService, genericPanel.activeItem)],
-        };
-      }
-    }
 
     if (activeService !== "gmail") return null;
     if (selectedMessageId && activeThread) {
@@ -1696,8 +1599,8 @@ export default function App() {
         setComposerAttachments((current) => [...current, staged]);
       }
       setChatError(null);
-    } catch (requestError) {
-      setChatError(requestError instanceof Error ? requestError.message : "Could not stage the attachment.");
+    } catch {
+      setChatError("Could not stage the attachment.");
     } finally {
       setComposerUploadBusy(false);
     }
@@ -2051,9 +1954,7 @@ export default function App() {
       if (requestError instanceof DOMException && requestError.name === "AbortError") {
         return;
       }
-      const message = requestError instanceof Error
-        ? requestError.message
-        : "Unable to submit the answer.";
+      const message = "Unable to submit the answer.";
       setClarificationError({ sessionId, clarificationId, message });
     } finally {
       if (chatAbortControllerRef.current === abortController) {
@@ -2152,10 +2053,8 @@ export default function App() {
       const nextPage = await fetchSessions(SESSION_PAGE_SIZE, sessions.length);
       setSessions((currentSessions) => mergeSessionPages(currentSessions, nextPage));
       setSessionsHasMore(nextPage.length === SESSION_PAGE_SIZE);
-    } catch (requestError) {
-      setChatError(
-        requestError instanceof Error ? requestError.message : "Unable to load older conversations.",
-      );
+    } catch {
+      setChatError("Unable to load older conversations.");
     } finally {
       setSessionsLoadingMore(false);
     }
@@ -2315,10 +2214,10 @@ export default function App() {
     if (
       !needsScopeReconnect &&
       activeServiceScopeNotice &&
-      !dismissedBanners.has(`active-scope:${activeGenericPanelService ?? ""}`)
+      !dismissedBanners.has(`active-scope:${activeService}`)
     ) {
       chatNoticesList.push({
-        id: `active-scope:${activeGenericPanelService ?? ""}`,
+        id: `active-scope:${activeService}`,
         variant: "permission",
         service: activeService,
         title: activeServiceScopeNotice.title,
@@ -2327,7 +2226,7 @@ export default function App() {
         actionBusy: scopeUpgradeBusy,
         onAction: () => void requestServiceScopeUpgrade(activeServiceScopeNotice.scopes),
         dismissLabel: `Dismiss ${activeServiceLabel} access notice`,
-        onDismiss: () => dismissBanner(`active-scope:${activeGenericPanelService ?? ""}`),
+        onDismiss: () => dismissBanner(`active-scope:${activeService}`),
       });
     }
     if (
@@ -2381,9 +2280,13 @@ export default function App() {
       });
     }
 
-    const chatNoticeStack = chatNoticesList.length ? (
+    const panelNotice = workspaceVisible && (activeGenericPanelService || activeService === "classroom")
+      ? chatNoticesList.find(item => item.service === activeService)
+      : undefined;
+    const chatNotices = chatNoticesList.filter(item => item !== panelNotice);
+    const chatNoticeStack = chatNotices.length ? (
       <div className="gw-chat-notices">
-        {chatNoticesList.filter(item => !item.service || (!activeGenericPanelService && activeService !== "classroom") || !workspaceVisible).map((notice) => (
+        {chatNotices.map((notice) => (
           <ChatNotice key={notice.id} notice={notice} />
         ))}
       </div>
@@ -2504,7 +2407,7 @@ export default function App() {
           name={user?.name ?? ""}
           email={user?.email ?? ""}
           onReconnect={() => startScopeUpgrade(recommendedScopes)}
-          onSignOut={() => void signOut()}
+          onSignOut={signOut}
           onClose={() => setSettingsOpen(false)}
           onAccountDeleted={() => {
             try {
@@ -2608,10 +2511,10 @@ export default function App() {
               </div>
             </DismissibleBanner>
           ) : null}
-          {!activeGenericPanelService && activeService !== "classroom" && !inChatView && !needsScopeReconnect && activeServiceScopeNotice && !dismissedBanners.has(`active-scope:${activeGenericPanelService ?? ""}`) ? (
+          {!activeGenericPanelService && activeService !== "classroom" && !inChatView && !needsScopeReconnect && activeServiceScopeNotice && !dismissedBanners.has(`active-scope:${activeService}`) ? (
             <DismissibleBanner
               className={`info-banner scope-upgrade-banner ${activeServiceScopeNotice.tone === "advisory" ? "advisory" : "missing"}`}
-              onDismiss={() => dismissBanner(`active-scope:${activeGenericPanelService ?? ""}`)}
+              onDismiss={() => dismissBanner(`active-scope:${activeService}`)}
             >
               <div className="scope-upgrade-copy">
                 <strong>{activeServiceScopeNotice.title}</strong>
@@ -2964,7 +2867,7 @@ export default function App() {
                     <WorkspacePanels
                       model={panels}
                       service={activeService}
-                      notice={chatNoticesList.find(item => item.service === activeService)}
+                      notice={panelNotice}
                       onAsk={(prompt) => {
                         setChatActionThreadContext(null);
                         setDismissedContextKey(null);

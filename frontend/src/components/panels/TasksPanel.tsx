@@ -1,4 +1,19 @@
 import { useState } from "react";
+import {
+  Check,
+  Circle,
+  ChevronDown,
+  ChevronRight,
+  Plus,
+  Search,
+  RotateCw,
+  Trash2,
+  CalendarDays,
+} from "lucide-react";
+import { genericPanelString as field, type PanelModel } from "./useWorkspacePanels";
+import { LinkOut, SearchBar } from "./PanelTools";
+import type { GenericPanelRow } from "../../types";
+
 function TasksAddTaskComposer({
   busy,
   onCancel,
@@ -109,20 +124,6 @@ function TasksNewListForm({
   );
 }
 
-import {
-  Check,
-  Circle,
-  ChevronDown,
-  ChevronRight,
-  Plus,
-  Search,
-  RotateCw,
-  Trash2,
-  CalendarDays,
-} from "lucide-react";
-import { genericPanelString as field, type PanelModel } from "./useWorkspacePanels";
-import { LinkOut, SearchBar } from "./PanelTools";
-import type { GenericPanelRow } from "../../types";
 
 export function TasksPanel({ model: m }: { model: PanelModel }) {
   const [search, setSearch] = useState(false);

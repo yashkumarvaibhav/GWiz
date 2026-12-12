@@ -1,3 +1,9 @@
+import { Fragment, type ReactNode } from "react";
+import { ArrowLeft, Send, Paperclip } from "lucide-react";
+import { isSameLocalDay, formatCalendarClockTime } from "./CalendarPanel";
+import { genericPanelString as field, type PanelModel } from "./useWorkspacePanels";
+import { Avatar, LinkOut, SearchBar } from "./PanelTools";
+
 function formatChatDayLabel(value: Date): string {
   const today = new Date();
   if (isSameLocalDay(value, today)) {
@@ -63,11 +69,6 @@ function renderTextWithLinks(text: string): ReactNode {
   return nodes;
 }
 
-import { Fragment, type ReactNode } from "react";
-import { ArrowLeft, Send, Paperclip } from "lucide-react";
-import { isSameLocalDay, formatCalendarClockTime } from "./CalendarPanel";
-import { genericPanelString as field, type PanelModel } from "./useWorkspacePanels";
-import { Avatar, LinkOut, SearchBar } from "./PanelTools";
 export function SpacePanel({ model: m }: { model: PanelModel }) {
   const { genericPanel: p, chatActiveSpaceName: name, chatSpaceFeed: feed } = m;
   if (!p.activeItem)

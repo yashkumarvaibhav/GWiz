@@ -1,4 +1,12 @@
 import { useState, useEffect, useRef } from "react";
+import { Mail, Phone, Plus, Trash2, X } from "lucide-react";
+import {
+  genericPanelString as field,
+  genericPanelStringList as values,
+  type PanelModel,
+} from "./useWorkspacePanels";
+import { Avatar, LinkOut, SearchBar } from "./PanelTools";
+
 function ContactCreateDialog({
   busy,
   error,
@@ -90,13 +98,6 @@ function ContactCreateDialog({
     </dialog>
   );
 }
-import { Mail, Phone, Plus, Trash2, X } from "lucide-react";
-import {
-  genericPanelString as field,
-  genericPanelStringList as values,
-  type PanelModel,
-} from "./useWorkspacePanels";
-import { Avatar, LinkOut, SearchBar } from "./PanelTools";
 
 export function ContactsPanel({ model: m }: { model: PanelModel }) {
   const { genericPanel: p } = m;

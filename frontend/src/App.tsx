@@ -2447,8 +2447,8 @@ export default function App() {
       const detail = await fetchSession(session.id);
       activateSession(detail);
       setChatError(null);
-    } catch (requestError) {
-      setChatError(requestError instanceof Error ? requestError.message : "Unable to start a new conversation.");
+    } catch {
+      setChatError("Unable to start a new conversation.");
     } finally {
       setChatBootstrapping(false);
     }
@@ -3467,8 +3467,8 @@ export default function App() {
     setChatError(null);
     try {
       await startScopeUpgrade(scopes);
-    } catch (requestError) {
-      setChatError(requestError instanceof Error ? requestError.message : "Unable to start the Google access upgrade.");
+    } catch {
+      setChatError("Unable to start the Google access upgrade.");
       setScopeUpgradeBusy(false);
     }
   };
@@ -4093,6 +4093,12 @@ export default function App() {
       <div className={`gw-shell ${isPhone ? "gw-shell--phone" : ""}`}>
         <SettingsPanel
           open={settingsOpen}
+          theme={themePreference}
+          onTheme={setTheme}
+          name={user?.name ?? ""}
+          email={user?.email ?? ""}
+          onReconnect={() => startScopeUpgrade(recommendedScopes)}
+          onSignOut={() => void signOut()}
           onClose={() => setSettingsOpen(false)}
           onAccountDeleted={() => {
             try {

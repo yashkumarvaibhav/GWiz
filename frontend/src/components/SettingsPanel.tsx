@@ -1,4 +1,4 @@
-import { Check, ExternalLink, Trash2, X } from "lucide-react";
+import { Check, LogOut, ExternalLink, Trash2, X } from "lucide-react";
 import "./SettingsPanel.css";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 
@@ -16,7 +16,16 @@ import type {
   UserPreferences,
 } from "../types";
 
-type SettingsPanelProps = {
+import type { ThemePreference } from "../theme/theme";
+
+type Appearance = { theme: ThemePreference; onTheme: (theme: ThemePreference) => void };
+type Account = {
+  name: string;
+  email: string;
+  onSignOut: () => void;
+  onReconnect: () => Promise<void>;
+};
+type SettingsPanelProps = Appearance & Account & {
   open: boolean;
   onClose: () => void;
   onAccountDeleted: () => void;
@@ -49,7 +58,7 @@ const TIMEZONE_HINTS = [
   "Europe/Berlin",
 ];
 
-export function SettingsPanel({ open, onClose, onAccountDeleted }: SettingsPanelProps) {
+export function SettingsPanel({ open, onClose, onAccountDeleted, theme, onTheme, ...account }: SettingsPanelProps) {
   const [tab, setTab] = useState<Tab>("preferences");
 
   const dialog = useRef<HTMLDialogElement>(null);
@@ -85,15 +94,17 @@ export function SettingsPanel({ open, onClose, onAccountDeleted }: SettingsPanel
         ))}
       </nav>
       <div role="tabpanel" aria-label={tab} key={tab}>
-        {tab === "preferences" && <PreferencesTab />}
+        {tab === "preferences" && <PreferencesTab theme={theme} onTheme={onTheme} />}
         {tab === "memory" && <MemoryTab />}
-        {tab === "account" && <AccountTab onDeleted={onAccountDeleted} />}
+        {tab === "account" && <AccountTab {...account} onDeleted={onAccountDeleted} />}
       </div>
     </dialog>
   );
 }
 
-function AccountTab({ onDeleted }: { onDeleted: () => void }) {
+function AccountTab({ name, email, onSignOut, onReconnect, onDeleted }: Account & { onDeleted: () => void }) {
+  const [connecting, setConnecting] = useState(false);
+  const [failed, setFailed] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [confirmation, setConfirmation] = useState("");
   const [deleting, setDeleting] = useState(false);
@@ -106,8 +117,8 @@ function AccountTab({ onDeleted }: { onDeleted: () => void }) {
     setError("");
     try {
       await deleteAccount(confirmation);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Account deletion could not be completed.");
+    } catch {
+      setError("Account deletion could not be completed.");
       setDeleting(false);
       return;
     }
@@ -116,7 +127,25 @@ function AccountTab({ onDeleted }: { onDeleted: () => void }) {
 
   return (
     <div className="pref-account">
+      <div className="pref-profile">
+        <span aria-hidden="true">{(name || email).slice(0, 1).toUpperCase()}</span>
+        <div><strong>{name || email}</strong><p>{email} · signed in with Google</p></div>
+      </div>
       <nav aria-label="Privacy and support" className="pref-account-links">
+        <div className="pref-access">
+          <div><strong>Google access</strong><p>Gmail, Calendar, Drive and 7 more apps</p></div>
+          <button disabled={connecting} onClick={async () => {
+            setFailed(false);
+            setConnecting(true);
+            try {
+              await onReconnect();
+            } catch {
+              setFailed(true);
+              setConnecting(false);
+            }
+          }}>Reconnect</button>
+        </div>
+        {failed && <p role="alert" className="pref-error">Couldn’t reconnect to Google. Try again.</p>}
         <a href="/privacy">Privacy policy <ExternalLink size={16} aria-hidden="true" /></a>
         <a href="/terms">Terms of service <ExternalLink size={16} aria-hidden="true" /></a>
         <a href="mailto:support@trygwiz.live">Contact support <small>support@trygwiz.live</small></a>
@@ -166,11 +195,12 @@ function AccountTab({ onDeleted }: { onDeleted: () => void }) {
           </button>
         )}
       </section>
+      <button className="pref-logout" disabled={deleting} onClick={onSignOut}><LogOut size={17} /> Sign out</button>
     </div>
   );
 }
 
-function PreferencesTab() {
+function PreferencesTab({ theme, onTheme }: Appearance) {
   const [prefs, setPrefs] = useState<UserPreferences | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -182,8 +212,8 @@ function PreferencesTab() {
       try {
         const data = await fetchPreferences();
         if (!cancelled) setPrefs(data);
-      } catch (err) {
-        if (!cancelled) setError(err instanceof Error ? err.message : "Failed to load preferences.");
+      } catch {
+        if (!cancelled) setError("Failed to load preferences.");
       }
     })();
     return () => {
@@ -191,12 +221,13 @@ function PreferencesTab() {
     };
   }, []);
 
-  if (error) return <p className="pref-error">{error}</p>;
+  if (error && !prefs) return <p className="pref-error">{error}</p>;
   if (!prefs) return <p className="pref-loading">Loading preferences…</p>;
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setError(null);
+    setSavedAt(null);
     setSaving(true);
     try {
       const payload: UpdatePreferencesRequest = {
@@ -209,8 +240,8 @@ function PreferencesTab() {
       const saved = await updatePreferences(payload);
       setPrefs(saved);
       setSavedAt(new Date().toLocaleTimeString());
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save preferences.");
+    } catch {
+      setError("Failed to save preferences.");
     } finally {
       setSaving(false);
     }
@@ -219,6 +250,16 @@ function PreferencesTab() {
   return (
     <form className="preferences" onSubmit={handleSubmit} onChange={() => setSavedAt(null)}>
       <div className="fields">
+        <div role="group" aria-label="Appearance">
+          <strong>Appearance</strong>
+          <div className="pref-theme">
+            {(["dark", "light", "system"] as const).map(mode =>
+              <button key={mode} type="button" aria-pressed={theme === mode} onClick={() => onTheme(mode)}>
+                {mode === "system" ? <><span className="desktop-only">Match system</span><span className="phone-only">System</span></> : mode === "dark" ? "Dark" : "Light"}
+              </button>
+            )}
+          </div>
+        </div>
         <div role="group" aria-labelledby="response-style">
           <strong id="response-style">How GWiz writes to you</strong>
           <div className="styles">
@@ -303,6 +344,7 @@ function PreferencesTab() {
         <p className="desktop-only">GWiz uses these when it suggests meeting times and drafts replies.</p>
       </div>
       <footer>
+        {error && <span role="alert" className="pref-error">{error}</span>}
         {savedAt && <span role="status" title={savedAt}><Check size={16} aria-hidden="true" />Saved</span>}
         <button disabled={saving} type="submit">{saving ? "Saving…" : "Save"}</button>
       </footer>
@@ -329,8 +371,8 @@ function MemoryTab() {
       setEntries(data.entries);
       setTotal(data.total);
       setCap(data.cap);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load memory.");
+    } catch {
+      setError("Failed to load memory.");
     } finally {
       setLoading(false);
     }
@@ -351,8 +393,8 @@ function MemoryTab() {
       setNewValue("");
       setNewPinned(false);
       await refresh();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save memory entry.");
+    } catch {
+      setError("Failed to save memory entry.");
     } finally {
       setBusyKey(null);
     }
@@ -364,8 +406,8 @@ function MemoryTab() {
     try {
       await upsertMemory(entry.key, { value: entry.value, pinned: !entry.pinned });
       await refresh();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update pin.");
+    } catch {
+      setError("Failed to update pin.");
     } finally {
       setBusyKey(null);
     }
@@ -378,8 +420,8 @@ function MemoryTab() {
     try {
       await deleteMemory(entry.key);
       await refresh();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to delete entry.");
+    } catch {
+      setError("Failed to delete entry.");
     } finally {
       setBusyKey(null);
     }

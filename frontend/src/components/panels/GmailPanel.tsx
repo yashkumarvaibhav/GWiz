@@ -580,6 +580,7 @@ export function useGmailPanel({
   // mail through POST /panels/gmail/send, exactly like Gmail. The
   // assistant-drafted path is still available via "Use in chat".
   const openCompose = (draft: GmailComposeDraft) => {
+    setGmailSnackbar(null);
     setComposeNonce((nonce) => nonce + 1);
     setComposeDraft(draft);
   };
@@ -1062,22 +1063,31 @@ export function GmailPanel({
                       }
                       return (
                         <article className="gm-message" key={message.id}>
-                          <header className="gm-message-head" onClick={() => toggleMessageExpanded(message.id)}>
+                          <header className="gm-message-head">
                             <span className="gm-avatar" style={{ color: avatarColor }}>
                               {senderParts.name.charAt(0).toUpperCase()}
                             </span>
-                            <div className="gm-message-meta">
-                              <div className="gm-message-topline">
+                            <button
+                              type="button"
+                              className="gm-message-meta"
+                              onClick={() => toggleMessageExpanded(message.id)}
+                              aria-expanded="true"
+                            >
+                              <span className="gm-message-topline">
                                 <span className="gm-message-sender">
                                   <strong>{senderParts.name}</strong>
                                 </span>
-                                <span className="gm-message-date">{formatGmailTimestamp(message.date, "detail")}</span>
-                              </div>
+                                <span className="gm-message-date">
+                                  {message.date && new Date(message.date).toDateString() === new Date().toDateString()
+                                    ? "Today, " + formatGmailRowDate(message.date)
+                                    : formatGmailRowDate(message.date)}
+                                </span>
+                              </span>
                               <span className="gm-message-to">
                                 to {message.to ?? "me"}
                                 {senderParts.email && ` · ${senderParts.email}`}
                               </span>
-                            </div>
+                            </button>
                             <button
                               className={`gm-context-button ${selectedMessageId === message.id ? "active" : ""}`}
                               onClick={(event) => {

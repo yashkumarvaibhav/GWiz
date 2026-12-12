@@ -1122,6 +1122,11 @@ export function useCalendarPanel({
           )
         : 9;
     node.scrollTop = start * hourHeight(calendarView) - 8;
+    const draftBlock = node.querySelector<HTMLElement>('.cal-event-block[data-tint="pending"]');
+    if (draftBlock && node.scrollWidth > node.clientWidth) {
+      const bounds = draftBlock.getBoundingClientRect();
+      node.scrollLeft += bounds.left - node.getBoundingClientRect().left - (node.clientWidth - bounds.width) / 2;
+    }
   }, [activeService, calendarView, calendarRange.start, calendarRange.end, calendarSearchQuery, draftStart]);
 
   // Clicking an event opens a floating detail card next to the pointer,
@@ -1384,7 +1389,7 @@ export function useCalendarPanel({
 
   const renderCalendarSchedule = (groups: CalendarScheduleGroup[], emptyTitle: string, emptyCopy: string) =>
     groups.length ? (
-      <div className="cal-schedule">
+      <div key="schedule" className="cal-schedule">
         {groups.map((group) => {
           const isToday = isSameLocalDay(group.date, calendarNow);
           return (
@@ -1678,7 +1683,7 @@ export function CalendarPanel({
               "Events you create or get invited to will show up here.",
             )
           ) : calendarView === "month" ? (
-            <div className="cal-month">
+            <div key="month" className="cal-month">
               <div className="cal-month-weekdays">
                 {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((weekday) => (
                   <span key={weekday}>{weekday}</span>
@@ -1767,7 +1772,7 @@ export function CalendarPanel({
             <div className="cal-grid-scroll" ref={calendarGridScrollRef}>
               <div className="cal-grid-sticky">
                 <div className="cal-grid-head" style={calendarGridTemplateStyle}>
-                  <div className="cal-grid-corner">{calendarGmtLabel()}</div>
+                  <div className="cal-grid-corner" aria-label={calendarGmtLabel()} title={calendarGmtLabel()}></div>
                   {calendarGridDays.map((day) => {
                     const isToday = isSameLocalDay(day, calendarNow);
                     return (
@@ -1849,7 +1854,7 @@ export function CalendarPanel({
                         <button
                           data-tint={eventTint(placement.event, calendars)}
                           title={placement.event.title + " · " + formatCalendarEventTimeRange(placement.event)}
-                          className={`cal-event-block ${placement.height < 36 ? "compact" : ""} ${
+                          className={`cal-event-block ${placement.height < 54 ? "compact" : ""} ${
                             activeCalendarEvent?.id === placement.event.id ? "active" : ""
                           }`}
                           key={`${placement.event.calendar_id}-${placement.event.id}-${placement.leftPercent}`}

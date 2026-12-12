@@ -1359,9 +1359,31 @@
     width: 44px;
   }
 
-  .files-share input {
-    clip-path: inset(12px);
+  .files-share {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .files-share input,
+  .gm-select input,
+  .gm-toolbar input,
+  .cal-shell input[type="checkbox"] {
+    appearance: none;
+    clip-path: none;
     margin: 0;
+    background: radial-gradient(closest-side, transparent 0 65%, var(--faint) 68% 76%, transparent 82%) center/24px 24px
+      no-repeat;
+  }
+  .files-share input:checked,
+  .gm-select input:checked,
+  .gm-toolbar input:checked,
+  .cal-shell input[type="checkbox"]:checked {
+    background: radial-gradient(
+      circle,
+      var(--accent) 0 6px,
+      transparent 6px 8px,
+      var(--accent) 8px 10px,
+      transparent 10px
+    );
   }
   .files-grid .files-share,
   .tile .files-menu {
@@ -1386,5 +1408,119 @@
   }
   .dr-shell .dr-selection-bar {
     margin-inline: 8px;
+  }
+}
+
+.gm-shell .gm-message-meta {
+  display: block;
+  text-align: left;
+  color: var(--text);
+}
+.gm-message-meta .gm-message-to {
+  text-align: left;
+}
+.gm-message-meta .gm-message-topline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.cal-shell .cal-event-block {
+  line-height: 1.24;
+  gap: 1px;
+  padding: 4px 5px;
+}
+.cal-shell .cal-event-block span {
+  line-height: 1.2;
+}
+.cal-shell .cal-event-block-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.cal-shell .cal-event-block.compact {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+}
+.cal-shell .cal-event-block.compact .cal-event-block-title {
+  -webkit-line-clamp: 1;
+  white-space: nowrap;
+}
+.cal-shell .cal-event-block-time {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 11px;
+}
+.cal-shell .cal-event-block[data-tint="pending"] {
+  padding: 2px 4px;
+}
+.cal-shell .cal-event-block[data-tint="pending"] span {
+  font-size: 11px;
+  line-height: 1.15;
+  white-space: normal;
+}
+.cal-shell .cal-event-block[data-tint="pending"] .cal-event-block-title {
+  -webkit-line-clamp: 1;
+}
+.cal-shell[data-view="day"] .cal-event-block[data-tint="pending"] {
+  padding: 6px 12px;
+}
+.cal-shell[data-view="day"] .cal-event-block[data-tint="pending"] span {
+  font-size: 14px;
+}
+.cal-shell .cal-gutter {
+  position: sticky;
+  left: 0;
+  background: var(--panel);
+  z-index: 5;
+}
+.cal-shell .cal-grid-corner {
+  position: sticky;
+  left: 0;
+  background: var(--panel);
+  z-index: 1;
+}
+.cal-shell .cal-month-weekdays {
+  position: sticky;
+  top: 0;
+  background: var(--panel);
+  z-index: 1;
+}
+.cal-month .cal-month-weekdays span {
+  text-transform: none;
+  font: 500 12px var(--font-sans);
+}
+.cal-shell .cal-month-daynum {
+  font-size: 13px;
+}
+.cal-shell .cal-grid-scroll {
+  scrollbar-width: thin;
+}
+@media (max-width: 767px) {
+  .cal-shell .cal-grid-sticky {
+    left: auto;
+  }
+  .cal-tools .cal-search:focus-within {
+    min-width: 160px;
+  }
+  .cal-tools .cal-ask {
+    font-size: 13px;
+  }
+  .gm-message-meta .gm-message-topline {
+    flex-wrap: wrap;
+  }
+  .gm-message-meta .gm-message-date {
+    font-size: 11px;
+  }
+  .files-grid .folder .files-share {
+    min-width: 44px;
+  }
+  .files-grid .folder .files-menu {
+    margin-right: 4px;
+  }
+  .files-tools .files-filter select {
+    font-size: 14px;
+    max-width: 95px;
   }
 }

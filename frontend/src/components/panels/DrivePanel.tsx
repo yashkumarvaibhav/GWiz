@@ -190,8 +190,8 @@ export function useDrivePanel({
   const [driveNewFolderOpen, setDriveNewFolderOpen] = useState(false);
   const [driveNewFolderName, setDriveNewFolderName] = useState("Untitled folder");
   const driveFileInputRef = useRef<HTMLInputElement | null>(null);
-  const [driveSortKey, setDriveSortKey] = useState<"name" | "modified" | "size">("name");
-  const [driveSortDir, setDriveSortDir] = useState<"asc" | "desc">("asc");
+  const [driveSortKey, setDriveSortKey] = useState<"name" | "modified" | "size">("modified");
+  const [driveSortDir, setDriveSortDir] = useState<"asc" | "desc">("desc");
   const [driveTypeFilter, setDriveTypeFilter] = useState<string | null>(null);
   const [driveDetailsOpen, setDriveDetailsOpen] = useState(false);
   const [driveNewMenuOpen, setDriveNewMenuOpen] = useState(false);
@@ -782,15 +782,17 @@ export function DrivePanel({ model, onAsk }: { onAsk: () => void; model: ReturnT
         )}
         <div className="files-head">
           <nav aria-label="Drive" className="files-path">
-            <button
-              type="button"
-              className="pa-btn"
-              aria-expanded={driveTitleMenuOpen}
-              onClick={() => setDriveTitleMenuOpen(!driveTitleMenuOpen)}
-            >
-              {driveCollectionLabel}
-              <ChevronDown size={15} />
-            </button>
+            {driveFolderTrail.length === 1 && (
+              <button
+                type="button"
+                className="pa-btn"
+                aria-expanded={driveTitleMenuOpen}
+                onClick={() => setDriveTitleMenuOpen(!driveTitleMenuOpen)}
+              >
+                {driveCollectionLabel}
+                <ChevronDown size={15} />
+              </button>
+            )}
             {driveTitleMenuOpen && (
               <>
                 <button
@@ -815,7 +817,14 @@ export function DrivePanel({ model, onAsk }: { onAsk: () => void; model: ReturnT
               </>
             )}
             {driveFolderTrail.length > 1 && (
-              <div role="navigation" aria-label="Drive folders" className="files-crumbs">
+              <div
+                role="navigation"
+                aria-label="Drive folders"
+                className="files-crumbs"
+                ref={(node) => {
+                  if (node && !node.contains(document.activeElement)) node.scrollLeft = node.scrollWidth;
+                }}
+              >
                 {driveFolderTrail.map((folder, index) => (
                   <button
                     key={folder.id ?? "root"}
@@ -824,7 +833,7 @@ export function DrivePanel({ model, onAsk }: { onAsk: () => void; model: ReturnT
                     onClick={() => jumpToDriveFolder(index)}
                   >
                     {index === 0 ? (
-                      "Root"
+                      folder.name
                     ) : (
                       <>
                         <ChevronRight size={14} />

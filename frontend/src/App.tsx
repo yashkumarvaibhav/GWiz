@@ -4363,6 +4363,7 @@ export default function App() {
             hasMessages={hasMessages}
             onBackFromAction={() => setActiveActionId(null)}
             onFocusGmailSearch={() => {
+              if (activeThread) { gmail.closeGmailThread(); requestAnimationFrame(() => gmailSearchInputRef.current?.focus()); return; }
               const input = gmailSearchInputRef.current;
               if (input) {
                 input.scrollIntoView({ block: "nearest" });

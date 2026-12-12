@@ -50,7 +50,7 @@ import type {
   GmailInsight,
   UpdateActionRequest,
 } from "../../types";
-import { truncateText, gmailAvatarColor, formatDriveFileSize } from "./format";
+import { truncateText, formatDriveFileSize } from "./format";
 
 function formatGmailTimestamp(value: string | null | undefined, mode: "list" | "detail" = "list"): string {
   if (!value) {
@@ -189,9 +189,9 @@ const GMAIL_PAGE_SIZE = 50;
 const GMAIL_MAILBOXES = [
   { labelId: "INBOX", label: "Inbox" },
   { labelId: "STARRED", label: "Starred" },
-  { labelId: "IMPORTANT", label: "Important" },
   { labelId: "SENT", label: "Sent" },
   { labelId: "DRAFT", label: "Drafts" },
+  { labelId: "IMPORTANT", label: "Important" },
   { labelId: "UNREAD", label: "Unread" },
   { labelId: "", label: "All mail" },
   { labelId: "SPAM", label: "Spam" },
@@ -240,7 +240,7 @@ function formatGmailRowDate(value: string | null | undefined): string {
 
   const now = new Date();
   if (timestamp.toDateString() === now.toDateString()) {
-    return timestamp.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    return timestamp.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }).toLowerCase();
   }
   if (timestamp.getFullYear() === now.getFullYear()) {
     return timestamp.toLocaleDateString([], { month: "short", day: "numeric" });
@@ -819,6 +819,14 @@ export function GmailPanel({
     gmailPageNumber,
   } = model;
   const { threadActions, actionBusy, barUpdate, barRefine, barExecute } = actions;
+  const [more, setMore] = useState(false);
+  const [inboxCount, setInboxCount] = useState<number | null>(null);
+  useEffect(() => {
+    if (gmailLabelId === "INBOX" && !gmailSearchQuery && !gmailLoading && !gmailPageHistory.length) {
+      setInboxCount(gmailThreads.filter((thread) => thread.unread).length);
+    }
+  }, [gmailLabelId, gmailSearchQuery, gmailLoading, gmailPageHistory, gmailThreads]);
+  const reading = Boolean(activeThread || threadLoading);
   return (
     <section className="service-subpanel panel-a gm-shell">
       {gmailError && (
@@ -826,63 +834,90 @@ export function GmailPanel({
           notice={{ id: "gmail", variant: "error", detail: gmailError, onDismiss: () => setGmailError(null) }}
         />
       )}
-      <div className="gm-topbar">
-        <form
-          className="gm-search"
-          onSubmit={(event) => {
-            event.preventDefault();
-            submitGmailSearch();
-          }}
-          role="search"
-        >
-          <Search aria-hidden="true" className="gm-search-icon" size={16} />
-          <input
-            aria-label="Search mail"
-            className="gm-search-input"
-            onChange={(event) => setGmailSearchDraft(event.target.value)}
-            placeholder="Search mail"
-            ref={gmailSearchInputRef}
-            type="text"
-            value={gmailSearchDraft}
-          />
-          {gmailSearchDraft || gmailSearchQuery ? (
+      {!reading && (
+        <>
+          <div className="gm-topbar">
+            <form
+              className="gm-search"
+              onSubmit={(event) => {
+                event.preventDefault();
+                submitGmailSearch();
+              }}
+              role="search"
+            >
+              <Search aria-hidden="true" className="gm-search-icon" size={16} />
+              <input
+                aria-label="Search mail"
+                className="gm-search-input"
+                onChange={(event) => setGmailSearchDraft(event.target.value)}
+                placeholder="Search mail"
+                ref={gmailSearchInputRef}
+                type="text"
+                value={gmailSearchDraft}
+              />
+              {gmailSearchDraft || gmailSearchQuery ? (
+                <button
+                  aria-label="Clear search"
+                  className="gm-search-clear"
+                  onClick={clearGmailSearch}
+                  title="Clear search"
+                  type="button"
+                >
+                  <X aria-hidden="true" size={15} />
+                </button>
+              ) : null}
+            </form>
+            <button className="gm-compose" onClick={startComposeFromGmail} title="Compose a new email" type="button">
+              <Pencil aria-hidden="true" size={15} />
+              <span>Compose</span>
+            </button>
+          </div>
+
+          <nav aria-label="Gmail mailboxes" className="gm-rail">
+            {GMAIL_MAILBOXES.map((mailbox, index) => {
+              if (index > 3 && !more && mailbox.labelId !== gmailLabelId) return null;
+              const MailboxIcon = GMAIL_MAILBOX_ICONS[mailbox.labelId] ?? Inbox;
+              const isActiveMailbox = mailbox.labelId === gmailLabelId && !gmailSearchQuery;
+              return (
+                <button
+                  aria-label={mailbox.label}
+                  aria-pressed={isActiveMailbox}
+                  className={`gm-label ${index === 3 && !more && !isActiveMailbox ? "gm-drafts" : ""} ${isActiveMailbox ? "active" : ""}`}
+                  disabled={gmailLoading || gmailLoadingMore}
+                  key={`${mailbox.labelId || "all"}-${mailbox.label}`}
+                  onClick={() => {
+                    setMore(false);
+                    changeGmailMailbox(mailbox.labelId);
+                  }}
+                  type="button"
+                >
+                  {index > 3 && <MailboxIcon aria-hidden="true" size={15} />}
+                  <span>{mailbox.label}</span>
+                  {index === 0 && inboxCount !== null && <b>{inboxCount}</b>}
+                </button>
+              );
+            })}
+            <button type="button" className="gm-label" aria-expanded={more} onClick={() => setMore(!more)}>
+              More <ChevronDown size={14} />
+            </button>
             <button
-              aria-label="Clear search"
-              className="gm-search-clear"
-              onClick={clearGmailSearch}
-              title="Clear search"
+              aria-label="Refresh"
+              className="gm-icon-button"
+              disabled={gmailLoading || gmailLoadingMore}
+              onClick={refreshGmailThreads}
+              title="Refresh"
               type="button"
             >
-              <X aria-hidden="true" size={15} />
+              <RotateCw
+                aria-hidden="true"
+                className={gmailLoading || gmailLoadingMore ? "gm-spin" : undefined}
+                size={15}
+              />
             </button>
-          ) : null}
-        </form>
-      </div>
-
+          </nav>
+        </>
+      )}
       <div className="gm-body">
-        <nav aria-label="Gmail mailboxes" className="gm-rail">
-          <button className="gm-compose" onClick={startComposeFromGmail} title="Compose a new email" type="button">
-            <Pencil aria-hidden="true" size={15} />
-            <span>Compose</span>
-          </button>
-          {GMAIL_MAILBOXES.map((mailbox) => {
-            const MailboxIcon = GMAIL_MAILBOX_ICONS[mailbox.labelId] ?? Inbox;
-            const isActiveMailbox = mailbox.labelId === gmailLabelId && !gmailSearchQuery;
-            return (
-              <button
-                className={`gm-label ${isActiveMailbox ? "active" : ""}`}
-                disabled={gmailLoading || gmailLoadingMore}
-                key={`${mailbox.labelId || "all"}-${mailbox.label}`}
-                onClick={() => changeGmailMailbox(mailbox.labelId)}
-                type="button"
-              >
-                <MailboxIcon aria-hidden="true" size={15} />
-                <span>{mailbox.label}</span>
-              </button>
-            );
-          })}
-        </nav>
-
         <div className="gm-main">
           {activeThread || threadLoading ? (
             <div className="gm-reader">
@@ -895,6 +930,7 @@ export function GmailPanel({
                   type="button"
                 >
                   <ArrowLeft aria-hidden="true" size={16} />
+                  {currentGmailMailboxName}
                 </button>
                 {activeThread ? (
                   <>
@@ -952,36 +988,6 @@ export function GmailPanel({
                 <div className="gm-reader-scroll">
                   <div className="gm-subject-row">
                     <h2 className="gm-subject">{activeThread.subject}</h2>
-                    <span className="gm-chip">{gmailSearchQuery ? "Search" : currentGmailMailboxName}</span>
-                  </div>
-
-                  <div className="gm-thread-meta">
-                    <button
-                      className="gm-meta-toggle"
-                      onClick={() => setThreadMetaExpanded((currentValue) => !currentValue)}
-                      type="button"
-                    >
-                      <span>
-                        {activeThread.message_count} message{activeThread.message_count === 1 ? "" : "s"}
-                        {" · "}
-                        {activeThread.participants.length} participant
-                        {activeThread.participants.length === 1 ? "" : "s"}
-                      </span>
-                      <ChevronDown
-                        aria-hidden="true"
-                        className={`gm-meta-chevron ${threadMetaExpanded ? "open" : ""}`}
-                        size={14}
-                      />
-                    </button>
-                    {threadMetaExpanded ? (
-                      <div className="gm-participants">
-                        {activeThread.participants.map((participant) => (
-                          <span className="gm-participant" key={participant}>
-                            {participant}
-                          </span>
-                        ))}
-                      </div>
-                    ) : null}
                   </div>
 
                   <GmailInsightBar insight={gmailInsight} loading={gmailInsightLoading} />
@@ -989,7 +995,7 @@ export function GmailPanel({
                   <div className="gm-message-list">
                     {activeThread.messages.map((message) => {
                       const senderParts = parseSenderParts(message.sender);
-                      const avatarColor = gmailAvatarColor(senderParts.email ?? senderParts.name);
+                      const avatarColor = message.label_ids?.includes("SENT") ? "var(--accent-text)" : "var(--info)";
                       const attachments = (message.attachments ?? []).filter(
                         (attachment: GmailAttachment) => !attachment.inline,
                       );
@@ -1001,7 +1007,7 @@ export function GmailPanel({
                             onClick={() => toggleMessageExpanded(message.id)}
                             type="button"
                           >
-                            <span className="gm-avatar gm-avatar-sm" style={{ background: avatarColor }}>
+                            <span className="gm-avatar gm-avatar-sm" style={{ color: avatarColor }}>
                               {senderParts.name.charAt(0).toUpperCase()}
                             </span>
                             <span className="gm-collapsed-sender">{senderParts.name}</span>
@@ -1016,20 +1022,20 @@ export function GmailPanel({
                       return (
                         <article className="gm-message" key={message.id}>
                           <header className="gm-message-head" onClick={() => toggleMessageExpanded(message.id)}>
-                            <span className="gm-avatar" style={{ background: avatarColor }}>
+                            <span className="gm-avatar" style={{ color: avatarColor }}>
                               {senderParts.name.charAt(0).toUpperCase()}
                             </span>
                             <div className="gm-message-meta">
                               <div className="gm-message-topline">
                                 <span className="gm-message-sender">
                                   <strong>{senderParts.name}</strong>
-                                  {senderParts.email ? (
-                                    <span className="gm-message-email">&lt;{senderParts.email}&gt;</span>
-                                  ) : null}
                                 </span>
                                 <span className="gm-message-date">{formatGmailTimestamp(message.date, "detail")}</span>
                               </div>
-                              <span className="gm-message-to">to {message.to ?? "me"}</span>
+                              <span className="gm-message-to">
+                                to {message.to ?? "me"}
+                                {senderParts.email && ` · ${senderParts.email}`}
+                              </span>
                             </div>
                             <button
                               className={`gm-context-button ${selectedMessageId === message.id ? "active" : ""}`}
@@ -1118,110 +1124,130 @@ export function GmailPanel({
                       Forward
                     </button>
                   </div>
+                  <div className="gm-thread-meta">
+                    <button
+                      className="gm-meta-toggle"
+                      onClick={() => setThreadMetaExpanded((currentValue) => !currentValue)}
+                      type="button"
+                    >
+                      <span>
+                        {activeThread.message_count} message{activeThread.message_count === 1 ? "" : "s"}
+                        {" · "}
+                        {activeThread.participants.length} participant
+                        {activeThread.participants.length === 1 ? "" : "s"}
+                      </span>
+                      <ChevronDown
+                        aria-hidden="true"
+                        className={`gm-meta-chevron ${threadMetaExpanded ? "open" : ""}`}
+                        size={14}
+                      />
+                    </button>
+                    {threadMetaExpanded ? (
+                      <div className="gm-participants">
+                        {activeThread.participants.map((participant) => (
+                          <span className="gm-participant" key={participant}>
+                            {participant}
+                          </span>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
                 </div>
               ) : null}
             </div>
           ) : (
             <>
-              <div className="gm-toolbar">
-                <input
-                  aria-label="Select all conversations on this page"
-                  checked={gmailThreads.length > 0 && selectedThreadIds.length === gmailThreads.length}
-                  className="gm-check"
-                  disabled={!gmailThreads.length}
-                  onChange={toggleSelectAllGmailThreads}
-                  title="Select all"
-                  type="checkbox"
-                />
-                <button
-                  aria-label="Refresh"
-                  className="gm-icon-button"
-                  disabled={gmailLoading || gmailLoadingMore}
-                  onClick={refreshGmailThreads}
-                  title="Refresh"
-                  type="button"
-                >
-                  <RotateCw
-                    aria-hidden="true"
-                    className={gmailLoading || gmailLoadingMore ? "gm-spin" : undefined}
-                    size={15}
+              {(more ||
+                selectedThreadIds.length > 0 ||
+                gmailSearchQuery ||
+                gmailNextPageToken ||
+                gmailPageHistory.length > 0) && (
+                <div className="gm-toolbar">
+                  <input
+                    aria-label="Select all conversations on this page"
+                    checked={gmailThreads.length > 0 && selectedThreadIds.length === gmailThreads.length}
+                    className="gm-check"
+                    disabled={!gmailThreads.length}
+                    onChange={toggleSelectAllGmailThreads}
+                    title="Select all"
+                    type="checkbox"
                   />
-                </button>
-                {selectedThreadIds.length > 0 ? (
-                  <>
+                  {selectedThreadIds.length > 0 ? (
+                    <>
+                      <button
+                        aria-label="Archive selected conversations"
+                        className="gm-icon-button"
+                        disabled={gmailActionBusy}
+                        onClick={() => void runGmailThreadAction(selectedThreadIds, "archive")}
+                        title="Archive"
+                        type="button"
+                      >
+                        <Archive aria-hidden="true" size={15} />
+                      </button>
+                      <button
+                        aria-label="Delete selected conversations"
+                        className="gm-icon-button"
+                        disabled={gmailActionBusy}
+                        onClick={() => void runGmailThreadAction(selectedThreadIds, "trash")}
+                        title="Delete"
+                        type="button"
+                      >
+                        <Trash2 aria-hidden="true" size={15} />
+                      </button>
+                      <button
+                        aria-label="Mark selected as read"
+                        className="gm-icon-button"
+                        disabled={gmailActionBusy}
+                        onClick={() => void runGmailThreadAction(selectedThreadIds, "read")}
+                        title="Mark as read"
+                        type="button"
+                      >
+                        <MailOpen aria-hidden="true" size={15} />
+                      </button>
+                      <button
+                        aria-label="Mark selected as unread"
+                        className="gm-icon-button"
+                        disabled={gmailActionBusy}
+                        onClick={() => void runGmailThreadAction(selectedThreadIds, "unread")}
+                        title="Mark as unread"
+                        type="button"
+                      >
+                        <Mail aria-hidden="true" size={15} />
+                      </button>
+                      <span className="gm-toolbar-note">{selectedThreadIds.length} selected</span>
+                    </>
+                  ) : gmailSearchQuery ? (
+                    <span className="gm-toolbar-note">Results for “{gmailSearchQuery}”</span>
+                  ) : null}
+                  <div className="gm-toolbar-right">
+                    <span className="gm-range">
+                      {gmailThreads.length
+                        ? `${(gmailPageNumber - 1) * GMAIL_PAGE_SIZE + 1}–${(gmailPageNumber - 1) * GMAIL_PAGE_SIZE + gmailThreads.length}`
+                        : "0"}
+                    </span>
                     <button
-                      aria-label="Archive selected conversations"
+                      aria-label="Newer"
                       className="gm-icon-button"
-                      disabled={gmailActionBusy}
-                      onClick={() => void runGmailThreadAction(selectedThreadIds, "archive")}
-                      title="Archive"
+                      disabled={!gmailPageHistory.length || gmailLoadingMore || gmailLoading}
+                      onClick={goToPreviousGmailPage}
+                      title="Newer"
                       type="button"
                     >
-                      <Archive aria-hidden="true" size={15} />
+                      <ChevronLeft aria-hidden="true" size={16} />
                     </button>
                     <button
-                      aria-label="Delete selected conversations"
+                      aria-label="Older"
                       className="gm-icon-button"
-                      disabled={gmailActionBusy}
-                      onClick={() => void runGmailThreadAction(selectedThreadIds, "trash")}
-                      title="Delete"
+                      disabled={!gmailNextPageToken || gmailLoadingMore || gmailLoading}
+                      onClick={goToNextGmailPage}
+                      title="Older"
                       type="button"
                     >
-                      <Trash2 aria-hidden="true" size={15} />
+                      <ChevronRight aria-hidden="true" size={16} />
                     </button>
-                    <button
-                      aria-label="Mark selected as read"
-                      className="gm-icon-button"
-                      disabled={gmailActionBusy}
-                      onClick={() => void runGmailThreadAction(selectedThreadIds, "read")}
-                      title="Mark as read"
-                      type="button"
-                    >
-                      <MailOpen aria-hidden="true" size={15} />
-                    </button>
-                    <button
-                      aria-label="Mark selected as unread"
-                      className="gm-icon-button"
-                      disabled={gmailActionBusy}
-                      onClick={() => void runGmailThreadAction(selectedThreadIds, "unread")}
-                      title="Mark as unread"
-                      type="button"
-                    >
-                      <Mail aria-hidden="true" size={15} />
-                    </button>
-                    <span className="gm-toolbar-note">{selectedThreadIds.length} selected</span>
-                  </>
-                ) : gmailSearchQuery ? (
-                  <span className="gm-toolbar-note">Results for “{gmailSearchQuery}”</span>
-                ) : null}
-                <div className="gm-toolbar-right">
-                  <span className="gm-range">
-                    {gmailThreads.length
-                      ? `${(gmailPageNumber - 1) * GMAIL_PAGE_SIZE + 1}–${(gmailPageNumber - 1) * GMAIL_PAGE_SIZE + gmailThreads.length}`
-                      : "0"}
-                  </span>
-                  <button
-                    aria-label="Newer"
-                    className="gm-icon-button"
-                    disabled={!gmailPageHistory.length || gmailLoadingMore || gmailLoading}
-                    onClick={goToPreviousGmailPage}
-                    title="Newer"
-                    type="button"
-                  >
-                    <ChevronLeft aria-hidden="true" size={16} />
-                  </button>
-                  <button
-                    aria-label="Older"
-                    className="gm-icon-button"
-                    disabled={!gmailNextPageToken || gmailLoadingMore || gmailLoading}
-                    onClick={goToNextGmailPage}
-                    title="Older"
-                    type="button"
-                  >
-                    <ChevronRight aria-hidden="true" size={16} />
-                  </button>
+                  </div>
                 </div>
-              </div>
+              )}
 
               {(gmailLoading || gmailLoadingMore) && gmailThreads.length > 0 ? (
                 <div aria-hidden="true" className="gm-progress">
@@ -1250,7 +1276,7 @@ export function GmailPanel({
                 </div>
               ) : (
                 <div className="gm-thread-list">
-                  {gmailThreads.map((thread) => {
+                  {gmailThreads.map((thread, index) => {
                     const senderName = parseSenderParts(thread.sender).name;
                     const isSelected = selectedThreadIds.includes(thread.id);
                     return (
@@ -1258,13 +1284,26 @@ export function GmailPanel({
                         className={`gm-row ${thread.unread ? "unread" : "read"} ${isSelected ? "selected" : ""}`}
                         key={thread.id}
                       >
-                        <input
-                          aria-label={`Select conversation from ${senderName}`}
-                          checked={isSelected}
-                          className="gm-check"
-                          onChange={() => toggleThreadSelection(thread.id)}
-                          type="checkbox"
-                        />
+                        <label className="gm-select">
+                          <span
+                            aria-hidden="true"
+                            className="gm-avatar"
+                            style={{
+                              color: ["var(--info)", "var(--accent-text)", "var(--ok)", "var(--muted)", "var(--warn)"][
+                                index % 5
+                              ],
+                            }}
+                          >
+                            {senderName.charAt(0).toUpperCase()}
+                          </span>
+                          <input
+                            aria-label={`Select conversation from ${senderName}`}
+                            checked={isSelected}
+                            className="gm-check"
+                            onChange={() => toggleThreadSelection(thread.id)}
+                            type="checkbox"
+                          />
+                        </label>
                         <button
                           aria-label={thread.starred ? "Unstar conversation" : "Star conversation"}
                           className={`gm-star ${thread.starred ? "on" : ""}`}
@@ -1283,7 +1322,7 @@ export function GmailPanel({
                           </span>
                           <span className="gm-row-text">
                             <span className="gm-row-subject">{thread.subject}</span>
-                            <span className="gm-row-snippet"> — {thread.snippet}</span>
+                            <span className="gm-row-snippet">{thread.snippet}</span>
                           </span>
                           <span className="gm-row-date">{formatGmailRowDate(thread.date)}</span>
                         </button>

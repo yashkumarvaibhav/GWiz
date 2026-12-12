@@ -36,7 +36,10 @@ test.describe("a signed-in Workspace user", () => {
 
   test("submits a NASA-TLX rating through the real authenticated API", async ({ page }, info) => {
     await page.goto("/");
-    await page.getByRole("button", { name: /Account menu|Account and settings/ }).click();
+    if (info.project.name === "mobile-360") {
+      await page.getByRole("button", { name: "Open chats" }).click();
+    }
+    await page.getByRole("button", { name: "Account menu" }).click();
     await page.getByRole("menuitem", { name: "Rate my last task" }).click();
     const dialog = page.getByRole("dialog", { name: "NASA-TLX workload rating" });
     await expect(dialog).toBeVisible();

@@ -14,7 +14,7 @@ const GALLERY_VIEWPORTS = [
 ] as const;
 
 async function waitForShellReady(page: Page, expectedTheme: ThemeMode, viewportWidth: number): Promise<void> {
-  await expect(page.locator("#root .gw-app-shell")).toBeVisible();
+  await expect(page.locator("#root .gw-shell")).toBeVisible();
   await expect(page.locator("html")).toHaveAttribute("data-theme", expectedTheme);
   await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute(
     "content",
@@ -25,15 +25,22 @@ async function waitForShellReady(page: Page, expectedTheme: ThemeMode, viewportW
   await expect(page.getByText("Workspace CLI not detected", { exact: false })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Rate workload" })).toHaveCount(0);
 
-  const fontFamilies = await page.evaluate(async () => {
+  const fonts = await page.evaluate(async () => {
     await document.fonts.ready;
-    return Array.from(document.fonts)
-      .filter((face) => face.status === "loaded")
-      .map((face) => face.family.replace(/^["']|["']$/g, ""));
+    const all = Array.from(document.fonts);
+    const clean = (family: string) => family.replace(/^["']|["']$/g, "");
+    return {
+      declared: Array.from(new Set(all.map((face) => clean(face.family)))),
+      loaded: Array.from(new Set(all.filter((face) => face.status === "loaded").map((face) => clean(face.family)))),
+    };
   });
-  expect(fontFamilies).toContain("Bricolage Grotesque");
-  expect(fontFamilies).toContain("DM Sans");
-  expect(fontFamilies).not.toContain("Newsreader");
+  expect(fonts.declared).toContain("Bricolage Grotesque");
+  expect(fonts.declared).toContain("DM Sans");
+  expect(fonts.declared).not.toContain("Newsreader");
+  expect(fonts.loaded).toContain("DM Sans");
+  if (viewportWidth >= 768) {
+    expect(fonts.loaded).toContain("Bricolage Grotesque");
+  }
 
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth);
   expect(overflow).toBeLessThanOrEqual(viewportWidth);

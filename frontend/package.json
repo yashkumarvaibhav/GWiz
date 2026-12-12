@@ -9,7 +9,7 @@
     "build:static": "vite build && node -e \"const fs=require('node:fs');fs.rmSync('../backend/static',{recursive:true,force:true});fs.cpSync('dist','../backend/static',{recursive:true})\"",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p e2e/tsconfig.json",
-    "lint": "eslint eslint.config.js src/theme src/components/shell src/components/chat src/components/actions src/components/ClarificationCard.tsx src/components/NasaTlxModal.tsx src/components/VoiceDictation.tsx src/main.tsx src/App.tsx e2e",
+    "lint": "eslint eslint.config.js src/theme src/components/panels src/components/GmailCompose.tsx src/components/shell src/components/chat src/components/actions src/components/ClarificationCard.tsx src/components/NasaTlxModal.tsx src/components/VoiceDictation.tsx src/main.tsx src/App.tsx e2e",
     "test:e2e": "playwright test"
   },
   "dependencies": {

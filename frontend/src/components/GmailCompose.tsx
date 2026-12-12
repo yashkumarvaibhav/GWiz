@@ -114,8 +114,8 @@ export function GmailCompose({ draft, onClose, onSent }: GmailComposeProps) {
         ? await sendGmailMessageWithAttachments(payload, attachments)
         : await sendGmailMessage(payload);
       onSent({ threadId: response.thread_id ?? draft.threadId ?? null });
-    } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : "Unable to send the message.");
+    } catch {
+      setError("Unable to send the message. Check the recipients and try again.");
       setBusy(false);
     }
   };

@@ -1,17 +1,299 @@
-import type { Page, TestInfo } from "@playwright/test";
+import type { Locator, Page, TestInfo } from "@playwright/test";
 
 import { USER_STATE, expect, test } from "./fixtures";
 
 type ThemeMode = "dark" | "light";
+type FixtureSessionMode = "home" | "chat" | "long-chat";
 
-const GALLERY_VIEWPORTS = [
-  { width: 1440, height: 900 },
-  { width: 1280, height: 800 },
-  { width: 1024, height: 768 },
-  { width: 768, height: 1024 },
-  { width: 390, height: 844 },
-  { width: 360, height: 780 },
-] as const;
+type GalleryFixtureOptions = {
+  sessionMode?: FixtureSessionMode;
+  actionCount?: number;
+};
+
+const LONG_SESSION_TITLE =
+  "Quarterly budget review and vendor approval follow-up for Q4 facilities renewal across regional offices";
+
+function buildFixtureSessions(mode: FixtureSessionMode) {
+  const now = Date.now();
+  const iso = (offsetMs: number) => new Date(now + offsetMs).toISOString();
+
+  const homeSession = {
+    id: "sess-gallery-home",
+    title: "New conversation",
+    created_at: iso(-10 * 60_000),
+    updated_at: iso(-5 * 60_000),
+  };
+  const chatSession = {
+    id: "sess-gallery-chat",
+    title: "Reply to Priya about Thursday",
+    created_at: iso(-45 * 60_000),
+    updated_at: iso(-15 * 60_000),
+  };
+  const longSession = {
+    id: "sess-gallery-long",
+    title: LONG_SESSION_TITLE,
+    created_at: iso(-2 * 3600_000),
+    updated_at: iso(-90 * 60_000),
+  };
+  const adobeSession = {
+    id: "sess-gallery-adobe",
+    title: "Add the Adobe talk to my calendar",
+    created_at: iso(-3 * 3600_000),
+    updated_at: iso(-2 * 3600_000),
+  };
+  const weekSessions = [
+    {
+      id: "sess-gallery-week-1",
+      title: "Summarise the OS lecture notes",
+      created_at: iso(-2 * 86_400_000),
+      updated_at: iso(-2 * 86_400_000),
+    },
+    {
+      id: "sess-gallery-week-2",
+      title: "Find the internship offer PDF",
+      created_at: iso(-4 * 86_400_000),
+      updated_at: iso(-4 * 86_400_000),
+    },
+  ];
+  const earlierSessions = [
+    {
+      id: "sess-gallery-earlier-1",
+      title: "Semester course registration checklist",
+      created_at: iso(-12 * 86_400_000),
+      updated_at: iso(-12 * 86_400_000),
+    },
+    {
+      id: "sess-gallery-earlier-2",
+      title: "Travel reimbursement receipts",
+      created_at: iso(-20 * 86_400_000),
+      updated_at: iso(-20 * 86_400_000),
+    },
+  ];
+
+  const todayOrder =
+    mode === "home"
+      ? [homeSession, chatSession, longSession, adobeSession]
+      : mode === "long-chat"
+        ? [longSession, chatSession, adobeSession]
+        : [chatSession, longSession, adobeSession];
+
+  const allSessions = [...todayOrder, ...weekSessions, ...earlierSessions];
+
+  const messagesById: Record<string, Array<{ id: string; role: string; content: string; ts: string }>> = {
+    [homeSession.id]: [],
+    [chatSession.id]: [
+      {
+        id: "msg-chat-1",
+        role: "user",
+        content: "Tell Priya 3 pm Thursday works.",
+        ts: iso(-16 * 60_000),
+      },
+      {
+        id: "msg-chat-2",
+        role: "assistant",
+        content: "You are free at 3 pm on Thursday. I drafted a reply for your review.",
+        ts: iso(-15 * 60_000),
+      },
+    ],
+    [longSession.id]: [
+      {
+        id: "msg-long-1",
+        role: "user",
+        content: "Check the Q4 facilities renewal thread before our vendor sync.",
+        ts: iso(-91 * 60_000),
+      },
+      {
+        id: "msg-long-2",
+        role: "assistant",
+        content: "I found the latest vendor quote and highlighted two line items that changed since Q3.",
+        ts: iso(-90 * 60_000),
+      },
+    ],
+  };
+
+  return { allSessions, messagesById };
+}
+
+function buildPendingActions(count: number) {
+  const now = new Date().toISOString();
+  return Array.from({ length: count }, (_, idx) => ({
+    id: `gallery-action-${idx + 1}`,
+    source: "gmail",
+    source_key: `thread-${idx + 1}`,
+    thread_id: `thread-${idx + 1}`,
+    kind: "reply",
+    status: "pending",
+    title: `Action item ${idx + 1}`,
+    summary: "Follow-up detected in recent mail.",
+    urgency: idx < 2 ? "high" : "normal",
+    chat: [],
+    exec_status: "idle",
+    created_at: now,
+    updated_at: now,
+  }));
+}
+
+async function installGalleryFixtures(
+  page: Page,
+  { sessionMode = "chat", actionCount = 4 }: GalleryFixtureOptions = {},
+): Promise<void> {
+  const { allSessions, messagesById } = buildFixtureSessions(sessionMode);
+  const pending = buildPendingActions(actionCount);
+
+  await page.route("**/auth/me", async (route) => {
+    const response = await route.fetch();
+    if (!response.ok()) {
+      await route.fulfill({ response });
+      return;
+    }
+    const payload = await response.json();
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ...payload,
+        user: {
+          ...payload.user,
+          email: "yash@example.com",
+          name: "Yash Vaibhav",
+          picture_url: null,
+        },
+        scopes: payload.recommended_scopes ?? payload.scopes ?? [],
+      }),
+    });
+  });
+
+  await page.route("**/sessions**", async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (request.method() === "GET" && url.pathname === "/sessions") {
+      await route.fulfill({ json: allSessions });
+      return;
+    }
+    if (request.method() === "POST" && url.pathname === "/sessions") {
+      const created = {
+        id: "sess-gallery-created",
+        title: "New conversation",
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      };
+      await route.fulfill({ status: 201, json: created });
+      return;
+    }
+    const match = url.pathname.match(/^\/sessions\/([^/]+)$/);
+    if (request.method() === "GET" && match) {
+      const sessionId = match[1];
+      const session = allSessions.find((item) => item.id === sessionId) ?? allSessions[0];
+      await route.fulfill({
+        json: {
+          session,
+          messages: messagesById[session.id] ?? [],
+          tool_calls: [],
+          pending_confirmation: null,
+        },
+      });
+      return;
+    }
+    await route.continue();
+  });
+
+  await page.route("**/actions", async (route) => {
+    if (route.request().method() === "GET") {
+      await route.fulfill({
+        json: {
+          pending,
+          completed: [],
+          scan: { status: "idle", found_count: pending.length },
+        },
+      });
+      return;
+    }
+    await route.continue();
+  });
+}
+
+async function computeWcagRatioInPage(
+  locator: Locator,
+  mode: "text-over-bg" | "outline-over-adjacent",
+): Promise<{ ratio: number; fg: string; bg: string; outlineWidth?: string; outlineOffset?: string }> {
+  return locator.evaluate((el, checkMode) => {
+    const parseColor = (raw: string): [number, number, number, number] => {
+      const match = raw.match(/rgba?\(([^)]+)\)/);
+      if (!match) {
+        return [0, 0, 0, 1];
+      }
+      const parts = match[1].split(",").map((part) => Number.parseFloat(part.trim()));
+      return [parts[0] ?? 0, parts[1] ?? 0, parts[2] ?? 0, parts[3] ?? 1];
+    };
+
+    const blend = (
+      top: [number, number, number, number],
+      bottom: [number, number, number],
+    ): [number, number, number] => {
+      const a = top[3];
+      return [
+        a * top[0] + (1 - a) * bottom[0],
+        a * top[1] + (1 - a) * bottom[1],
+        a * top[2] + (1 - a) * bottom[2],
+      ];
+    };
+
+    const getEffectiveBg = (node: Element | null): [number, number, number] => {
+      const stack: Array<[number, number, number, number]> = [];
+      let cur: Element | null = node;
+      while (cur) {
+        const bg = parseColor(getComputedStyle(cur).backgroundColor);
+        if (bg[3] > 0) {
+          stack.unshift(bg);
+          if (bg[3] >= 0.999) {
+            break;
+          }
+        }
+        cur = cur.parentElement;
+      }
+      let result: [number, number, number] = [255, 255, 255];
+      for (const layer of stack) {
+        result = blend(layer, result);
+      }
+      return result;
+    };
+
+    const srgb = (c: number) => {
+      const v = c / 255;
+      return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+    };
+    const luminance = ([r, g, b]: [number, number, number]) =>
+      0.2126 * srgb(r) + 0.7152 * srgb(g) + 0.0722 * srgb(b);
+    const ratio = (c1: [number, number, number], c2: [number, number, number]) => {
+      const l1 = luminance(c1);
+      const l2 = luminance(c2);
+      const hi = Math.max(l1, l2);
+      const lo = Math.min(l1, l2);
+      return (hi + 0.05) / (lo + 0.05);
+    };
+
+    const style = getComputedStyle(el);
+    if (checkMode === "text-over-bg") {
+      const fg = parseColor(style.color);
+      const bg = getEffectiveBg(el);
+      return {
+        ratio: ratio([fg[0], fg[1], fg[2]], bg),
+        fg: style.color,
+        bg: `rgb(${bg.map((n) => Math.round(n)).join(", ")})`,
+      };
+    }
+
+    const outline = parseColor(style.outlineColor);
+    const adjBg = getEffectiveBg(el.parentElement);
+    return {
+      ratio: ratio([outline[0], outline[1], outline[2]], adjBg),
+      fg: style.outlineColor,
+      bg: `rgb(${adjBg.map((n) => Math.round(n)).join(", ")})`,
+      outlineWidth: style.outlineWidth,
+      outlineOffset: style.outlineOffset,
+    };
+  }, mode);
+}
 
 async function waitForShellReady(page: Page, expectedTheme: ThemeMode, viewportWidth: number): Promise<void> {
   await expect(page.locator("#root .gw-shell")).toBeVisible();
@@ -67,80 +349,397 @@ test.describe("UI shell gallery", () => {
   });
 
   for (const theme of ["dark", "light"] as const) {
-    for (const { width, height } of GALLERY_VIEWPORTS) {
-      test(`renders ${width}x${height} in ${theme} theme`, async ({ page }, testInfo) => {
-        await page.addInitScript((mode: ThemeMode) => {
-          window.localStorage.setItem("gwiz.theme", mode);
-        }, theme);
-        await page.setViewportSize({ width, height });
-        await page.goto("/");
-        await waitForShellReady(page, theme, width);
-        await saveShot(page, testInfo, `${width}-${theme}`);
-      });
-    }
+    test(`captures desktop 1440 empty Home & panel-hidden in ${theme}`, async ({ page }, testInfo) => {
+      await installGalleryFixtures(page, { sessionMode: "home", actionCount: 4 });
+      await page.addInitScript((mode: ThemeMode) => {
+        window.localStorage.setItem("gwiz.theme", mode);
+      }, theme);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto("/");
+      await waitForShellReady(page, theme, 1440);
+
+      await expect(page.getByText("Today", { exact: true })).toBeVisible();
+      await expect(page.getByText("Previous 7 days", { exact: true })).toBeVisible();
+      await expect(page.getByText("Earlier", { exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Actions, 4 to do" })).toBeVisible();
+
+      await saveShot(page, testInfo, `1440-${theme}`);
+
+      if (theme === "light") {
+        const gmailTabContrast = await computeWcagRatioInPage(
+          page.getByRole("tab", { name: "Gmail" }),
+          "text-over-bg",
+        );
+        expect(gmailTabContrast.ratio).toBeGreaterThanOrEqual(4.5);
+
+        const avatarContrast = await computeWcagRatioInPage(
+          page.locator(".gw-account-avatar").first(),
+          "text-over-bg",
+        );
+        expect(avatarContrast.ratio).toBeGreaterThanOrEqual(4.5);
+
+        await page.keyboard.press("Tab");
+        const focused = page.locator(":focus-visible").first();
+        await expect(focused).toBeVisible();
+        const focusRing = await computeWcagRatioInPage(focused, "outline-over-adjacent");
+        expect(focusRing.outlineWidth).toBe("2px");
+        expect(focusRing.outlineOffset).toBe("2px");
+        expect(focusRing.ratio).toBeGreaterThanOrEqual(3);
+
+        const accentToken = await page.evaluate(() =>
+          getComputedStyle(document.documentElement).getPropertyValue("--accent").trim(),
+        );
+        expect(accentToken).toBe("#ff7438");
+      }
+
+      await page.getByRole("button", { name: "Hide workspace panel" }).click();
+      await expect(page.getByRole("button", { name: "Workspace" })).toBeVisible();
+      await saveShot(page, testInfo, `panel-hidden-${theme}`);
+    });
+
+    test(`captures 1280 long-title chat & collapsed rail in ${theme}`, async ({ page }, testInfo) => {
+      await installGalleryFixtures(page, { sessionMode: "long-chat", actionCount: 4 });
+      await page.addInitScript((mode: ThemeMode) => {
+        window.localStorage.setItem("gwiz.theme", mode);
+      }, theme);
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await page.goto("/");
+      await waitForShellReady(page, theme, 1280);
+      await expect(page.getByRole("button", { name: "Conversation options" })).toContainText(
+        "Quarterly budget review",
+      );
+
+      await saveShot(page, testInfo, `1280-${theme}`);
+
+      await page.getByRole("button", { name: "Collapse sidebar" }).click();
+      await expect(page.getByRole("button", { name: "Expand sidebar" })).toBeVisible();
+      if (theme === "light") {
+        const railAvatarContrast = await computeWcagRatioInPage(
+          page.locator(".gw-rail-avatar").first(),
+          "text-over-bg",
+        );
+        expect(railAvatarContrast.ratio).toBeGreaterThanOrEqual(4.5);
+      }
+      await saveShot(page, testInfo, `1280-collapsed-${theme}`);
+    });
+
+    test(`captures tablet 1024 & rail account menu in ${theme}`, async ({ page }, testInfo) => {
+      await installGalleryFixtures(page, { sessionMode: "chat", actionCount: 4 });
+      await page.addInitScript((mode: ThemeMode) => {
+        window.localStorage.setItem("gwiz.theme", mode);
+      }, theme);
+      await page.setViewportSize({ width: 1024, height: 768 });
+      await page.goto("/");
+      await waitForShellReady(page, theme, 1024);
+
+      if (theme === "light") {
+        const railAvatarContrast = await computeWcagRatioInPage(
+          page.locator(".gw-rail-avatar").first(),
+          "text-over-bg",
+        );
+        expect(railAvatarContrast.ratio).toBeGreaterThanOrEqual(4.5);
+      }
+      await saveShot(page, testInfo, `1024-${theme}`);
+
+      await page.getByRole("button", { name: "Account menu" }).click();
+      const accountMenu = page.getByRole("menu", { name: "Account" });
+      await expect(accountMenu).toBeVisible();
+      await expect(accountMenu.getByRole("menuitem")).toHaveCount(5);
+      await expect(accountMenu.getByRole("menuitem", { name: /Theme/ })).toBeVisible();
+      await saveShot(page, testInfo, `1024-account-menu-${theme}`);
+    });
+
+    test(`captures tablet 768 closed & Calendar sheet open in ${theme}`, async ({ page }, testInfo) => {
+      await installGalleryFixtures(page, { sessionMode: "chat", actionCount: 4 });
+      await page.addInitScript((mode: ThemeMode) => {
+        window.localStorage.setItem("gwiz.theme", mode);
+      }, theme);
+      await page.setViewportSize({ width: 768, height: 1024 });
+      await page.goto("/");
+      await waitForShellReady(page, theme, 768);
+      await saveShot(page, testInfo, `768-${theme}`);
+
+      await page.getByRole("button", { name: "Workspace" }).click();
+      const dialog = page.getByRole("dialog", { name: "Workspace" });
+      await expect(dialog).toBeVisible();
+      await dialog.getByRole("button", { name: /Gmail/ }).click();
+      await dialog.getByRole("menuitemradio", { name: "Calendar" }).click();
+      await expect(dialog.getByRole("button", { name: "Today" })).toBeVisible();
+      await page.waitForLoadState("networkidle");
+      await saveShot(page, testInfo, `768-sheet-${theme}`);
+    });
+
+    test(`captures 390 empty Home & Workspace Gmail in ${theme}`, async ({ page }, testInfo) => {
+      await installGalleryFixtures(page, { sessionMode: "home", actionCount: 4 });
+      await page.addInitScript((mode: ThemeMode) => {
+        window.localStorage.setItem("gwiz.theme", mode);
+      }, theme);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto("/");
+      await waitForShellReady(page, theme, 390);
+
+      await expect(page.getByRole("button", { name: "Account and settings" })).toBeVisible();
+      const tabBar = page.getByRole("navigation", { name: "Main" });
+      await expect(tabBar.getByRole("button", { name: "Actions, 4 to do" })).toBeVisible();
+      if (theme === "light") {
+        const phoneAvatarContrast = await computeWcagRatioInPage(
+          page.locator(".gw-phone-avatar-circle").first(),
+          "text-over-bg",
+        );
+        expect(phoneAvatarContrast.ratio).toBeGreaterThanOrEqual(4.5);
+      }
+      await saveShot(page, testInfo, `390-${theme}`);
+
+      await tabBar.getByRole("button", { name: "Workspace" }).click();
+      const heading = page.locator("h1.gw-phone-heading");
+      await expect(heading).toHaveText("Gmail");
+      const searchMailBtn = page.getByRole("button", { name: "Search mail" });
+      await expect(searchMailBtn).toBeVisible();
+      await expect(page.getByRole("button", { name: "Account and settings" })).toHaveCount(0);
+
+      const headingBox = await heading.boundingBox();
+      const searchBtnBox = await searchMailBtn.boundingBox();
+      expect(headingBox).not.toBeNull();
+      expect(searchBtnBox).not.toBeNull();
+      expect(headingBox!.x).toBeGreaterThanOrEqual(56);
+      expect(headingBox!.x).toBeLessThanOrEqual(70);
+      expect(searchBtnBox!.width).toBeGreaterThanOrEqual(44);
+      expect(searchBtnBox!.height).toBeGreaterThanOrEqual(44);
+      expect(searchBtnBox!.x).toBeGreaterThanOrEqual(330);
+
+      await saveShot(page, testInfo, `390-workspace-${theme}`);
+    });
+
+    test(`captures 360 open chat, drawer & Workspace Gmail in ${theme}`, async ({ page }, testInfo) => {
+      await installGalleryFixtures(page, { sessionMode: "long-chat", actionCount: 4 });
+      await page.addInitScript((mode: ThemeMode) => {
+        window.localStorage.setItem("gwiz.theme", mode);
+      }, theme);
+      await page.setViewportSize({ width: 360, height: 780 });
+      await page.goto("/");
+      await waitForShellReady(page, theme, 360);
+
+      const headerBox = await page.locator("header.gw-phone-topbar").boundingBox();
+      const tabBar = page.getByRole("navigation", { name: "Main" });
+      const tabBarBox = await tabBar.boundingBox();
+      const composerBox = await page.locator(".composer-form").boundingBox();
+      expect(headerBox!.height).toBe(56);
+      expect(tabBarBox!.height).toBe(84);
+      expect(composerBox!.y + composerBox!.height).toBeLessThanOrEqual(tabBarBox!.y + 2);
+      await saveShot(page, testInfo, `360-${theme}`);
+
+      await page.getByRole("button", { name: "Open chats" }).click();
+      const drawer = page.getByRole("complementary", { name: "Chats" });
+      await expect(drawer).toBeVisible();
+      const overflowBtnBox = await drawer.getByRole("button", { name: "Conversation actions" }).first().boundingBox();
+      expect(overflowBtnBox!.width).toBeGreaterThanOrEqual(44);
+      expect(overflowBtnBox!.height).toBeGreaterThanOrEqual(44);
+
+      if (theme === "dark") {
+        await drawer.getByRole("button", { name: "Account menu" }).click();
+        const drawerMenu = page.getByRole("menu", { name: "Account" });
+        const menuItems = drawerMenu.getByRole("menuitem");
+        for (let i = 0; i < (await menuItems.count()); i++) {
+          const itemBox = await menuItems.nth(i).boundingBox();
+          expect(itemBox!.height).toBeGreaterThanOrEqual(44);
+        }
+        await drawerMenu.getByRole("menuitem", { name: /Theme/ }).click();
+        const themeChoices = drawerMenu.getByRole("menuitemradio");
+        expect(await themeChoices.count()).toBe(3);
+        for (let i = 0; i < (await themeChoices.count()); i++) {
+          const choiceBox = await themeChoices.nth(i).boundingBox();
+          expect(choiceBox!.height).toBeGreaterThanOrEqual(44);
+        }
+        await page.keyboard.press("Escape");
+      }
+
+      await saveShot(page, testInfo, `360-drawer-${theme}`);
+      await page.getByRole("button", { name: "Close chats" }).click();
+
+      await tabBar.getByRole("button", { name: "Workspace" }).click();
+      const chipsNav = page.getByRole("navigation", { name: "Apps" });
+      await expect(chipsNav).toBeVisible();
+
+      const chipLinks = chipsNav.locator("button");
+      const chipCount = await chipLinks.count();
+      expect(chipCount).toBe(10);
+      for (let i = 0; i < chipCount; i++) {
+        const chipBox = await chipLinks.nth(i).boundingBox();
+        if (chipBox) {
+          expect(chipBox.height).toBeGreaterThanOrEqual(44);
+          expect(chipBox.width).toBeGreaterThanOrEqual(44);
+        }
+      }
+      const metrics = await chipsNav.evaluate((nav) => ({
+        chipOverflowX: getComputedStyle(nav).overflowX,
+        chipScrollWidth: nav.scrollWidth,
+        chipClientWidth: nav.clientWidth,
+        pageScrollWidth: document.documentElement.scrollWidth,
+      }));
+      expect(["auto", "scroll"]).toContain(metrics.chipOverflowX);
+      expect(metrics.chipScrollWidth).toBeGreaterThan(metrics.chipClientWidth);
+      expect(metrics.pageScrollWidth).toBeLessThanOrEqual(360);
+
+      await saveShot(page, testInfo, `360-workspace-${theme}`);
+
+      await page.getByRole("button", { name: "Search mail" }).click();
+      await expect(page.getByRole("textbox", { name: "Search mail" })).toBeFocused();
+    });
   }
 
-  test("renders shell interaction states cleanly", async ({ page }, testInfo) => {
+  test("captures zero Actions badge state cleanly", async ({ page }, testInfo) => {
+    await installGalleryFixtures(page, { sessionMode: "home", actionCount: 0 });
+    await page.addInitScript(() => {
+      window.localStorage.setItem("gwiz.theme", "dark");
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await waitForShellReady(page, "dark", 1440);
+    await expect(page.getByRole("button", { name: "Actions", exact: true })).toBeVisible();
+    await expect(page.locator(".gw-nav-badge")).toHaveCount(0);
+    await saveShot(page, testInfo, "zero-badge-dark");
+  });
+
+  test("verifies keyboard focus, account menu navigation, 768 sheet modal trap, splitter, and 10 apps", async ({
+    page,
+  }) => {
+    await installGalleryFixtures(page, { sessionMode: "chat", actionCount: 4 });
     await page.addInitScript(() => {
       window.localStorage.setItem("gwiz.theme", "dark");
     });
 
-    // 1. Sidebar collapsed (1440 dark)
+    // 1. Account menu keyboard entry, arrow navigation, theme selection restore, outside click focus
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
     await waitForShellReady(page, "dark", 1440);
-    await page.getByRole("button", { name: "Collapse sidebar" }).click();
-    await expect(page.getByRole("button", { name: "Expand sidebar" })).toBeVisible();
-    await saveShot(page, testInfo, "sidebar-collapsed");
 
-    // 2. Panel hidden (1440 dark with expanded sidebar)
-    await page.getByRole("button", { name: "Expand sidebar" }).click();
-    await page.getByRole("button", { name: "Hide workspace panel" }).click();
-    const showWorkspaceBtn = page.getByRole("button", { name: "Workspace" });
-    await expect(showWorkspaceBtn).toBeVisible();
-    await saveShot(page, testInfo, "panel-hidden");
-    await showWorkspaceBtn.click();
-    await expect(page.getByRole("button", { name: "Hide workspace panel" })).toBeVisible();
-
-    // 3. Account menu open & theme switch controls
-    await page.getByRole("button", { name: "Account menu" }).click();
+    const accountBtn = page.getByRole("button", { name: "Account menu" });
+    await accountBtn.click();
     const accountMenu = page.getByRole("menu", { name: "Account" });
     await expect(accountMenu).toBeVisible();
-    await expect(accountMenu.getByRole("menuitem", { name: "Settings" })).toBeVisible();
-    await expect(accountMenu.getByRole("menuitem", { name: "Rate my last task" })).toBeVisible();
-    await expect(accountMenu.getByRole("menuitem", { name: "Privacy and terms" })).toHaveAttribute("href", "/privacy");
-    await expect(accountMenu.getByRole("menuitem", { name: "Sign out" })).toBeVisible();
-    await saveShot(page, testInfo, "account-menu-open");
+    await expect(accountMenu.getByRole("menuitem", { name: "Settings" })).toBeFocused();
 
-    await accountMenu.getByRole("menuitem", { name: "Light theme" }).click();
+    await page.keyboard.press("ArrowDown");
+    await expect(accountMenu.getByRole("menuitem", { name: "Rate my last task" })).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(accountMenu.getByRole("menuitem", { name: /Theme/ })).toBeFocused();
+
+    await page.keyboard.press("ArrowRight");
+    await expect(accountMenu.getByRole("menuitemradio", { name: "Dark" })).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(accountMenu.getByRole("menuitemradio", { name: "Light" })).toBeFocused();
+
+    await page.keyboard.press("Enter");
+    await expect(accountMenu).toHaveCount(0);
     await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
     expect(await page.evaluate(() => window.localStorage.getItem("gwiz.theme"))).toBe("light");
+    await expect(accountBtn).toBeFocused();
 
-    await page.getByRole("button", { name: "Account menu" }).click();
-    await accountMenu.getByRole("menuitemcheckbox", { name: "Match system" }).click();
+    await accountBtn.click();
+    await page.getByRole("menuitem", { name: /Theme/ }).click();
+    await page.getByRole("menuitemradio", { name: "Match system" }).click();
     expect(await page.evaluate(() => window.localStorage.getItem("gwiz.theme"))).toBe("system");
+    await expect(accountBtn).toBeFocused();
 
-    // 4. Tablet Workspace slide-over sheet open (768x1024)
+    await accountBtn.click();
+    await expect(accountMenu).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(accountMenu).toHaveCount(0);
+    await expect(accountBtn).toBeFocused();
+
+    await accountBtn.click();
+    const searchChats = page.getByRole("textbox", { name: "Search chats" });
+    await searchChats.click();
+    await expect(accountMenu).toHaveCount(0);
+    await expect(searchChats).toBeFocused();
+
+    // 2. Desktop splitter resize, hide/restore, and selecting all 10 Workspace apps
+    const wsPanel = page.locator(".gw-ws-panel");
+    const initialWidth = (await wsPanel.boundingBox())!.width;
+    expect(initialWidth).toBe(520);
+    const splitterBox = (await page.locator(".gw-splitter").boundingBox())!;
+    const cx = splitterBox.x + splitterBox.width / 2;
+    const cy = splitterBox.y + splitterBox.height / 2;
+    await page.mouse.move(cx, cy);
+    await page.mouse.down();
+    await page.mouse.move(cx - 100, cy);
+    await page.mouse.up();
+    const resizedWidth = (await wsPanel.boundingBox())!.width;
+    expect(resizedWidth).toBeGreaterThanOrEqual(580);
+    expect(resizedWidth).toBeLessThanOrEqual(720);
+
+    await page.getByRole("button", { name: "Hide workspace panel" }).click();
+    await expect(wsPanel).toBeHidden();
+    const restoreBtn = page.getByRole("button", { name: "Workspace" });
+    await restoreBtn.click();
+    await expect(wsPanel).toBeVisible();
+
+    const appLabels = [
+      "Gmail",
+      "Calendar",
+      "Drive",
+      "Docs",
+      "Sheets",
+      "Slides",
+      "Contacts",
+      "Classroom",
+      "Google Chat",
+      "Tasks",
+    ];
+    for (const label of appLabels) {
+      const tab = page.getByRole("tab", { name: label, exact: true });
+      await tab.click();
+      await expect(tab).toHaveAttribute("aria-selected", "true");
+    }
+
+    // 3. Collapsed rail Search chats focuses input (1024x768)
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await page.goto("/");
+    await waitForShellReady(page, "dark", 1024);
+    await page.getByRole("button", { name: "Search chats" }).click();
+    await expect(page.getByRole("textbox", { name: "Search chats" })).toBeFocused();
+    await page.keyboard.press("Escape");
+
+    // 4. Tablet 768 Workspace modal focus transfer, Tab containment, and close restoration
     await page.setViewportSize({ width: 768, height: 1024 });
     await page.goto("/");
     await waitForShellReady(page, "dark", 768);
-    await page.getByRole("button", { name: "Workspace" }).click();
-    await expect(page.getByRole("button", { name: "Close workspace" })).toBeVisible();
-    await saveShot(page, testInfo, "workspace-sheet-open");
+
+    const workspaceOpener = page.getByRole("button", { name: "Workspace" });
+    await workspaceOpener.click();
+    const sheet = page.getByRole("dialog", { name: "Workspace" });
+    await expect(sheet).toBeVisible();
+
+    const isFocusInSheet = () =>
+      page.evaluate(() => {
+        const dialog = document.querySelector('[role="dialog"][aria-label="Workspace"]');
+        return Boolean(dialog && document.activeElement && dialog.contains(document.activeElement));
+      });
+    expect(await isFocusInSheet()).toBe(true);
+
+    for (let i = 0; i < 8; i++) {
+      await page.keyboard.press("Tab");
+      expect(await isFocusInSheet()).toBe(true);
+    }
+    for (let i = 0; i < 4; i++) {
+      await page.keyboard.press("Shift+Tab");
+      expect(await isFocusInSheet()).toBe(true);
+    }
+
     await page.keyboard.press("Escape");
-    await expect(page.getByRole("button", { name: "Close workspace" })).toHaveCount(0);
+    await expect(sheet).toBeHidden();
+    await expect(workspaceOpener).toBeFocused();
 
-    // 5. Phone chats drawer open & Phone Workspace tab (390x844)
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto("/");
-    await waitForShellReady(page, "dark", 390);
-    await page.getByRole("button", { name: "Open chats" }).click();
-    await expect(page.getByRole("complementary", { name: "Chats" })).toBeVisible();
-    await saveShot(page, testInfo, "chats-drawer-open");
-    await page.getByRole("button", { name: "Close chats" }).click();
+    await workspaceOpener.click();
+    await expect(sheet).toBeVisible();
+    await page.getByRole("button", { name: "Close workspace" }).click();
+    await expect(sheet).toBeHidden();
+    await expect(workspaceOpener).toBeFocused();
 
-    await page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Workspace" }).click();
-    await expect(page.getByRole("navigation", { name: "Apps" })).toBeVisible();
-    await saveShot(page, testInfo, "390-workspace-dark");
+    await workspaceOpener.click();
+    await expect(sheet).toBeVisible();
+    await page.locator(".gw-scrim").click({ position: { x: 100, y: 120 } });
+    await expect(sheet).toBeHidden();
+    await expect(workspaceOpener).toBeFocused();
   });
 });

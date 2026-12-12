@@ -22,6 +22,7 @@ const FULL_SCOPES = [
 
 type MockScenario = {
   authenticated: boolean;
+  invited?: boolean;
   connected?: boolean;
   disabled?: boolean;
   hasInviteBanner?: boolean;
@@ -55,19 +56,20 @@ async function installGalleryMocks(page: Page, state: { current: MockScenario })
     if (!state.current.authenticated) {
       return route.fulfill({ status: 401, json: { detail: "Not signed in" } });
     }
+    const invited = state.current.invited;
     const connected = state.current.connected ?? true;
     return route.fulfill({
       json: {
         user: {
-          id: "u-op",
-          email: connected ? "yash@example.com" : "",
-          name: "Yash Kumar",
+          id: invited ? "priya.r" : "u-op",
+          email: connected ? (invited ? "p•••@gmail.com" : "yash@example.com") : "",
+          name: invited ? "Priya Raman" : "Yash Kumar",
           picture_url: "",
         },
         scopes: connected ? FULL_SCOPES : [],
         recommended_scopes: FULL_SCOPES,
         invite_only: true,
-        is_operator: true,
+        is_operator: !invited,
       },
     });
   });
@@ -81,13 +83,18 @@ async function installGalleryMocks(page: Page, state: { current: MockScenario })
         limit,
         remaining: Math.max(0, limit - used),
         reset_at: "2026-12-12T18:30:00Z",
-        user_id: "yash.owner",
+        user_id: state.current.invited ? "priya.r" : "yash.owner",
         connected: state.current.connected ?? true,
       },
     });
   });
 
   await page.route("**/auth/availability", (route) => route.fulfill({ json: { available: true } }));
+
+  await page.route("**/auth/signup", (route) => {
+    state.current = { authenticated: true, invited: true, connected: false };
+    return route.fulfill({ status: 201, json: { user_id: "priya.r", connected: false } });
+  });
 
   await page.route("**/auth/signin", (route) => {
     const err = state.current.signinError;
@@ -310,9 +317,15 @@ test.describe("invite-ui-gallery", () => {
           await page.getByLabel("Confirm password", { exact: true }).fill("Correct-Horse-42!");
           await assertCleanFrame(page, info, `invite-ui-signup-step1-${vp.name}-${theme}.png`, true);
 
+          await page.getByRole("checkbox").check();
+          await page.getByRole("button", { name: "Continue" }).click();
+          await expect(page.getByText("✓ Account priya.r created")).toBeVisible();
+          await assertCleanFrame(page, info, `invite-ui-connect-google-${vp.name}-${theme}.png`, true);
+
+          mockState.current = { authenticated: false, hasInviteBanner: true };
           // 3. Sign in with tries left error
           mockState.current.signinError = { triesLeft: 4 };
-          await page.getByRole("button", { name: "Sign in", exact: true }).first().click();
+          await page.goto("/?signin=1");
           await expect(page.getByRole("heading", { name: "Welcome back" })).toBeVisible();
           await page.getByLabel("User ID", { exact: true }).fill("priya.r");
           await page.getByLabel("Password").fill("wrong-pass");
@@ -331,6 +344,14 @@ test.describe("invite-ui-gallery", () => {
           await page.goto("/?signin=1");
           await page.getByRole("button", { name: "Sign up" }).click();
           await expect(page.getByRole("heading", { name: "GWiz is invite-only for now" })).toBeVisible();
+          if (vp.width < 768) {
+            const field = await page.getByLabel("Invite link").boundingBox();
+            const button = await page.getByRole("button", { name: "Continue" }).boundingBox();
+            expect(field!.height).toBe(52);
+            expect(button!.width).toBe(field!.width);
+            expect(button!.height).toBeGreaterThanOrEqual(44);
+            expect(button!.y).toBeGreaterThanOrEqual(field!.y + 52);
+          }
           await assertCleanFrame(page, info, `invite-ui-gate-${vp.name}-${theme}.png`, true);
 
           // 6. Invite state cards (expired, used, invalid)
@@ -368,11 +389,10 @@ test.describe("invite-ui-gallery", () => {
           await expect(page.getByRole("heading", { name: "That’s a different Google account" })).toBeVisible();
           await assertCleanFrame(page, info, `invite-ui-state-wrong-google-${vp.name}-${theme}.png`, true);
 
-          // 9. Connect Google screen (Step 2)
-          mockState.current = { authenticated: true, connected: false, hasInviteBanner: true };
+          // Existing account reconnects without a signup transition.
+          mockState.current = { authenticated: true, connected: false, invited: true };
           await page.goto("/");
-          await expect(page.getByRole("heading", { name: "Connect your Google account" })).toBeVisible();
-          await assertCleanFrame(page, info, `invite-ui-connect-google-${vp.name}-${theme}.png`, true);
+          await expect(page.getByText("✓ Signed in as priya.r")).toBeVisible();
 
           expect(pageErrors, `Page errors on ${vp.name}-${theme}`).toEqual([]);
         } finally {
@@ -397,14 +417,17 @@ test.describe("invite-ui-gallery", () => {
         page.on("pageerror", (e) => pageErrors.push(String(e)));
 
         const mockState: { current: MockScenario } = {
-          current: { authenticated: true, connected: true, used: 25, limit: 30 },
+          current: { authenticated: true, connected: true, invited: true, used: 25, limit: 30 },
         };
         await installGalleryMocks(page, mockState);
         await applyThemeAndViewport(page, theme, vp);
 
         try {
+          await page.clock.setFixedTime(new Date(2026, 11, 12, 9));
           // 1. Low-limit chip in chat ("5 AI requests left today")
           await page.goto("/");
+          await expect(page.getByRole("heading", { name: "Good morning, Priya" })).toBeVisible();
+          await expect(page.getByRole("button", { name: /^Invites/ })).toHaveCount(0);
           await expect(page.getByText("5 AI requests left today")).toBeVisible();
           await assertCleanFrame(page, info, `invite-ui-limit-chip-${vp.name}-${theme}.png`, false);
 
@@ -413,6 +436,12 @@ test.describe("invite-ui-gallery", () => {
           await page.goto("/");
           await expect(page.getByText("You’ve used today’s 30 AI requests")).toBeVisible();
           await expect(page.getByPlaceholder("Back at midnight")).toBeDisabled();
+          if (isPhone) {
+            await expect(page.locator(".gw-phone-suggestion-card").first()).toBeDisabled();
+            expect(await page.locator(".gw-phone-cards-strip").evaluate(
+              (strip) => strip.scrollHeight <= strip.clientHeight + 1,
+            )).toBe(true);
+          }
           await assertCleanFrame(page, info, `invite-ui-limit-reached-${vp.name}-${theme}.png`, false);
 
           // 3. Account menu meter
@@ -421,6 +450,8 @@ test.describe("invite-ui-gallery", () => {
           } else {
             await page.getByRole("button", { name: "Account menu" }).click();
           }
+          await expect(page.getByText("Google: p•••@gmail.com")).toBeVisible();
+          await expect(page.getByText("Operator", { exact: true })).toHaveCount(0);
           await expect(page.getByText("30 of 30")).toBeVisible();
           await assertCleanFrame(page, info, `invite-ui-limit-menu-${vp.name}-${theme}.png`, false);
           await page.keyboard.press("Escape");
@@ -436,6 +467,10 @@ test.describe("invite-ui-gallery", () => {
           await assertCleanFrame(page, info, `invite-ui-actions-limit-${vp.name}-${theme}.png`, false);
 
           // 5. Operator Invites page
+          mockState.current = { authenticated: true, connected: true, used: 30, limit: 30 };
+          await page.goto("/");
+          await expect(page.getByRole("heading", { name: /Yash/ })).toBeVisible();
+          await expect(page.getByPlaceholder("Back at midnight")).toHaveCount(0);
           if (isPhone) {
             await page.getByRole("button", { name: "Open chats" }).click();
             await page.getByRole("button", { name: /Invites/ }).click();

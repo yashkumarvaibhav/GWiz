@@ -366,6 +366,16 @@ class GeminiProvider:
         if function_declarations:
             if self._quota is not None:
                 config_kwargs["automatic_function_calling"] = types.AutomaticFunctionCallingConfig(disable=True)
+            if not self._vertexai:
+                # The Developer API's typed parameters reject additionalProperties.
+                # Keep JSON Schema intact, including present_table's column-keyed cells.
+                declarations = []
+                for declaration in function_declarations:
+                    item = declaration.copy()
+                    if "parameters" in item:
+                        item["parameters_json_schema"] = item.pop("parameters")
+                    declarations.append(item)
+                function_declarations = declarations
             config_kwargs["tools"] = [types.Tool(function_declarations=function_declarations)]
             config_kwargs["tool_config"] = types.ToolConfig(
                 function_calling_config=types.FunctionCallingConfig(mode="VALIDATED")

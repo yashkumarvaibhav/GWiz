@@ -3834,6 +3834,7 @@ export default function App() {
     revealMessageIdsRef.current = new Set<string>();
     setUncertainResultChip(null);
     setChatBusyNotice(null);
+    setInlineTlxOffer(null);
     const frame = requestAnimationFrame(() => {
       transcriptBottomAnchorRef.current?.scrollIntoView({ block: "end" });
     });
@@ -3953,6 +3954,7 @@ export default function App() {
   const applyConfirmationResolution = (response: ResolveConfirmationResponse) => {
     setUncertainResultChip(null);
     setChatBusyNotice(null);
+    setInlineTlxOffer(null);
     syncSessionSummary(response.session);
     setActiveSession((currentSession) => {
       if (!currentSession || currentSession.session.id !== response.session.id) {
@@ -3983,6 +3985,8 @@ export default function App() {
         sessionId: response.session.id,
         taskId: `confirmation:${response.confirmation.id}`,
       });
+    } else if (response.confirmation.status === "denied") {
+      setInlineTlxOffer((current) => (current?.sessionId === response.session.id ? null : current));
     }
   };
 

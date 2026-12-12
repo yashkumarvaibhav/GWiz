@@ -1049,7 +1049,8 @@ test.describe("UI chat gallery", () => {
             const sliderBox = slider.getBoundingClientRect();
             const valueBox = value.getBoundingClientRect();
             const sliderStyle = getComputedStyle(slider);
-            const trackStyle = getComputedStyle(slider, "::-webkit-slider-runnable-track");
+            const paddingY =
+              Number.parseFloat(sliderStyle.paddingTop) + Number.parseFloat(sliderStyle.paddingBottom);
             return {
               labelWrapTop: labelWrapBox.top,
               labelWrapBottom: labelWrapBox.bottom,
@@ -1059,19 +1060,23 @@ test.describe("UI chat gallery", () => {
               valueLeft: valueBox.left,
               sliderHeight: sliderBox.height,
               sliderBgImage: sliderStyle.backgroundImage,
-              trackHeight: Number.parseFloat(trackStyle.height),
+              sliderBgColor: sliderStyle.backgroundColor,
+              paddingY,
+              trackContentHeight: sliderBox.height - paddingY,
             };
           });
         });
         expect(tlxMetrics).toHaveLength(7);
         for (const row of tlxMetrics) {
           expect(row.sliderBgImage).toBe("none");
-          expect(row.trackHeight).toBe(6);
+          expect(row.sliderBgColor).toBe("rgba(0, 0, 0, 0)");
+          expect(row.trackContentHeight).toBeCloseTo(6, 1);
           expect(row.valueLeft).toBeGreaterThan(row.labelWrapRight);
           expect(row.valueTop).toBeGreaterThanOrEqual(row.labelWrapTop - 4);
           expect(row.valueBottom).toBeLessThanOrEqual(row.labelWrapBottom + 4);
           if (vp.isPhone) {
             expect(row.sliderHeight).toBeGreaterThanOrEqual(44);
+            expect(row.paddingY).toBeGreaterThanOrEqual(38);
           }
         }
         await assertCommonInvariants(page, vp, theme);

@@ -726,6 +726,7 @@ test.describe("chat behavior & approval safety", () => {
     await page.getByRole("button", { name: "Archive thread", exact: true }).click();
     await expect.poll(() => state.confirmRequests.length).toBe(4);
     expect(state.confirmRequests[3].url).toBe("/confirmations/conf-archive-1/approve");
+    await expect(page.getByRole("button", { name: "Archive thread", exact: true })).toHaveCount(0);
 
     // Cancel confirmation dispatches /cancel without offering workload rating.
     state.confirmationMode = "cancel-test";

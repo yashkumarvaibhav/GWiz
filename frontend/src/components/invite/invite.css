@@ -141,6 +141,7 @@
 
 .inv-h1 {
   margin: 0;
+  max-width: none;
   font-family: var(--font-display);
   font-weight: 600;
   font-size: 44px;
@@ -406,6 +407,7 @@
 
 .inv-state-title {
   margin: 0;
+  max-width: none;
   font-family: var(--font-display);
   font-weight: 600;
   font-size: 34px;
@@ -540,6 +542,7 @@
 
 .inv-connect-h1 {
   margin: 0;
+  max-width: none;
   font-family: var(--font-display);
   font-weight: 600;
   font-size: 64px;
@@ -921,6 +924,7 @@
 
 .inv-admin-title {
   margin: 0;
+  max-width: none;
   font-family: var(--font-display);
   font-weight: 600;
   font-size: 32px;

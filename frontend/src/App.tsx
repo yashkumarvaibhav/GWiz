@@ -2841,7 +2841,7 @@ export default function App() {
               </div>
             </DismissibleBanner>
           ) : null}
-          {!inChatView && workspaceScopeNotice && !dismissedBanners.has(workspaceScopeBannerKey) ? (
+          {!inChatView && effectiveMode !== "invites" && workspaceScopeNotice && !dismissedBanners.has(workspaceScopeBannerKey) ? (
             <DismissibleBanner
               className="info-banner scope-upgrade-banner advisory"
               onDismiss={() => dismissBanner(workspaceScopeBannerKey)}
@@ -2862,7 +2862,7 @@ export default function App() {
               </div>
             </DismissibleBanner>
           ) : null}
-          {!activeGenericPanelService && activeService !== "classroom" && !inChatView && !needsScopeReconnect && activeServiceScopeNotice && !dismissedBanners.has(`active-scope:${activeService}`) ? (
+          {!activeGenericPanelService && activeService !== "classroom" && effectiveMode !== "invites" && !inChatView && !needsScopeReconnect && activeServiceScopeNotice && !dismissedBanners.has(`active-scope:${activeService}`) ? (
             <DismissibleBanner
               className={`info-banner scope-upgrade-banner ${activeServiceScopeNotice.tone === "advisory" ? "advisory" : "missing"}`}
               onDismiss={() => dismissBanner(`active-scope:${activeService}`)}

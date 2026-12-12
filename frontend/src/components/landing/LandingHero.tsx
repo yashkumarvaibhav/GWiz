@@ -52,15 +52,17 @@ export function LandingHero({ isPhone, oauthConfigured, onSignIn, status }: Land
           width={heroContent.spark.width}
         />
         {isPhone ? (
-          <div className="lp-tilt sq lp-hero-phone-frame">
-            <img
-              {...HIGH_FETCH_PRIORITY}
-              alt={shot.alt}
-              className="lp-hero-shot-img"
-              height={shot.height}
-              src={shot.src}
-              width={shot.width}
-            />
+          <div className="lp-hero-phone-clip">
+            <div className="lp-tilt sq lp-hero-phone-frame">
+              <img
+                {...HIGH_FETCH_PRIORITY}
+                alt={shot.alt}
+                className="lp-hero-shot-img"
+                height={shot.height}
+                src={shot.src}
+                width={shot.width}
+              />
+            </div>
           </div>
         ) : (
           <div className="lp-hero-clip">

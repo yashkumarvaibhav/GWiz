@@ -537,7 +537,15 @@ html {
 [data-landing-mode="phone"] .lp-hero-stage {
   height: 520px;
   margin-top: 44px;
+}
+
+.lp-hero-phone-clip {
+  position: relative;
+  z-index: 1;
+  height: 544px;
   overflow: hidden;
+  padding: 24px 24px 0;
+  margin: -24px -24px 0;
 }
 
 [data-landing-mode="phone"] .lp-hero-spark {

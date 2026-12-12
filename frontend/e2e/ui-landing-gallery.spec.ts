@@ -250,7 +250,7 @@ test("landing interactions, contrast, reduced motion, and off-screen pause", asy
 
   // Carousel: no "scroll to explore" copy, arrow keys, and mouse drag
   await expect(page.getByText(/scroll to explore/i)).toHaveCount(0);
-  const carousel = page.getByRole("region", { name: "Ten apps, one panel" });
+  const carousel = page.getByRole("region", { name: "Workspace apps" });
   await carousel.scrollIntoViewIfNeeded();
   expect(await carousel.evaluate((el) => el.scrollLeft)).toBe(0);
 

@@ -124,7 +124,7 @@ export function AppsCarousel({ isPhone }: AppsCarouselProps) {
       </div>
 
       <div
-        aria-label={appsSectionContent.title}
+        aria-label="Workspace apps"
         aria-roledescription="carousel"
         className={`lp-car${isDragging ? " is-dragging" : ""}`}
         onKeyDown={handleKeyDown}

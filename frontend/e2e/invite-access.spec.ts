@@ -4,16 +4,31 @@ const INVITE_BASE_URL = `http://127.0.0.1:${process.env.E2E_INVITE_PORT ?? 8766}
 const OWNER_STORAGE_STATE = new URL("./.auth/invite/owner.json", import.meta.url).pathname;
 
 async function installFakeGoogleOAuth(page: Page, fakeCode: string): Promise<void> {
-  await page.route("https://accounts.google.com/**", async (route) => {
-    const url = new URL(route.request().url());
-    const state = url.searchParams.get("state") ?? "";
-    const redirectUri = url.searchParams.get("redirect_uri") ?? `${INVITE_BASE_URL}/auth/google/callback`;
-    const callbackUrl = `${redirectUri}?state=${encodeURIComponent(state)}&code=${encodeURIComponent(fakeCode)}`;
+  function callback(authUrl: string): string {
+    const url = new URL(authUrl);
+    const redirect = new URL(url.searchParams.get("redirect_uri") ?? "");
+    expect(redirect.origin).toBe(INVITE_BASE_URL);
+    redirect.searchParams.set("state", url.searchParams.get("state") ?? "");
+    redirect.searchParams.set("code", fakeCode);
+    return redirect.href;
+  }
+
+  // Stop the local 302 before Chromium follows it to the provider. The context
+  // request shares the browser's cookies, including the backend's OAuth state.
+  await page.route("**/auth/google/login", async (route) => {
+    if (route.request().method() === "HEAD") return route.continue();
+    const response = await route.fetch({ maxRedirects: 0 });
+    expect(response.status()).toBe(302);
     await route.fulfill({
-      status: 200,
-      contentType: "text/html",
-      body: `<!doctype html><script>window.location.replace(${JSON.stringify(callbackUrl)});</script>`,
+      status: 302,
+      headers: { location: callback(response.headers().location) },
+      body: "",
     });
+  });
+  await page.route("**/auth/scope_upgrade", async (route) => {
+    const response = await route.fetch({ maxRedirects: 0 });
+    const payload = await response.json();
+    await route.fulfill({ json: { auth_url: callback(payload.auth_url) } });
   });
 }
 
@@ -102,7 +117,7 @@ test.describe("invite-only UI and flows", () => {
     await page.getByRole("button", { name: "Connect Google" }).click();
 
     // Connected to workspace app as non-operator sam.e2e.
-    const composer = page.getByPlaceholder("Ask GWiz anything about your Workspace…");
+    const composer = page.getByRole("textbox", { name: "Message GWiz" });
     await expect(composer).toBeVisible();
     await expect(page.getByRole("button", { name: /^Invites/ })).toHaveCount(0);
 
@@ -167,7 +182,7 @@ test.describe("invite-only UI and flows", () => {
     await page.getByLabel("Password").fill("Setup-Owner-99!");
     await page.getByRole("button", { name: "Sign in" }).click();
 
-    await expect(page.getByPlaceholder("Ask GWiz anything about your Workspace…")).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Message GWiz" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Invites" })).toBeVisible();
 
     // 2. Sign-in failures with tries left -> 5th attempt triggers lockout state card.
@@ -246,7 +261,7 @@ test.describe("invite-only UI and flows", () => {
       await mayaPage.getByRole("checkbox", { name: /I agree to the Terms/ }).check();
       await mayaPage.getByRole("button", { name: "Continue" }).click();
       await mayaPage.getByRole("button", { name: "Connect Google" }).click();
-      await expect(mayaPage.getByPlaceholder("Ask GWiz anything about your Workspace…")).toBeVisible();
+      await expect(mayaPage.getByRole("textbox", { name: "Message GWiz" })).toBeVisible();
 
       // Operator sees Maya, creates password reset link.
       await opPage.reload();

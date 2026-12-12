@@ -1051,6 +1051,11 @@ function mergeSessionPages(
 }
 
 
+function isRateLimit(error: unknown): boolean {
+  if (error instanceof RequestError && error.status === 429) return true;
+  return /rate limit|quota|exhausted|hit its limit/i.test(error instanceof Error ? error.message : String(error));
+}
+
 export default function App() {
   const [activeSession, setActiveSession] = useState<SessionDetailResponse | null>(null);
   const [activeService, setActiveService] = useState<WorkspaceService>("gmail");
@@ -1314,6 +1319,7 @@ export default function App() {
   const [chatError, setChatError] = useState<string | null>(null);
   const [chatBusyNotice, setChatBusyNotice] = useState<{
     isBusyError: boolean;
+    rateLimited: boolean;
     retryPrompt?: string;
   } | null>(null);
   const [chatWorkingPrompt, setChatWorkingPrompt] = useState("");
@@ -3566,6 +3572,7 @@ export default function App() {
       const busyErr = isAiBusyError(requestError);
       setChatBusyNotice({
         isBusyError: busyErr,
+        rateLimited: isRateLimit(requestError),
         retryPrompt: busyErr ? trimmedText : undefined,
       });
       setChatError(formatWorkspaceError(requestError, "Unable to send the message."));
@@ -3701,7 +3708,7 @@ export default function App() {
         }
       }
       const busyErr = isAiBusyError(requestError);
-      setChatBusyNotice({ isBusyError: busyErr });
+      setChatBusyNotice({ isBusyError: busyErr, rateLimited: isRateLimit(requestError) });
       setChatError(formatWorkspaceError(requestError, "Unable to resolve the pending confirmation."));
     } finally {
       setConfirmationBusy(null);
@@ -3939,7 +3946,7 @@ export default function App() {
     }
     if (chatError) {
       const isBusy = chatBusyNotice?.isBusyError ?? isAiBusyError(chatError);
-      const busyCopyMatchesRate = /rate|quota|exhausted|busy right now|hit its limit/i.test(chatError);
+      const busyCopyMatchesRate = chatBusyNotice?.rateLimited ?? isRateLimit(chatError);
       chatNoticesList.push({
         id: "chat-error",
         variant: isBusy ? "busy" : "error",

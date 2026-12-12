@@ -61,21 +61,25 @@ test.describe("a signed-in Workspace user", () => {
   });
 
   for (const code of ["workspace_reconnect_required", "other_error"]) {
-    test(`the Workspace notice handles ${code} by code`, async ({ page }) => {
+    test(`the Workspace notice handles ${code} by code`, async ({ page }, info) => {
       const detail = "Mail request failed in the test.";
       await page.route("**/panels/gmail/threads?**", (route) =>
         route.fulfill({ status: 409, json: { code, detail } }),
       );
       await page.goto("/");
       const notice = page.getByRole("button", { name: "Reconnect Google Workspace" });
-      const generalError = page.getByText(detail, { exact: true });
+      const generalError = page.getByText("Unable to load Gmail threads.", { exact: true });
       if (code === "workspace_reconnect_required") {
         await expect(notice).toHaveCount(1);
         await expect(generalError).toHaveCount(0);
       } else {
+        if (info.project.name === "mobile-360") {
+          await page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Workspace" }).click();
+        }
         await expect(generalError).toBeVisible();
         await expect(notice).toHaveCount(0);
       }
+      await expect(page.getByText(detail, { exact: true })).toHaveCount(0);
     });
   }
 });

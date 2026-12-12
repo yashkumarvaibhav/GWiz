@@ -119,6 +119,21 @@ jobs:
       - run: uv sync --frozen
       - run: npx playwright install --with-deps chromium
         working-directory: frontend
+      - name: Check legal pages and capture gallery
+        run: |
+          .venv/bin/uvicorn backend.main:app --lifespan off --port 8765 &
+          pid=$!
+          trap 'kill "$pid"' EXIT
+          curl -fsS --retry 15 --retry-connrefused --retry-delay 1 http://127.0.0.1:8765/privacy -o /dev/null
+          NODE_PATH="$PWD/frontend/node_modules" node .github/scripts/legal-gallery.cjs
+      - name: Upload legal gallery
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: legal-gallery
+          path: legal-gallery/*.png
+          if-no-files-found: error
+          retention-days: 7
       - run: npm run test:e2e
         working-directory: frontend
       - name: Upload public launch screenshots

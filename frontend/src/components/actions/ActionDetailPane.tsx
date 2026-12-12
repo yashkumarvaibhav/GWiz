@@ -58,6 +58,11 @@ function scrollFieldIntoView(field: HTMLElement) {
   }
   const fieldRect = field.getBoundingClientRect();
   const scrollerRect = scroller.getBoundingClientRect();
+  if (window.matchMedia("(max-width: 767px)").matches) {
+    // The footer is outside the scrollport. Center within the remaining space.
+    scroller.scrollTop += fieldRect.top - scrollerRect.top + (fieldRect.height - scroller.clientHeight) / 2;
+    return;
+  }
   const padding = 12;
   if (fieldRect.top < scrollerRect.top + padding) {
     scroller.scrollTop -= scrollerRect.top + padding - fieldRect.top;
@@ -91,26 +96,36 @@ export function ActionDetailPane({
     if (!busy) setSendRequested(false);
   }, [busy]);
 
-  // Keep the focused editor field scrolled into view when a mobile keyboard resizes the viewport.
+  const isPhonePane = Boolean(onBack);
   useEffect(() => {
-    if (variant !== "pane") return undefined;
-    const handleViewportResize = () => {
-      const active = document.activeElement;
-      if (
-        active instanceof HTMLElement &&
-        (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) &&
-        paneRef.current?.contains(active)
-      ) {
-        window.requestAnimationFrame(() => scrollFieldIntoView(active));
+    const pane = paneRef.current;
+    const scroller = pane?.querySelector(".gw-detail-scroll");
+    if (!pane || !scroller) return;
+
+    const revealEditor = () => {
+      const field = document.activeElement;
+      if ((field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) && scroller.contains(field)) {
+        scrollFieldIntoView(field);
       }
     };
-    window.addEventListener("resize", handleViewportResize);
-    window.visualViewport?.addEventListener("resize", handleViewportResize);
-    return () => {
-      window.removeEventListener("resize", handleViewportResize);
-      window.visualViewport?.removeEventListener("resize", handleViewportResize);
+    const viewport = window.visualViewport;
+    const fitViewport = () => {
+      // A software keyboard can shrink only the visual viewport, leaving 100dvh unchanged.
+      if (isPhonePane && viewport) pane.style.maxHeight = `${viewport.height}px`;
+      revealEditor();
     };
-  }, [variant]);
+
+    // Measure again after flex layout settles, before the resized pane paints.
+    const observer = new ResizeObserver(revealEditor);
+    observer.observe(scroller);
+    fitViewport();
+    viewport?.addEventListener("resize", fitViewport);
+    return () => {
+      observer.disconnect();
+      viewport?.removeEventListener("resize", fitViewport);
+      pane.style.removeProperty("max-height");
+    };
+  }, [variant, item?.id, isPhonePane]);
 
   if (!item) {
     if (variant === "bar") return null;
@@ -175,9 +190,7 @@ export function ActionDetailPane({
   };
 
   const keepFieldInView = (event: FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-    const field = event.currentTarget;
-    scrollFieldIntoView(field);
-    window.requestAnimationFrame(() => scrollFieldIntoView(field));
+    scrollFieldIntoView(event.currentTarget);
   };
 
   const statusContent = inFlight ? (

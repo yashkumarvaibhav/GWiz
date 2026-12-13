@@ -480,7 +480,9 @@ function trackSessions(page: Page) {
 const startup = ["GET /sessions", "GET /sessions/sess-initial"];
 const fresh = ["POST /sessions", "GET /sessions/sess-created-1"];
 
-test("New chat retains the empty draft, history and Ask in chat email until send", async ({ page }, info) => {
+for (const theme of ["dark", "light"] as const)
+test(`New chat retains the empty draft, history and Ask in chat email until send (${theme})`, async ({ page }, info) => {
+  await page.addInitScript(mode => localStorage.setItem("gwiz.theme", mode), theme);
   const phone = info.project.name === "mobile-360";
   const env = await installIntegrationRoutes(page, true);
   const requests = trackSessions(page);
@@ -528,14 +530,49 @@ test("New chat retains the empty draft, history and Ask in chat email until send
     await expect(page.locator(".gw-chat-notices")).toHaveCount(0);
   }
   const shot = (state: string) => page.screenshot({
-    path: info.outputPath(`new-chat-${page.viewportSize()?.width}-${state}.png`), animations: "disabled",
+    path: info.outputPath(`new-chat-${page.viewportSize()?.width}-${state}-${theme}.png`), animations: "disabled",
   });
+  const checkDraft = async () => {
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    await expect(page.getByText("Looking at: Interview slot for Thursday")).toBeInViewport({ ratio: 1 });
+    await expect(composer).toHaveValue(draft);
+    await expect(composer).toBeInViewport({ ratio: 1 });
+    await expect.poll(() => composer.evaluate(field =>
+      field.scrollTop === 0 && field.scrollHeight <= field.clientHeight
+    )).toBe(true);
+    if (phone) {
+      const tabs = await page.getByRole("navigation", { name: "Main" }).boundingBox();
+      const box = await composer.boundingBox();
+      expect(box!.y + box!.height).toBeLessThanOrEqual(tabs!.y);
+      for (const button of await page.locator(".gw-composer button:visible").all()) {
+        const control = await button.boundingBox();
+        expect(control!.width).toBeGreaterThanOrEqual(44);
+        expect(control!.height).toBeGreaterThanOrEqual(44);
+      }
+    }
+  };
+  await checkDraft();
   await shot("draft");
+  if (phone) {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await checkDraft();
+    await shot("draft");
+    await page.setViewportSize(viewport);
+    await checkDraft();
+  }
   await checkHistory(titles);
   if (phone) {
     await shot("history");
     await page.getByRole("button", { name: "Close chats" }).click();
   }
+  await composer.fill((draft + "\n").repeat(12));
+  await expect.poll(() => composer.evaluate(field => {
+    field.scrollTop = field.scrollHeight;
+    return field.clientHeight === 160 && field.scrollTop > 0 &&
+      getComputedStyle(field).overflowY === "auto";
+  })).toBe(true);
+  await composer.fill(draft);
+  await checkDraft();
   expect(requests).toEqual([...startup, ...fresh]);
   await page.getByRole("button", { name: "Send message" }).click();
   await expect(page.getByText(`Answer with context: ${draft}`)).toBeVisible();

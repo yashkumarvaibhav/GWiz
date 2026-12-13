@@ -69,7 +69,7 @@ test.describe("invite-only UI and flows", () => {
     await expect(page.getByRole("button", { name: /Sign in with Google/i })).toHaveCount(0);
     await page.locator(".lp-header").getByRole("button", { name: "Sign up", exact: true }).click();
 
-    await expect(page.getByRole("heading", { name: "GWiz is invite-only for now" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Use your invite" })).toBeVisible();
     await page.getByLabel("Invite link").fill(`https://trygwiz.live/invite/e2e-open-invite`);
     await page.getByRole("button", { name: "Continue" }).click();
 
@@ -178,8 +178,8 @@ test.describe("invite-only UI and flows", () => {
     await page.getByRole("button", { name: "Save sign-in" }).click();
 
     await expect(page.getByRole("heading", { name: "Welcome back" })).toBeVisible();
-    await page.getByLabel("Password").fill("Setup-Owner-99!");
-    await page.getByRole("button", { name: "Sign in" }).click();
+    await page.getByLabel("Password", { exact: true }).fill("Setup-Owner-99!");
+    await page.locator("form").getByRole("button", { name: "Sign in" }).click();
 
     await expect(page.getByRole("textbox", { name: "Message GWiz" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Invites" })).toBeVisible();
@@ -192,8 +192,8 @@ test.describe("invite-only UI and flows", () => {
       await expect(lockPage.getByRole("heading", { name: "Welcome back" })).toBeVisible();
 
       const uidInput = lockPage.getByLabel("User ID", { exact: true });
-      const pwInput = lockPage.getByLabel("Password");
-      const signInBtn = lockPage.getByRole("button", { name: "Sign in" });
+      const pwInput = lockPage.getByLabel("Password", { exact: true });
+      const signInBtn = lockPage.locator("form").getByRole("button", { name: "Sign in" });
 
       await uidInput.fill("yash.owner");
       for (const left of [4, 3, 2, 1]) {
@@ -304,8 +304,8 @@ test.describe("invite-only UI and flows", () => {
 
       await mayaPage.getByLabel("User ID", { exact: true }).fill("maya.u");
       await expect(mayaRow).toContainText("Disabled");
-      await mayaPage.getByLabel("Password").fill("Maya-New-Pass22!");
-      await mayaPage.getByRole("button", { name: "Sign in" }).click();
+      await mayaPage.getByLabel("Password", { exact: true }).fill("Maya-New-Pass22!");
+      await mayaPage.locator("form").getByRole("button", { name: "Sign in" }).click();
 
       await expect(mayaPage.getByRole("heading", { name: "Your access has ended" })).toBeVisible();
       await mayaPage.getByRole("button", { name: "Delete my data" }).click();

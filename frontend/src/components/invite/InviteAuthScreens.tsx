@@ -9,7 +9,9 @@ import {
   submitPasswordReset,
 } from "../../api";
 import type { InviteBannerInfo, SigninResponse } from "../../types";
-import approveKeyImg from "../landing/assets/approve-key.webp";
+import { CalendarDays, Eye, EyeOff, Folder, Mail, Moon, Sun } from "lucide-react";
+import type { ResolvedTheme } from "../../theme/theme";
+import "./auth-entry.css";
 import { Wordmark } from "../shell/BrandMark";
 import {
   evaluatePasswordStrength,
@@ -87,12 +89,88 @@ function PasswordStrengthMeter({ password }: { password: string }) {
 // 1. Sign up without an invite ("GWiz is invite-only for now")
 // ---------------------------------------------------------------------------
 
-type InviteOnlyGateProps = {
+type EntryProps = {
+  theme: ResolvedTheme;
+  onToggleTheme: () => void;
   onGoHome: () => void;
+};
+
+const services = {
+  Gmail: [Mail, "#ff928c"],
+  Calendar: [CalendarDays, "#9bbfff"],
+  Drive: [Folder, "#85e1b8"],
+} as const;
+
+const examples = [
+  ["Drive", "Roadmap", "Shared by Asha"],
+  ["Calendar", "Design review", "Thursday · 3 – 3:30 pm"],
+  ["Gmail", "Weekly update", "From Kabir"],
+  ["Gmail", "Lunch tomorrow?", "From Isha"],
+  ["Gmail", "Re: Design review", "Hi Priya, Thursday at 3 pm works for me. See you then!", true],
+  ["Drive", "Review notes", "Updated today"],
+  ["Calendar", "Team sync", "Friday · 10 am"],
+  ["Drive", "Launch checklist", "Shared by Priya"],
+  ["Gmail", "Project timeline", "From Meera"],
+] as const;
+
+function EntryLayout({
+  signup, theme, onToggleTheme, onGoHome, onSwitch, children,
+}: EntryProps & {
+  signup: boolean;
+  onSwitch: () => void;
+  children: React.ReactNode;
+}) {
+  const logo = <div className="logo">g<span>wiz</span></div>;
+  return (
+    <div className="auth-entry">
+      <aside aria-hidden="true">
+        {logo}
+        <div className="wall">
+          {examples.map(([service, title, body, draft]) => {
+            const [Icon, color] = services[service];
+            return (
+              <article key={title} className={draft ? "draft" : undefined}>
+                <small><Icon size={21} color={color} />{service}</small>
+                <strong>{title}</strong>
+                {body}
+                {draft && <em>Awaiting approval</em>}
+              </article>
+            );
+          })}
+        </div>
+        <h2>{signup ? <>From calendar to inbox.<br />One draft to review.</>
+          : <>gwiz drafts the reply.<br />You decide when to send.</>}</h2>
+      </aside>
+      <main>
+        <nav>
+          {logo}
+          <button type="button" onClick={onGoHome}>← Home</button>
+          <button type="button" className="theme" aria-label="Switch theme" onClick={onToggleTheme}>
+            {theme === "dark" ? <Sun size={21} /> : <Moon size={21} />}
+          </button>
+        </nav>
+        <section>
+          <div className="tabs" role="group" aria-label="Account access">
+            <button type="button" aria-pressed={!signup} onClick={signup ? onSwitch : undefined}>Sign in</button>
+            <button type="button" aria-pressed={signup} onClick={signup ? undefined : onSwitch}>Sign up</button>
+          </div>
+          {children}
+        </section>
+        <footer>
+          <a href="/privacy">Privacy</a>
+          <a href="/terms">Terms</a>
+          <a href="mailto:support@trygwiz.live">Support</a>
+        </footer>
+      </main>
+    </div>
+  );
+}
+
+type InviteOnlyGateProps = EntryProps & {
   onGoSignIn: () => void;
 };
 
-export function InviteOnlyGate({ onGoHome, onGoSignIn }: InviteOnlyGateProps) {
+export function InviteOnlyGate({ onGoSignIn, ...entry }: InviteOnlyGateProps) {
   const [linkInput, setLinkInput] = useState("");
   const [error, setError] = useState("");
 
@@ -108,48 +186,30 @@ export function InviteOnlyGate({ onGoHome, onGoSignIn }: InviteOnlyGateProps) {
   };
 
   return (
-    <AuthCardShell
-      headerActionLabel="Sign in"
-      headerHint="Have an account?"
-      label="Sign up without an invite"
-      onGoHome={onGoHome}
-      onHeaderAction={onGoSignIn}
-    >
-      <form className="inv-card-body inv-card-body--centered" onSubmit={handleSubmit}>
-        <img alt="" className="inv-key-thumb" height={96} src={approveKeyImg} width={96} />
-        <h1 className="inv-h1">GWiz is invite-only for now</h1>
-        <p className="inv-lead">
-          It’s a private preview. Sign up opens from an invite link; if someone sent you one, open it or paste it here.
-        </p>
-        {error ? (
-          <div className="inv-alert sq" role="alert">
-            {error}
-          </div>
-        ) : null}
-        <label className="inv-field">
-          Invite link
-          <span className="inv-inline-row inv-link-row">
-            <input
-              aria-label="Invite link"
-              className={`inv-input sq ${error ? "invalid" : ""}`}
-              onChange={(event) => {
-                setLinkInput(event.target.value);
-                if (error) setError("");
-              }}
-              placeholder="https://trygwiz.live/invite/…"
-              type="text"
-              value={linkInput}
-            />
-            <button className="gw-btn gw-btn-primary sq inv-inline-btn" type="submit">
-              Continue
-            </button>
-          </span>
-        </label>
-        <p className="inv-footnote inv-footnote--md">
-          No invite? Ask for one at <a href="mailto:support@trygwiz.live">support@trygwiz.live</a>.
-        </p>
+    <EntryLayout {...entry} signup onSwitch={onGoSignIn}>
+      <form onSubmit={handleSubmit}>
+        <h1>Use your invite</h1>
+        <p>gwiz is invite-only for now. Open the link you received or paste it below.</p>
+        {error && <div role="alert" id="invite-error">{error}</div>}
+        <label htmlFor="invite-link">Invite link</label>
+        <input
+          id="invite-link"
+          aria-invalid={!!error}
+          aria-describedby={error ? "invite-error" : undefined}
+          onChange={(event) => {
+            setLinkInput(event.target.value);
+            if (error) setError("");
+          }}
+          placeholder="https://trygwiz.live/invite/…"
+          type="text"
+          value={linkInput}
+        />
+        <button className="primary" type="submit">Continue</button>
+        <div className="help">
+          No invite? <a href="mailto:support@trygwiz.live">Ask for one</a>
+        </div>
       </form>
-    </AuthCardShell>
+    </EntryLayout>
   );
 }
 
@@ -436,11 +496,10 @@ export function SignupStep1Screen({
 // 3. Sign in ("Welcome back")
 // ---------------------------------------------------------------------------
 
-type SigninScreenProps = {
+type SigninScreenProps = EntryProps & {
   initialUserId?: string;
   notice?: string | null;
   bannerError?: string | null;
-  onGoHome: () => void;
   onGoSignUp: () => void;
   onSignedIn: (res: SigninResponse) => void;
   onLocked: (userId: string, retryAt: number) => void;
@@ -450,15 +509,16 @@ export function SigninScreen({
   initialUserId = "",
   notice = null,
   bannerError = null,
-  onGoHome,
   onGoSignUp,
   onSignedIn,
   onLocked,
+  ...entry
 }: SigninScreenProps) {
   const [userId, setUserId] = useState(initialUserId);
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(bannerError);
   const [passwordInvalid, setPasswordInvalid] = useState(false);
+  const [visible, setVisible] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -517,53 +577,36 @@ export function SigninScreen({
   };
 
   return (
-    <AuthCardShell
-      headerActionLabel="Sign up"
-      headerHint="New here?"
-      label="Sign in"
-      onGoHome={onGoHome}
-      onHeaderAction={onGoSignUp}
-    >
-      <form className="inv-card-body inv-card-body--centered" onSubmit={(event) => void handleSubmit(event)}>
-        <h1 className="inv-h1">Welcome back</h1>
+    <EntryLayout {...entry} signup={false} onSwitch={onGoSignUp}>
+      <form onSubmit={(event) => void handleSubmit(event)}>
+        <h1>Welcome back</h1>
+        <p>Sign in with your gwiz user ID.</p>
+        {notice && <div role="status">{notice}</div>}
+        {error && <div role="alert">{error}</div>}
 
-        {notice ? (
-          <div className="inv-success-alert sq" role="status">
-            {notice}
-          </div>
-        ) : null}
+        <label htmlFor="signin-id">User ID</label>
+        <input
+          id="signin-id"
+          autoCapitalize="none"
+          autoComplete="username"
+          autoCorrect="off"
+          disabled={busy}
+          maxLength={32}
+          onChange={(event) => {
+            setUserId(event.target.value);
+            if (error) setError(null);
+          }}
+          spellCheck={false}
+          type="text"
+          value={userId}
+        />
 
-        {error ? (
-          <div className="inv-alert sq" role="alert">
-            {error}
-          </div>
-        ) : null}
-
-        <label className="inv-field">
-          User ID
-          <input
-            aria-label="User ID"
-            autoCapitalize="none"
-            autoComplete="username"
-            autoCorrect="off"
-            className="inv-input sq"
-            disabled={busy}
-            maxLength={32}
-            onChange={(event) => {
-              setUserId(event.target.value);
-              if (error) setError(null);
-            }}
-            spellCheck={false}
-            type="text"
-            value={userId}
-          />
-        </label>
-
-        <label className="inv-field">
-          Password
+        <label htmlFor="signin-password">Password</label>
+        <div className="password">
           <input
             autoComplete="current-password"
-            className={`inv-input sq ${passwordInvalid ? "invalid" : ""}`}
+            id="signin-password"
+            aria-invalid={passwordInvalid}
             disabled={busy}
             maxLength={128}
             onChange={(event) => {
@@ -571,24 +614,27 @@ export function SigninScreen({
               if (passwordInvalid) setPasswordInvalid(false);
               if (error) setError(null);
             }}
-            type="password"
+            type={visible ? "text" : "password"}
             value={password}
           />
-        </label>
-
-        <button
-          className="gw-btn gw-btn-primary sq inv-submit-btn"
-          disabled={busy}
-          type="submit"
-        >
+          <button
+            type="button"
+            aria-label={visible ? "Hide password" : "Show password"}
+            onClick={() => setVisible(!visible)}
+            disabled={busy}
+          >
+            {visible ? <EyeOff size={21} /> : <Eye size={21} />}
+          </button>
+        </div>
+        <button className="primary" disabled={busy} type="submit">
           {busy ? "Signing in…" : "Sign in"}
         </button>
-
-        <p className="inv-footnote inv-footnote--md">
-          Forgot your password? Ask the person who invited you for a reset link.
-        </p>
+        <details>
+          <summary>Forgot your password?</summary>
+          Ask the person who invited you for a reset link.
+        </details>
       </form>
-    </AuthCardShell>
+    </EntryLayout>
   );
 }
 

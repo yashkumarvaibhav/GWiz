@@ -284,6 +284,15 @@ async function assertCleanFrame(page: Page, info: TestInfo, filename: string, fu
   await page.screenshot({ path: info.outputPath(filename), fullPage, animations: "disabled" });
 }
 
+async function checkEntryPanel(page: Page, width: number) {
+  const panel = page.locator(".auth-entry aside");
+  await expect(panel).toBeVisible({ visible: width > 900 });
+  if (width > 900) {
+    // The illustration stays dark even when the form uses the light theme.
+    await expect(panel.locator("h2")).toHaveCSS("color", "rgb(255, 255, 255)");
+  }
+}
+
 test.describe("invite-ui-gallery", () => {
   test("entry keyboard controls, validation, theme and responsive boundary", async ({ page }, info) => {
     test.skip(info.project.name !== "desktop-1280", "Checks both sides of the breakpoint");
@@ -362,7 +371,7 @@ test.describe("invite-ui-gallery", () => {
           mockState.current.signinError = { triesLeft: 4 };
           await page.goto("/?signin=1");
           await expect(page.getByRole("heading", { name: "Welcome back" })).toBeVisible();
-          await expect(page.locator(".auth-entry aside")).toBeVisible({ visible: vp.width > 900 });
+          await checkEntryPanel(page, vp.width);
           await assertCleanFrame(page, info, `invite-ui-signin-${vp.name}-${theme}.png`);
           await page.getByText("Forgot your password?").click();
           await assertCleanFrame(page, info, `invite-ui-signin-expanded-${vp.name}-${theme}.png`);
@@ -384,7 +393,7 @@ test.describe("invite-ui-gallery", () => {
           await page.goto("/?signin=1");
           await page.getByRole("button", { name: "Sign up" }).click();
           await expect(page.getByRole("heading", { name: "Use your invite" })).toBeVisible();
-          await expect(page.locator(".auth-entry aside")).toBeVisible({ visible: vp.width > 900 });
+          await checkEntryPanel(page, vp.width);
           const field = page.getByLabel("Invite link");
           const submit = page.getByRole("button", { name: "Continue" });
           await expect(field).toHaveCSS("height", "54px");

@@ -67,6 +67,7 @@
     top: 5%;
   }
   aside h2 {
+    color: #fff;
     bottom: 6%;
     right: 4%;
     text-shadow: 0 2px 8px #101012;
@@ -218,6 +219,8 @@
     color: var(--fg);
   }
   h1 {
+    max-width: none;
+    color: var(--fg);
     font-size: clamp(36px, 3.5vw, 48px);
   }
   p {

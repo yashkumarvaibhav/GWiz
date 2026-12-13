@@ -86,7 +86,7 @@ function createFixtures(): {
   };
 }
 
-async function installIntegrationRoutes(page: Page) {
+async function installIntegrationRoutes(page: Page, initialEmpty = false) {
   const data = createFixtures();
   const executeCalls: Array<{ id: string; body: unknown }> = [];
   const patchCalls: Array<{ id: string; body: unknown }> = [];
@@ -105,7 +105,7 @@ async function installIntegrationRoutes(page: Page) {
     },
   ];
   const sessionMessages: Record<string, Array<{ id: string; role: string; content: string; ts: string }>> = {
-    "sess-initial": [
+    "sess-initial": initialEmpty ? [] : [
       { id: "m1", role: "user", content: "Earlier prompt", ts: ago(90) },
       { id: "m2", role: "assistant", content: "Earlier answer", ts: ago(89) },
     ],
@@ -466,4 +466,137 @@ test("phone Clear all and full-screen detail without tab bar with back navigatio
   await detail.getByRole("button", { name: "Back to actions" }).click();
   await expect(list).toBeVisible();
   await expect(tabBar).toBeVisible();
+});
+
+function trackSessions(page: Page) {
+  const requests: string[] = [];
+  page.on("request", request => {
+    const path = new URL(request.url()).pathname;
+    if (path.startsWith("/sessions")) requests.push(`${request.method()} ${path}`);
+  });
+  return requests;
+}
+
+const startup = ["GET /sessions", "GET /sessions/sess-initial"];
+const fresh = ["POST /sessions", "GET /sessions/sess-created-1"];
+
+test("New chat retains the empty draft, history and Ask in chat email until send", async ({ page }, info) => {
+  const phone = info.project.name === "mobile-360";
+  const env = await installIntegrationRoutes(page, true);
+  const requests = trackSessions(page);
+  const composer = page.getByRole("textbox", { name: "Message GWiz" });
+  const openChats = page.getByRole("button", { name: "Open chats" });
+  const actions = page.getByRole("button", { name: /^Actions(,|$)/ });
+  const rows = page.locator(".gw-session-row");
+  const checkHistory = async (titles: string[]) => {
+    if (phone) await openChats.click();
+    await expect(rows).toHaveText(titles);
+    await expect(rows.first()).toHaveClass(/\bactive\b/);
+  };
+  const newChat = page.locator(".gw-new-chat");
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/chat\/sess-initial$/);
+  await composer.fill("Keep this draft");
+  await actions.click();
+  await expect(page.getByRole("region", { name: "Actions list" })).toBeVisible();
+  if (phone) await openChats.click();
+  await newChat.click();
+  await expect(composer).toHaveValue("Keep this draft");
+  await expect(composer).toBeVisible();
+  await expect(page).toHaveURL(/\/chat\/sess-initial$/);
+  expect(requests).toEqual(startup);
+
+  await actions.click();
+  await page.getByRole("region", { name: "Actions list" })
+    .getByRole("button", { name: /Confirm Thursday interview time/ }).click();
+  await page.getByRole("button", { name: "Ask in chat" }).click();
+  await expect(page).toHaveURL(/\/chat\/sess-created-1$/);
+  const draft = "Can we move Thursday’s interview to 3 pm?";
+  await composer.fill(draft);
+  const titles = ["New conversation", "Earlier chat"];
+  for (let i = 0; i < 2; i++) {
+    await checkHistory(titles);
+    await newChat.click();
+    await expect(composer).toHaveValue(draft);
+    await expect(page.getByText("Looking at: Interview slot for Thursday")).toBeVisible();
+    await expect(page).toHaveURL(/\/chat\/sess-created-1$/);
+    await expect(page.locator(".gw-chat-notices")).toHaveCount(0);
+  }
+  const shot = (state: string) => page.screenshot({
+    path: info.outputPath(`new-chat-${page.viewportSize()?.width}-${state}.png`), animations: "disabled",
+  });
+  await shot("draft");
+  await checkHistory(titles);
+  if (phone) {
+    await shot("history");
+    await page.getByRole("button", { name: "Close chats" }).click();
+  }
+  expect(requests).toEqual([...startup, ...fresh]);
+  await page.getByRole("button", { name: "Send message" }).click();
+  await expect(page.getByText(`Answer with context: ${draft}`)).toBeVisible();
+  expect(env.chatMessagePosts[0]).toMatchObject({
+    url: "/sessions/sess-created-1/messages",
+    body: { text: draft, view_context: { selection: [{ kind: "gmail.thread", id: "thread-interview" }] } },
+  });
+  await page.getByRole("button", { name: "New chat", exact: true }).click();
+  await expect(page).toHaveURL(/\/chat\/sess-created-2$/);
+  await expect(composer).toHaveValue("");
+  await checkHistory(["New conversation", ...titles]);
+  expect(requests).toEqual([...startup, ...fresh, "POST /sessions/sess-created-1/messages",
+    "POST /sessions", "GET /sessions/sess-created-2"]);
+});
+
+function gate() {
+  let release!: () => void;
+  const ready = new Promise<void>(resolve => { release = resolve; });
+  return { ready, release };
+}
+
+test("New chat ignores startup clicks and serializes retry through delayed creation and activation", async ({ page }, info) => {
+  await installIntegrationRoutes(page);
+  const requests = trackSessions(page);
+  const initial = gate();
+  const create = gate();
+  const detail = gate();
+  let fail = true;
+  await page.route("**/sessions**", async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === "/sessions/sess-initial") await initial.ready;
+    if (path === "/sessions" && request.method() === "POST") {
+      if (fail) {
+        fail = false;
+        return route.fulfill({ status: 400, json: { detail: "Creation failed" } });
+      }
+      await create.ready;
+    }
+    if (path === "/sessions/sess-created-1") await detail.ready;
+    await route.fallback();
+  });
+  await page.goto("/");
+  await expect.poll(() => requests).toEqual(startup);
+  if (info.project.name === "mobile-360") await page.getByRole("button", { name: "Open chats" }).click();
+  const button = page.getByRole("button", { name: "New chat", exact: true });
+  await button.click();
+  initial.release();
+  await expect(page.getByText("Earlier answer")).toBeVisible();
+  expect(requests).toEqual(startup);
+  await button.click();
+  await expect(page.getByText("Unable to start a new conversation.")).toBeVisible();
+  await expect(page).toHaveURL(/\/chat\/sess-initial$/);
+  const burst = () => button.evaluate(element => {
+    for (let i = 0; i < 4; i++) (element as HTMLButtonElement).click();
+  });
+  await burst();
+  const pending = [...startup, "POST /sessions", "POST /sessions"];
+  await expect.poll(() => requests).toEqual(pending);
+  await burst();
+  create.release();
+  await expect.poll(() => requests).toEqual([...pending, fresh[1]]);
+  await burst();
+  detail.release();
+  await expect(page).toHaveURL(/\/chat\/sess-created-1$/);
+  await expect(page.getByRole("textbox", { name: "Message GWiz" })).toBeVisible();
+  await expect(page.locator(".gw-chat-notices")).toHaveCount(0);
+  expect(requests).toEqual([...pending, fresh[1]]);
 });

@@ -3344,6 +3344,8 @@ export default function App() {
       }
       return (
         <InviteOnlyGate
+          theme={resolvedTheme}
+          onToggleTheme={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
           onGoHome={() => setAnonView("landing")}
           onGoSignIn={() => {
             setSigninPrefill({ userId: "", notice: null });
@@ -3356,6 +3358,8 @@ export default function App() {
     if (anonView === "signin") {
       return (
         <SigninScreen
+          theme={resolvedTheme}
+          onToggleTheme={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
           initialUserId={signinPrefill.userId}
           notice={signinPrefill.notice}
           onGoHome={() => setAnonView("landing")}

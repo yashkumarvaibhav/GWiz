@@ -492,8 +492,9 @@ async function checkPhoneStarters(page: Page) {
     await card.evaluate(node => {
       const strip = node.parentElement!;
       const stage = strip.closest<HTMLElement>(".gw-empty-stage--phone")!;
-      stage.scrollTop += Math.max(0, strip.getBoundingClientRect().bottom - stage.getBoundingClientRect().bottom);
-      strip.scrollLeft = node.offsetLeft;
+      const bounds = strip.getBoundingClientRect();
+      stage.scrollTop += Math.max(0, Math.ceil(bounds.bottom - stage.getBoundingClientRect().bottom));
+      strip.scrollLeft += node.getBoundingClientRect().left - bounds.left;
     });
     await expect(card).toBeInViewport({ ratio: 1 });
     await expect.poll(() => card.evaluate(node => {

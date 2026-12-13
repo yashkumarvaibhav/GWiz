@@ -16,6 +16,7 @@ import {
   CALENDAR_HIDDEN_STORAGE_KEY,
 } from "./components/panels/CalendarPanel";
 import { useDrivePanel, DrivePanel, DRIVE_FULL_SCOPE } from "./components/panels/DrivePanel";
+import { flushSync } from "react-dom";
 import {
   ChangeEvent,
   CSSProperties,
@@ -613,6 +614,7 @@ export default function App() {
       setActionBusy(false);
     }
   };
+  const creatingSession = useRef(false);
   const [chatBootstrapping, setChatBootstrapping] = useState(false);
   const [chatBusy, setChatBusy] = useState(false);
   // Phase 7 M4.3: clarification submit errors are scoped to the card that
@@ -1501,6 +1503,7 @@ export default function App() {
   };
 
   const startNewSession = async (options?: { preserveActionContext?: boolean }) => {
+    creatingSession.current = true;
     if (!options?.preserveActionContext) {
       setChatActionThreadContext(null);
     }
@@ -1512,13 +1515,25 @@ export default function App() {
     try {
       const session = await createSession("New conversation");
       const detail = await fetchSession(session.id);
-      activateSession(detail);
+      // Commit the new active session before another click can see the old messages.
+      flushSync(() => activateSession(detail));
       setChatError(null);
     } catch {
       setChatError("Unable to start a new conversation.");
     } finally {
+      creatingSession.current = false;
       setChatBootstrapping(false);
     }
+  };
+
+  const handleNewChat = () => {
+    setSidebarMode("chats");
+    if (viewportTier === "phone") setPhoneTab("chat");
+
+    if (creatingSession.current || chatBootstrapping) return;
+    // A failed startup can still be recovered by starting a conversation.
+    if (activeSession ? activeSession.messages.length === 0 : !chatError) return;
+    void startNewSession();
   };
 
   const askInChatFromAction = async (item: ActionItem) => {
@@ -2485,11 +2500,7 @@ export default function App() {
       onSelectTheme: setTheme,
       onSelectMode: handleSelectMode,
       onSessionSearchChange: setSessionSearch,
-      onNewChat: () => {
-        setSidebarMode("chats");
-        if (isPhone) setPhoneTab("chat");
-        void startNewSession();
-      },
+      onNewChat: handleNewChat,
       onOpenSession: (sessionId: string) => {
         setSidebarMode("chats");
         if (isPhone) setPhoneTab("chat");
@@ -2907,11 +2918,7 @@ export default function App() {
                 input.focus();
               }
             }}
-            onNewChat={() => {
-              setPhoneTab("chat");
-              setSidebarMode("chats");
-              void startNewSession();
-            }}
+            onNewChat={handleNewChat}
             onNewInvite={() => setNewInviteTriggerNonce((current) => current + 1)}
             onOpenDrawer={() => setDrawerOpen(true)}
             onOpenSettings={() => setSettingsOpen(true)}

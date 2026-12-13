@@ -506,11 +506,16 @@ test("New chat retains the empty draft, history and Ask in chat email until send
   await expect(page).toHaveURL(/\/chat\/sess-initial$/);
   expect(requests).toEqual(startup);
 
+  // Ask in chat is hidden below 768px. Seed the context at desktop width,
+  // then exercise the phone drawer and send at the original viewport.
+  const viewport = page.viewportSize()!;
+  if (phone) await page.setViewportSize({ width: 1280, height: 800 });
   await actions.click();
   await page.getByRole("region", { name: "Actions list" })
     .getByRole("button", { name: /Confirm Thursday interview time/ }).click();
   await page.getByRole("button", { name: "Ask in chat" }).click();
   await expect(page).toHaveURL(/\/chat\/sess-created-1$/);
+  if (phone) await page.setViewportSize(viewport);
   const draft = "Can we move Thursday’s interview to 3 pm?";
   await composer.fill(draft);
   const titles = ["New conversation", "Earlier chat"];

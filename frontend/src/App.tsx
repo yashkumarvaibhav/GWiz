@@ -952,17 +952,6 @@ export default function App() {
     }
   }, [pendingComposerFocus, sidebarMode, viewportTier, phoneTab, chatBootstrapping, activeSession]);
 
-  // Auto-grow the composer textarea from a min height up to a capped max, then scroll.
-  // Runs on every draft change so programmatic updates (voice, starter chips) resize too.
-  useEffect(() => {
-    const node = composerRef.current;
-    if (!node) {
-      return;
-    }
-    node.style.height = "auto";
-    node.style.height = `${Math.min(node.scrollHeight, 200)}px`;
-  }, [draft]);
-
   useEffect(() => {
     const handleOffline = () => setIsOffline(true);
     const handleOnline = () => setIsOffline(false);

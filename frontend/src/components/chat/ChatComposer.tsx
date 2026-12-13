@@ -1,4 +1,4 @@
-import { useId, type ChangeEvent, type FormEvent, type KeyboardEvent, type RefObject } from "react";
+import { useId, useLayoutEffect, type ChangeEvent, type FormEvent, type KeyboardEvent, type RefObject } from "react";
 import { ArrowUp, Clock, Paperclip, Plus, RotateCw, X } from "lucide-react";
 
 import type { StagedUpload } from "../../types";
@@ -57,6 +57,31 @@ export function ChatComposer({
   onDismissContext,
 }: ChatComposerProps) {
   const hintId = useId();
+
+  useLayoutEffect(() => {
+    const node = composerRef.current;
+    if (!node) return;
+
+    // Wrapping can change without an edit. Let CSS cap the height and scroll.
+    const measure = () => {
+      node.style.height = "auto";
+      node.style.height = `${node.scrollHeight}px`;
+    };
+    measure();
+    let width = node.offsetWidth;
+    const observer = new ResizeObserver(() => {
+      if (width === node.offsetWidth) return;
+      width = node.offsetWidth;
+      measure();
+    });
+    observer.observe(node);
+    document.fonts.addEventListener("loadingdone", measure);
+    return () => {
+      observer.disconnect();
+      document.fonts.removeEventListener("loadingdone", measure);
+    };
+  }, [composerRef, draft, isPhone, variant]);
+
   const composerDisabled = chatBusy || blockedByApproval || dailyLimitReached;
   const canSend = !composerDisabled && draft.trim().length > 0;
   const showLowLimitChip =

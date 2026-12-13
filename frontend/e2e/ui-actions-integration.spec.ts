@@ -480,6 +480,32 @@ function trackSessions(page: Page) {
 const startup = ["GET /sessions", "GET /sessions/sess-initial"];
 const fresh = ["POST /sessions", "GET /sessions/sess-created-1"];
 
+async function checkPhoneStarters(page: Page) {
+  const cards = page.locator(".gw-phone-suggestion-card");
+  await expect(cards.locator(".gw-phone-suggestion-title")).toHaveText([
+    "Catch up on this week’s unread mail",
+    "Find a free hour on Thursday",
+    "Files I changed recently",
+  ]);
+  // Bring each horizontal slide into view, then measure every rendered line.
+  for (const card of await cards.all()) {
+    await card.evaluate(node => node.scrollIntoView({ block: "nearest", inline: "start", behavior: "instant" }));
+    await expect(card).toBeInViewport({ ratio: 1 });
+    await expect.poll(() => card.evaluate(node => {
+      const bounds = node.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(node.querySelector(".gw-phone-suggestion-title")!);
+      const lines = Array.from(range.getClientRects());
+      return lines.length > 0 && lines.every(line =>
+        line.height > 0 && line.width > 0 &&
+        line.top >= bounds.top && line.bottom <= bounds.bottom &&
+        line.left >= bounds.left && line.right <= bounds.right
+      );
+    })).toBe(true);
+  }
+  await page.locator(".gw-phone-cards-strip").evaluate(strip => { strip.scrollLeft = 0; });
+}
+
 for (const theme of ["dark", "light"] as const)
 test(`New chat retains the empty draft, history and Ask in chat email until send (${theme})`, async ({ page }, info) => {
   await page.addInitScript(mode => localStorage.setItem("gwiz.theme", mode), theme);
@@ -518,6 +544,7 @@ test(`New chat retains the empty draft, history and Ask in chat email until send
   await page.getByRole("button", { name: "Ask in chat" }).click();
   await expect(page).toHaveURL(/\/chat\/sess-created-1$/);
   if (phone) await page.setViewportSize(viewport);
+  if (phone) await checkPhoneStarters(page);
   const draft = "Can we move Thursday’s interview to 3 pm?";
   await composer.fill(draft);
   const titles = ["New conversation", "Earlier chat"];
@@ -554,6 +581,7 @@ test(`New chat retains the empty draft, history and Ask in chat email until send
   await checkDraft();
   await shot("draft");
   if (phone) {
+    await checkPhoneStarters(page);
     await page.setViewportSize({ width: 390, height: 844 });
     await checkDraft();
     await shot("draft");
@@ -571,6 +599,7 @@ test(`New chat retains the empty draft, history and Ask in chat email until send
     return field.clientHeight === 160 && field.scrollTop > 0 &&
       getComputedStyle(field).overflowY === "auto";
   })).toBe(true);
+  if (phone) await checkPhoneStarters(page);
   await composer.fill(draft);
   await checkDraft();
   expect(requests).toEqual([...startup, ...fresh]);

@@ -231,6 +231,13 @@
   padding: 28px 0 12px;
 }
 
+@media (max-width: 375px) and (max-height: 800px) {
+  .gw-empty-stage--phone {
+    gap: 14px;
+    padding-top: 20px;
+  }
+}
+
 .gw-empty-glow--phone {
   width: 420px;
   height: 420px;
@@ -349,6 +356,7 @@
 
 .gw-phone-cards-strip {
   display: flex;
+  flex-shrink: 0;
   gap: 10px;
   padding: 0 20px;
   overflow-x: auto;
@@ -356,10 +364,6 @@
   scrollbar-width: none;
   position: relative;
   max-width: 100%;
-}
-
-.gw-phone-cards-strip:has(.gw-phone-suggestion-card:disabled) {
-  flex-shrink: 0;
 }
 
 .gw-phone-cards-strip::-webkit-scrollbar {

@@ -285,6 +285,41 @@ async function assertCleanFrame(page: Page, info: TestInfo, filename: string, fu
 }
 
 test.describe("invite-ui-gallery", () => {
+  test("entry keyboard controls, validation, theme and responsive boundary", async ({ page }, info) => {
+    test.skip(info.project.name !== "desktop-1280", "Checks both sides of the breakpoint");
+    await installGalleryMocks(page, { current: { authenticated: false } });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.setViewportSize({ width: 901, height: 600 });
+    await page.goto("/?signin=1");
+    await expect(page.getByText("Awaiting approval")).toBeVisible();
+    await expect(page.locator(".auth-entry .draft")).toHaveCSS("animation-name", "none");
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    await page.getByRole("button", { name: "Switch theme" }).press("Enter");
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+    await page.locator("form").getByRole("button", { name: "Sign in" }).press("Enter");
+    await expect(page.getByRole("alert")).toContainText("Enter your user ID and password");
+    const password = page.getByLabel("Password", { exact: true });
+    await password.fill("synthetic");
+    await password.press("Tab");
+    await expect(page.getByRole("button", { name: "Show password" })).toBeFocused();
+    await page.keyboard.press("Space");
+    await expect(password).toHaveAttribute("type", "text");
+    await page.keyboard.press("Space");
+    await expect(password).toHaveAttribute("type", "password");
+    await expect(password).toHaveValue("synthetic");
+    await page.locator("summary").press("Enter");
+    await expect(page.locator("details")).toHaveAttribute("open", "");
+    await page.setViewportSize({ width: 900, height: 600 });
+    await expect(page.locator(".auth-entry aside")).toBeHidden();
+    await page.getByRole("button", { name: "Sign up" }).press("Enter");
+    await expect(page.getByLabel("Invite link")).toBeVisible();
+    await expect(page.getByRole("link", { name: "Ask for one" })).toHaveAttribute("href", "mailto:support@trygwiz.live");
+    await page.getByRole("button", { name: "Sign in" }).press("Enter");
+    await expect(page.getByRole("heading", { name: "Welcome back" })).toBeVisible();
+    await page.getByRole("button", { name: "Home" }).click();
+    await expect(page.locator(".lp-header")).toBeVisible();
+  });
+
   test("auth, landing, states, reset, and connect across viewports and themes", async ({ browser }, info) => {
     test.skip(info.project.name !== "desktop-1280", "Gallery iterates all 6 viewports explicitly");
     test.setTimeout(180_000);
@@ -327,15 +362,20 @@ test.describe("invite-ui-gallery", () => {
           mockState.current.signinError = { triesLeft: 4 };
           await page.goto("/?signin=1");
           await expect(page.getByRole("heading", { name: "Welcome back" })).toBeVisible();
+          await expect(page.locator(".auth-entry aside")).toBeVisible({ visible: vp.width > 900 });
+          await assertCleanFrame(page, info, `invite-ui-signin-${vp.name}-${theme}.png`);
+          await page.getByText("Forgot your password?").click();
+          await assertCleanFrame(page, info, `invite-ui-signin-expanded-${vp.name}-${theme}.png`);
+          await page.getByText("Forgot your password?").click();
           await page.getByLabel("User ID", { exact: true }).fill("priya.r");
-          await page.getByLabel("Password").fill("wrong-pass");
-          await page.getByRole("button", { name: "Sign in" }).click();
+          await page.getByLabel("Password", { exact: true }).fill("wrong-pass");
+          await page.locator("form").getByRole("button", { name: "Sign in" }).click();
           await expect(page.getByRole("alert")).toContainText("4 tries left before a 15-minute pause.");
           await assertCleanFrame(page, info, `invite-ui-signin-error-${vp.name}-${theme}.png`, true);
 
           // 4. Too many tries lockout state
           mockState.current.signinError = { locked: true };
-          await page.getByRole("button", { name: "Sign in" }).click();
+          await page.locator("form").getByRole("button", { name: "Sign in" }).click();
           await expect(page.getByRole("heading", { name: "Too many tries" })).toBeVisible();
           await assertCleanFrame(page, info, `invite-ui-state-locked-${vp.name}-${theme}.png`, true);
 
@@ -343,16 +383,18 @@ test.describe("invite-ui-gallery", () => {
           mockState.current.hasInviteBanner = false;
           await page.goto("/?signin=1");
           await page.getByRole("button", { name: "Sign up" }).click();
-          await expect(page.getByRole("heading", { name: "GWiz is invite-only for now" })).toBeVisible();
-          if (vp.width < 768) {
-            const field = await page.getByLabel("Invite link").boundingBox();
-            const button = await page.getByRole("button", { name: "Continue" }).boundingBox();
-            expect(field!.height).toBe(52);
-            expect(button!.width).toBe(field!.width);
-            expect(button!.height).toBeGreaterThanOrEqual(44);
-            expect(button!.y).toBeGreaterThanOrEqual(field!.y + 52);
-          }
-          await assertCleanFrame(page, info, `invite-ui-gate-${vp.name}-${theme}.png`, true);
+          await expect(page.getByRole("heading", { name: "Use your invite" })).toBeVisible();
+          await expect(page.locator(".auth-entry aside")).toBeVisible({ visible: vp.width > 900 });
+          const field = page.getByLabel("Invite link");
+          const submit = page.getByRole("button", { name: "Continue" });
+          await expect(field).toHaveCSS("height", "54px");
+          await expect(submit).toHaveCSS("height", "54px");
+          expect((await submit.boundingBox())!.width).toBe((await field.boundingBox())!.width);
+          await assertCleanFrame(page, info, `invite-ui-gate-${vp.name}-${theme}.png`);
+          await field.fill("invalid link");
+          await submit.click();
+          await expect(page.getByRole("alert")).toContainText("Paste the invite link");
+          await assertCleanFrame(page, info, `invite-ui-gate-error-${vp.name}-${theme}.png`);
 
           // 6. Invite state cards (expired, used, invalid)
           await page.goto("/?invite=expired");

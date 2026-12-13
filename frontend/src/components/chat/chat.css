@@ -627,6 +627,8 @@
 }
 
 .gw-composer-textarea--empty {
+  /* In the desktop column, use the measured height as the flex basis. */
+  flex: none;
   padding: 0;
   min-height: 48px;
 }

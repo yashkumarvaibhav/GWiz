@@ -489,7 +489,12 @@ async function checkPhoneStarters(page: Page) {
   ]);
   // Bring each horizontal slide into view, then measure every rendered line.
   for (const card of await cards.all()) {
-    await card.evaluate(node => node.scrollIntoView({ block: "nearest", inline: "start", behavior: "instant" }));
+    await card.evaluate(node => {
+      const strip = node.parentElement!;
+      const stage = strip.closest<HTMLElement>(".gw-empty-stage--phone")!;
+      stage.scrollTop += Math.max(0, strip.getBoundingClientRect().bottom - stage.getBoundingClientRect().bottom);
+      strip.scrollLeft = node.offsetLeft;
+    });
     await expect(card).toBeInViewport({ ratio: 1 });
     await expect.poll(() => card.evaluate(node => {
       const bounds = node.getBoundingClientRect();
